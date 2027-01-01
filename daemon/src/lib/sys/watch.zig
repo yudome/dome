@@ -11,6 +11,7 @@ pub const Event = struct {
 pub const Watcher = struct {
 	fd: i32,
 	buffer: [4096]u8 align(@alignOf(linux.inotify_event)) = undefined,
+	directory: bool = false,
 	pos: usize = 0,
 	len: usize = 0,
 
@@ -27,7 +28,11 @@ pub const Watcher = struct {
 	pub fn add(self: *Watcher, path: [:0]const u8) !void {
 		const mask = linux.IN.CREATE | linux.IN.MODIFY | linux.IN.MOVED_TO | linux.IN.MOVED_FROM | linux.IN.DELETE | linux.IN.CLOSE_WRITE | linux.IN.DELETE_SELF | linux.IN.MOVE_SELF;
 		const result = linux.inotify_add_watch(self.fd, path, mask);
-		if (@as(isize, @bitCast(result)) < 0) return error.WatchAdd;
+		switch (linux.errno(result)) {
+			.SUCCESS => {},
+			.NOENT => return error.FileNotFound,
+			else => return error.WatchAdd,
+		}
 	}
 
 	/// True when an event is already queued, so a debounce can tell a burst that is still
@@ -68,6 +73,7 @@ pub const Watcher = struct {
 		}
 
 		const event: *align(1) const linux.inotify_event = @ptrCast(&self.buffer[self.pos]);
+		self.directory = event.mask & linux.IN.ISDIR != 0;
 		const start = self.pos + head;
 		const end = @min(self.len, start + event.len);
 		self.pos = end;

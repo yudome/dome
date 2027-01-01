@@ -3,8 +3,6 @@ const sortmod = @import("../../lib/sort.zig");
 const hubmod = @import("../../core/hub.zig");
 const hypr = @import("../../lib/desktop/hypr.zig");
 const json = @import("../../lib/text/json.zig");
-const looper = @import("../../services/loop.zig");
-const sleep = @import("../../lib/sys/sleep.zig");
 const Settings = @import("../../services/settings.zig").Settings;
 
 const Allocator = std.mem.Allocator;
@@ -135,7 +133,6 @@ pub const Screen = struct {
 	shadow_offset_y: f64 = 2,
 	shadow_alpha: f64 = 1,
 	shadow_contact: f64 = 0,
-	border_tick: usize = 0,
 
 	pub fn create(allocator: Allocator, io: Io, hub: *Hub) !*Screen {
 		const self = try allocator.create(Screen);
@@ -164,31 +161,12 @@ pub const Screen = struct {
 	}
 
 
-	pub fn start(self: *Screen) !void {
-		const thread = try std.Thread.spawn(.{}, loop, .{self});
-		thread.detach();
+	pub fn refreshStyle(self: *Screen) void {
+		self.pollBorder();
+		self.pollShadow();
 	}
 
-	fn loop(self: *Screen) void {
-		self.poll();
-
-		var runner = looper.Loop{ .interval_ms = 500, .first_ms = 500 };
-		runner.run(Screen, self, tick);
-	}
-
-	fn tick(self: *Screen) looper.Next {
-		self.poll();
-		return .ok;
-	}
-
-	fn poll(self: *Screen) void {
-		self.border_tick += 1;
-
-		if (self.border_tick % 4 == 0) {
-			self.pollBorder();
-			self.pollShadow();
-		}
-
+	pub fn refreshMonitors(self: *Screen) void {
 		const body = hypr.request(self.io, self.allocator, "j/monitors") catch {
 			return;
 		};

@@ -9,7 +9,6 @@ const proc = @import("../../lib/sys/proc.zig");
 const paths = @import("../../lib/sys/paths.zig");
 const sock = @import("../../lib/sys/sock.zig");
 const sleep = @import("../../lib/sys/sleep.zig");
-const fmt = @import("../../lib/text/fmt.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -83,16 +82,15 @@ pub const Workspaces = struct {
 		}, .{})});
 	}
 
-	pub fn start(self: *Workspaces) !void {
+	pub fn start(self: *Workspaces, hook: Hook) !void {
 		if (proc.env(self.io, self.allocator, "DOME_SIM") != null) {
 			self.alone = true;
 			return self.keep(1);
 		}
 
 		self.seed();
-		self.refresh();
 
-		const listener = try std.Thread.spawn(.{}, loop, .{self});
+		const listener = try std.Thread.spawn(.{}, loop, .{ self, hook });
 		listener.detach();
 	}
 
@@ -111,40 +109,59 @@ pub const Workspaces = struct {
 		self.hub.publish();
 	}
 
-	fn loop(self: *Workspaces) void {
-		var first = true;
+	pub const Hook = struct {
+		ctx: *anyopaque,
+		run: *const fn (*anyopaque, Changes) void,
+	};
+
+	fn apply(self: *Workspaces, hook: Hook, pending: Changes) void {
+		if (pending.workspaces) self.refresh();
+		hook.run(hook.ctx, pending);
+	}
+
+	fn loop(self: *Workspaces, hook: Hook) void {
 		while (true) {
-			if (!first) self.refresh();
-			first = false;
-			self.watch();
+			self.watch(hook);
 			sleep.ms(1000);
 		}
 	}
 
-	fn watch(self: *Workspaces) void {
+	fn watch(self: *Workspaces, hook: Hook) void {
 		var arena = std.heap.ArenaAllocator.init(self.allocator);
 		defer arena.deinit();
 
 		const path = hypr.monitorPath(self.io, arena.allocator()) orelse return;
-
 		var buffer: [8192]u8 = undefined;
-		var connection = sock.Connection.connect(path, &buffer) catch return;
+		var connection = sock.Connection.connect(path, &buffer) catch return self.apply(hook, all_changes);
 		defer connection.close();
 
-		var poll_at = fmt.nowMs(self.io) + 1000;
+		self.apply(hook, all_changes);
+		var poll_at = Io.Clock.awake.now(self.io).toMilliseconds() + 30_000;
+		var pending: Changes = .{};
+		var due: i64 = std.math.maxInt(i64);
 		while (true) {
-			if (!connection.waiting()) {
-				const timeout = @max(0, poll_at - fmt.nowMs(self.io));
-				var fds = [_]std.posix.pollfd{.{ .fd = connection.fd, .events = std.posix.POLL.IN, .revents = 0 }};
-				const ready = std.posix.poll(&fds, @intCast(@min(timeout, std.math.maxInt(i32)))) catch return;
-				if (ready == 0) {
-					self.refresh();
-					poll_at = fmt.nowMs(self.io) + 30_000;
-					continue;
+			const now = Io.Clock.awake.now(self.io).toMilliseconds();
+			if (now >= poll_at or now >= due) {
+				if (now >= poll_at) {
+					pending = all_changes;
+					poll_at = now + 30_000;
 				}
+				self.apply(hook, pending);
+				pending = .{};
+				due = std.math.maxInt(i64);
+				continue;
+			}
+			if (!connection.waiting()) {
+				const timeout = @min(poll_at, due) - now;
+				var fds = [_]std.posix.pollfd{.{ .fd = connection.fd, .events = std.posix.POLL.IN, .revents = 0 }};
+				const ready = std.posix.poll(&fds, @intCast(@min(timeout, 30_000))) catch return;
+				if (ready == 0) continue;
 			}
 			const line = connection.readLine() catch return orelse return;
-			if (moves(line)) self.refresh();
+			const event = changes(line);
+			if (std.meta.eql(event, Changes{})) continue;
+			pending.merge(event);
+			due = @min(due, Io.Clock.awake.now(self.io).toMilliseconds() + 40);
 		}
 	}
 
@@ -317,12 +334,42 @@ fn seedVersions(versions: *[max_slot + 1]i64, allocator: Allocator, body: []cons
 	}
 }
 
-fn moves(line: []const u8) bool {
-	if (std.mem.find(u8, line, "workspace") != null) return true;
-	for ([_][]const u8{ "focusedmon", "fullscreen", "closewindow", "movewindow" }) |event| {
-		if (std.mem.startsWith(u8, line, event)) return true;
+pub const Changes = struct {
+	monitors: bool = false,
+	style: bool = false,
+	windows: bool = false,
+	workspaces: bool = false,
+
+	fn merge(self: *Changes, other: Changes) void {
+		self.monitors = self.monitors or other.monitors;
+		self.style = self.style or other.style;
+		self.windows = self.windows or other.windows;
+		self.workspaces = self.workspaces or other.workspaces;
 	}
-	return false;
+};
+
+const all_changes: Changes = .{ .monitors = true, .style = true, .windows = true, .workspaces = true };
+
+const Event = enum {
+	workspace, focusedmon, monitoradded, monitorremoved, monitorlayoutchanged,
+	createworkspace, destroyworkspace, moveworkspace, renameworkspace, activespecial,
+	activewindow, openwindow, closewindow, movewindow, windowtitle, changefloatingmode,
+	urgent, minimize, pin, fullscreen, togglegroup, moveintogroup, moveoutofgroup, configreloaded,
+};
+
+fn changes(line: []const u8) Changes {
+	const end = std.mem.find(u8, line, ">>") orelse line.len;
+	const name = line[0..end];
+	const key = if (std.mem.endsWith(u8, name, "v2")) name[0 .. name.len - 2] else name;
+	const event = std.meta.stringToEnum(Event, key) orelse return .{};
+
+	return switch (event) {
+		.configreloaded => all_changes,
+		.monitoradded, .monitorremoved, .monitorlayoutchanged, .workspace, .focusedmon, .createworkspace, .destroyworkspace,
+		.moveworkspace, .renameworkspace, .activespecial, .movewindow => .{ .monitors = true, .windows = true, .workspaces = true },
+		.closewindow, .fullscreen => .{ .windows = true, .workspaces = true },
+		else => .{ .windows = true },
+	};
 }
 
 /// The monitors whose shown workspace has a fullscreen window.
@@ -384,7 +431,7 @@ test "a monitor is covered while its shown workspace has a fullscreen window" {
 	try std.testing.expectEqualStrings("DP-1", names[0]);
 	try std.testing.expect(sameNames(names, &.{"DP-1"}));
 	try std.testing.expect(!sameNames(names, &.{}));
-	try std.testing.expect(moves("fullscreen>>1") and moves("workspacev2>>1,1") and !moves("openwindow>>1"));
+	try std.testing.expect(changes("fullscreen>>1").workspaces and changes("workspacev2>>1,1").workspaces and !changes("openwindow>>1").workspaces);
 }
 
 const Place = struct { slot: i64, version: i64 };
@@ -431,4 +478,14 @@ test "only plain workspace names reach hyprctl" {
 	try std.testing.expect(!safeName(""));
 	try std.testing.expect(!safeName("x\"}) os.exit() --"));
 	try std.testing.expect(!safeName("a b"));
+}
+
+test "window bursts preserve monitor and style updates" {
+	var pending = changes("windowtitlev2>>0x1,title");
+	try std.testing.expect(pending.windows and !pending.monitors and !pending.style);
+	pending.merge(changes("monitoraddedv2>>0,DP-1,desc"));
+	try std.testing.expect(pending.monitors and pending.workspaces and !pending.style);
+	pending.merge(changes("configreloaded>>"));
+	try std.testing.expectEqual(all_changes, pending);
+	try std.testing.expectEqual(Changes{}, changes("activelayout>>us,us"));
 }

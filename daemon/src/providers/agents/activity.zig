@@ -1,7 +1,8 @@
 const std = @import("std");
 const sortmod = @import("../../lib/sort.zig");
 const proc = @import("../../lib/sys/proc.zig");
-const looper = @import("../../services/loop.zig");
+const watch = @import("../../lib/sys/watch.zig");
+const sleep = @import("../../lib/sys/sleep.zig");
 const Opencode = @import("opencode.zig").Opencode;
 
 const Allocator = std.mem.Allocator;
@@ -11,6 +12,8 @@ const stale_ms: i64 = 600_000;
 const recent_ms: i64 = 3_600_000;
 const tail_bytes: u64 = 524_288;
 const codex_days: usize = 7;
+const fallback_ms: i64 = 30_000;
+const scan_ms: i64 = 2000;
 
 const Kind = enum { claude, codex };
 
@@ -25,6 +28,7 @@ pub const Activity = struct {
 	allocator: Allocator,
 	io: Io,
 	opencode: *Opencode,
+	watcher: ?*watch.Watcher = null,
 	known: std.StringHashMapUnmanaged(Seen) = .empty,
 	hosted: std.StringHashMapUnmanaged(void) = .empty,
 
@@ -41,20 +45,74 @@ pub const Activity = struct {
 
 	fn loop(self: *Activity) void {
 		const home = proc.home(self.io, self.allocator);
-		const Scan = struct {
-			activity: *Activity,
-			home: []const u8,
-
-			fn step(scan: *@This()) looper.Next {
-				scan.activity.scanClaude(scan.home);
-				scan.activity.scanCodex(scan.home);
-				return .ok;
+		while (true) {
+			var watcher = watch.Watcher.init() catch {
+				self.scan(home);
+				sleep.ms(scan_ms);
+				continue;
+			};
+			defer watcher.close();
+			self.watcher = &watcher;
+			self.scan(home);
+			if (self.watcher == null) {
+				sleep.ms(scan_ms);
+				continue;
 			}
-		};
+			self.watcher = null;
+			const scanned_at = Io.Clock.awake.now(self.io).toMilliseconds();
+			const until = scanned_at + self.waitMs();
+			while (true) {
+				const left = until - Io.Clock.awake.now(self.io).toMilliseconds();
+				if (left <= 0 or (!watcher.pending() and !watcher.wait(@intCast(left)))) break;
+				const name = watcher.next() catch break;
+				if (watcher.directory or name.len == 0 or std.mem.endsWith(u8, name, ".jsonl") or self.known.contains(name)) {
+					const now = Io.Clock.awake.now(self.io).toMilliseconds();
+					const delay = @max(120, scanned_at + scan_ms - now);
+					if (until > now) sleep.ms(@intCast(@min(until - now, delay)));
+					break;
+				}
+			}
+		}
+	}
 
-		var scan = Scan{ .activity = self, .home = home };
-		var runner = looper.Loop{ .interval_ms = 2000 };
-		runner.run(Scan, &scan, Scan.step);
+	fn waitMs(self: *Activity) i64 {
+		const now = std.Io.Clock.real.now(self.io).toMilliseconds();
+		var wait: i64 = fallback_ms;
+		var it = self.known.valueIterator();
+		while (it.next()) |seen| {
+			if (!seen.tracked or !seen.working) continue;
+			const left = seen.mtime + stale_ms - now;
+			if (left <= 0) continue;
+			wait = @min(wait, left);
+		}
+		return wait;
+	}
+
+	fn scan(self: *Activity, home: []const u8) void {
+		var buf: [std.fs.max_path_bytes]u8 = undefined;
+		const hooks = std.fmt.bufPrint(&buf, "{s}/yudae-claude", .{proc.runtimeDir(self.io, self.allocator)}) catch "";
+		if (hooks.len > 0) self.watchDir(hooks);
+		self.scanClaude(home);
+		self.scanCodex(home);
+	}
+
+	fn watchDir(self: *Activity, path: []const u8) void {
+		const watcher = self.watcher orelse return;
+		var buf: [std.fs.max_path_bytes + 1]u8 = undefined;
+		var dir = path;
+		while (true) {
+			const z = std.fmt.bufPrintSentinel(&buf, "{s}", .{dir}, 0) catch return;
+			watcher.add(z) catch |err| {
+				const parent = std.fs.path.dirname(dir) orelse "";
+				if (err == error.FileNotFound and parent.len > 0 and parent.len < dir.len) {
+					dir = parent;
+					continue;
+				}
+				self.watcher = null;
+				return;
+			};
+			return;
+		}
 	}
 
 	fn report(self: *Activity, id: []const u8, title: []const u8, provider: []const u8, path: []const u8, kind: Kind) void {
@@ -155,6 +213,7 @@ pub const Activity = struct {
 		const base = std.fmt.allocPrint(self.allocator, "{s}/.claude/projects", .{home}) catch return;
 		defer self.allocator.free(base);
 
+		self.watchDir(base);
 		var projects = std.Io.Dir.cwd().openDir(self.io, base, .{ .iterate = true }) catch return;
 		defer projects.close(self.io);
 
@@ -175,6 +234,7 @@ pub const Activity = struct {
 			title = std.mem.trimStart(u8, title, "-");
 			if (title.len == 0) title = "home";
 
+			self.watchDir(folder);
 			var dir = std.Io.Dir.cwd().openDir(self.io, folder, .{ .iterate = true }) catch continue;
 			defer dir.close(self.io);
 
@@ -203,6 +263,7 @@ pub const Activity = struct {
 		sortmod.stable([]u8, days.items, {}, newerFirst);
 
 		for (days.items[0..@min(days.items.len, codex_days)]) |day| {
+			self.watchDir(day);
 			var dir = std.Io.Dir.cwd().openDir(self.io, day, .{ .iterate = true }) catch continue;
 			defer dir.close(self.io);
 
@@ -224,6 +285,7 @@ pub const Activity = struct {
 			return;
 		}
 
+		self.watchDir(path);
 		var dir = std.Io.Dir.cwd().openDir(self.io, path, .{ .iterate = true }) catch return;
 		defer dir.close(self.io);
 
@@ -324,6 +386,37 @@ test "an idle transcript is read again only after it changed" {
 	try write(io, path, hosted, now + std.time.ns_per_s);
 	activity.report("a", "a", "claude", path, .claude);
 	try std.testing.expect(activity.hosted.contains("a"));
+}
+
+test "history watches follow new projects, transcripts and days" {
+	const io = std.testing.io;
+	var tmp = std.testing.tmpDir(.{});
+	defer tmp.cleanup();
+	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+	defer arena.deinit();
+	const a = arena.allocator();
+	const home = try tmp.dir.realPathFileAlloc(io, ".", a);
+	var watcher = try watch.Watcher.init();
+	defer watcher.close();
+	var activity: Activity = .{ .allocator = a, .io = io, .opencode = undefined, .watcher = &watcher };
+	activity.scanClaude(home);
+	activity.scanCodex(home);
+
+	for ([_][]const u8{ ".claude/projects/home", ".codex/sessions/2026/12/31", ".codex/sessions/2027/01/01" }, 0..) |dir, i| {
+		try tmp.dir.createDirPath(io, dir);
+		try std.testing.expect(watcher.wait(500));
+		watcher.drain();
+		activity.scanClaude(home);
+		activity.scanCodex(home);
+		var buf: [128]u8 = undefined;
+		const path = try std.fmt.bufPrint(&buf, "{s}/session-{d}.jsonl", .{ dir, i });
+		try tmp.dir.writeFile(io, .{ .sub_path = path, .data = "{}" });
+		try std.testing.expect(watcher.wait(500));
+		watcher.drain();
+		activity.scanClaude(home);
+		activity.scanCodex(home);
+		try std.testing.expect(activity.known.contains(std.fs.path.stem(path)));
+	}
 }
 
 fn write(io: Io, path: []const u8, body: []const u8, at: i96) !void {
