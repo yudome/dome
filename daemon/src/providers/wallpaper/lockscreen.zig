@@ -292,10 +292,7 @@ pub const Lockscreen = struct {
 			const answer = hypr.request(self.io, a, "cursorpos") catch continue;
 			const pos = cursorPosition(answer) orelse continue;
 			const lua = std.fmt.allocPrint(a, "hl.dispatch(hl.dsp.cursor.move({{x = {s}, y = {s}}}))", .{ pos[0], pos[1] }) catch return;
-			const result = if (hypr.usingLua(self.io, a))
-				hypr.ctl(self.io, a, &.{ "eval", lua }) catch continue
-			else
-				hypr.ctl(self.io, a, &.{ "dispatch", "movecursor", pos[0], pos[1] }) catch continue;
+			const result = hypr.ctl(self.io, a, &.{ "eval", lua }) catch continue;
 			result.deinit(a);
 		}
 	}

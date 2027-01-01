@@ -63,7 +63,7 @@ The files under `settings/` stay the only store; `DOME_SETTINGS` moves them when
 
 yudaemond picks the wallpaper and the shell draws it (`desktop/shell/src/paper.rs`), one background surface per output; there is no awww.
 
-- Decode: `src/c/imgdecode.c`, by magic bytes. jpg through TurboJPEG (scaled 1/2, 1/4, 1/8 while it still covers the output), png through wuffs (`daemon/BUCK` fetches the pinned C file and the Wayland XMLs and runs wayland-scanner), webp through libwebp, everything else (avif, jxl, gif, tiff) through libav.
+- Decode: `src/c/imgdecode.c`, by magic bytes. jpg through TurboJPEG (scaled 1/2, 1/4, 1/8 while it still covers the output), png through libpng (`daemon/BUCK` fetches the Wayland XMLs and runs wayland-scanner), webp through libwebp, everything else (avif, jxl, gif, tiff) through libav.
 - Draw: the daemon draws nothing. It publishes one entry per output in `ink.papers` (path, video, loop, still pick, sound, fade, paused) and the shell draws them with Rune, video through GStreamer.
 - Transitions: `none` or a cross-fade of `wallpaperTransitionMs`. `wallpaper.apply {path, transition?, output?, fade?}`; `wallpaperTransition` picks the default.
 - Ink: measured from the top band of the picture as it covers each output, a video at its still pick. Same luminance rule as awww's `ink.rs`. Each output keeps its own verdict; the `ink` snapshot and `bar-ink.json` keep their shape.

@@ -56,7 +56,6 @@ pub const Network = struct {
 	dns_pending: bool = false,
 	dns_error: []u8 = &.{},
 	cells: usize = 26,
-	hold: std.atomic.Value(bool) = .init(false),
 	stale: std.atomic.Value(bool) = .init(false),
 	speed_stage: Stage = .none,
 	speed_live: f64 = 0,
@@ -80,7 +79,6 @@ pub const Network = struct {
 		self.radio = .{
 			.allocator = allocator,
 			.io = io,
-			.hold = &self.hold,
 			.owner = .{ .ctx = self, .changed = radioChanged, .relink = relinkThunk },
 		};
 
@@ -93,7 +91,6 @@ pub const Network = struct {
 		.{ .spec = .{ .name = "radio", .summary = "Turn the network radio on or off", .args = &.{catalog.b("on")}, .safety = .safe }, .run = cmdRadio },
 		.{ .spec = .{ .name = "use", .summary = "Switch to a network adapter kind", .args = &.{catalog.s("kind")}, .safety = .safe }, .run = cmdUse },
 		.{ .spec = .{ .name = "dns", .summary = "Show, set or reset DNS servers", .args = &.{ catalog.ev("action", &.{ "show", "set", "reset" }, &.{ "set", "reset" }), catalog.opt(catalog.s("server")) }, .safety = .confirm }, .run = cmdDns },
-		.{ .spec = .{ .name = "inject", .summary = "Inject a synthetic network view for testing", .args = &.{ catalog.s("kind"), catalog.s("ssid"), catalog.s("ip"), catalog.i("signal"), catalog.b("connected"), catalog.b("hold") }, .safety = .safe, .hidden = true }, .run = cmdInject },
 		.{ .spec = .{ .name = "speed", .summary = "Start a connection speed test", .args = &.{catalog.b("speed")}, .safety = .safe }, .run = cmdSpeed },
 		.{ .spec = .{ .name = "speedCancel", .summary = "Cancel the running speed test", .args = &.{catalog.b("speedCancel")}, .safety = .safe }, .run = cmdSpeedCancel },
 	};
@@ -135,12 +132,6 @@ pub const Network = struct {
 		}
 	}
 
-	fn cmdInject(self: *Network, value: json.Value) void {
-		if (json.field(value, "inject")) |target| {
-			self.inject(target);
-		}
-	}
-
 	fn cmdSpeed(self: *Network, value: json.Value) void {
 		if (json.flag(value, "speed")) self.speedTest();
 	}
@@ -162,7 +153,7 @@ pub const Network = struct {
 	fn beat(self: *Network) looper.Next {
 		self.sample();
 
-		if (!self.hold.load(.monotonic) and (self.stale.swap(false, .monotonic) or self.tick % self.describeEvery() == 0)) self.describe();
+		if (self.stale.swap(false, .monotonic) or self.tick % self.describeEvery() == 0) self.describe();
 
 		self.tick += 1;
 		return .ok;
@@ -175,7 +166,6 @@ pub const Network = struct {
 	}
 
 	fn sample(self: *Network) void {
-		if (self.hold.load(.monotonic)) return;
 
 		self.refreshIface();
 
@@ -191,10 +181,6 @@ pub const Network = struct {
 		const now = std.Io.Clock.real.now(self.io).toMilliseconds();
 
 		self.mutex.lockUncancelable(self.io);
-		if (self.hold.load(.monotonic)) {
-			self.mutex.unlock(self.io);
-			return;
-		}
 
 		if (self.last_at > 0 and now > self.last_at) {
 			const seconds = @as(f64, @floatFromInt(now - self.last_at)) / 1000.0;
@@ -304,7 +290,7 @@ pub const Network = struct {
 	fn radioChanged(ctx: *anyopaque) void {
 		const self: *Network = @ptrCast(@alignCast(ctx));
 		self.mutex.lockUncancelable(self.io);
-		if (std.mem.eql(u8, self.kind, "wifi") and !self.hold.load(.monotonic)) {
+		if (std.mem.eql(u8, self.kind, "wifi")) {
 			if (self.radio.inUse(self.allocator)) |hit| {
 				defer self.allocator.free(hit.ssid);
 				self.setStr(&self.ssid, hit.ssid);
@@ -426,56 +412,6 @@ pub const Network = struct {
 		self.setStr(&self.dns_error, err);
 		self.mutex.unlock(self.io);
 		self.hub.publish();
-	}
-
-	pub fn inject(self: *Network, target: json.Value) void {
-		self.hold.store(true, .monotonic);
-
-		self.mutex.lockUncancelable(self.io);
-		self.seedHistory(json.listAt(target, "history"));
-		self.radio.seed(json.listAt(target, "wifi"));
-
-		const kind = json.textAt(target, "kind");
-		if (kind.len > 0) self.setStr(&self.kind, kind);
-
-		const ssid = json.textAt(target, "ssid");
-		if (ssid.len > 0) self.setStr(&self.ssid, ssid);
-
-		const ip = json.textAt(target, "ip");
-		if (ip.len > 0) self.setStr(&self.ip, ip);
-
-		const signal = json.integer(json.field(target, "signal"));
-		if (signal > 0) self.signal = signal;
-
-		if (json.field(target, "connected") != null) self.connected = json.flag(target, "connected");
-
-		self.mutex.unlock(self.io);
-
-		self.hold.store(json.flag(target, "hold"), .monotonic);
-		self.hub.publish();
-	}
-
-	fn seedHistory(self: *Network, items: []const json.Value) void {
-		self.history_count = 0;
-		self.history_start = 0;
-
-		const first = if (items.len > history_len) items.len - history_len else 0;
-		var peak: f64 = 1;
-
-		for (items[first..]) |item| {
-			const pair = json.list(item);
-			const down = if (pair.len > 0) json.number(pair[0]) else 0;
-			const up = if (pair.len > 1) json.number(pair[1]) else 0;
-
-			self.history[self.history_count] = .{ .down = @round(down), .up = @round(up) };
-			self.history_count += 1;
-			self.down = @round(down);
-			self.up = @round(up);
-			peak = @max(peak, @max(down, up));
-		}
-
-		self.history_start = self.history_count % history_len;
-		self.peak = peak;
 	}
 
 	pub fn speedTest(self: *Network) void {

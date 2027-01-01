@@ -10,19 +10,11 @@ pub fn query(io: Io, allocator: Allocator, command: []const u8) !json.Value {
 	return (try json.parse(allocator, body)).value;
 }
 
-pub fn dispatch(io: Io, allocator: Allocator, comptime lua: []const u8, lua_args: anytype, comptime legacy: []const u8, legacy_args: anytype) !void {
-	if (hypr.usingLua(io, allocator)) {
-		const script = try std.fmt.allocPrint(allocator, lua, lua_args);
-		defer allocator.free(script);
-		const result = try hypr.ctl(io, allocator, &.{ "eval", script });
-		result.deinit(allocator);
-		return;
-	}
-
-	const command = try std.fmt.allocPrint(allocator, legacy, legacy_args);
-	defer allocator.free(command);
-	const answer = try hypr.request(io, allocator, command);
-	allocator.free(answer);
+pub fn dispatch(io: Io, allocator: Allocator, comptime lua: []const u8, lua_args: anytype) !void {
+	const script = try std.fmt.allocPrint(allocator, lua, lua_args);
+	defer allocator.free(script);
+	const result = try hypr.ctl(io, allocator, &.{ "eval", script });
+	result.deinit(allocator);
 }
 
 pub const Slot = struct { slot: i64, version: i64 };

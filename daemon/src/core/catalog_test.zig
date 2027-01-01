@@ -142,7 +142,6 @@ test "provider dispatch tables validate and match the built catalogue exactly" {
 		"memory.pin",
 		"memory.search",
 		"memory.stats",
-		"network.inject",
 		"remote.alerts",
 		"remote.beat",
 		"remote.devices",
@@ -172,8 +171,6 @@ test "provider dispatch tables validate and match the built catalogue exactly" {
 		try std.testing.expect(expected.contains(name));
 		try std.testing.expect(!expected_visible.contains(name));
 	}
-	try std.testing.expect(std.mem.indexOf(u8, visible_body, "\"name\":\"network.inject\"") == null);
-	try std.testing.expect(std.mem.indexOf(u8, body, "\"name\":\"network.inject\"") != null);
 	var audio_volume: ?json.Value = null;
 	for (entries) |entry| {
 		if (std.mem.eql(u8, json.textAt(entry, "name"), "audio.volume")) audio_volume = entry;

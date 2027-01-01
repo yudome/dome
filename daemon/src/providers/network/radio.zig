@@ -1,5 +1,4 @@
 const std = @import("std");
-const json = @import("../../lib/text/json.zig");
 const exec = @import("../../lib/sys/exec.zig");
 const views = @import("view.zig");
 const sleep = @import("../../lib/sys/sleep.zig");
@@ -51,7 +50,6 @@ pub const Radio = struct {
 	allocator: Allocator,
 	io: Io,
 	owner: Owner,
-	hold: *const std.atomic.Value(bool),
 	mutex: std.Io.Mutex = .init,
 	networks: std.ArrayListUnmanaged(Wifi) = .empty,
 	adapters: std.ArrayListUnmanaged(Adapter) = .empty,
@@ -103,8 +101,6 @@ pub const Radio = struct {
 	}
 
 	pub fn scan(self: *Radio, rescan: bool) void {
-		if (self.hold.load(.monotonic)) return;
-
 		if (rescan) self.refreshAdapters();
 
 		var arena = std.heap.ArenaAllocator.init(self.allocator);
@@ -304,36 +300,6 @@ pub const Radio = struct {
 			return;
 		};
 		thread.detach();
-	}
-
-	/// Replaces the networks with injected ones (bench and tests).
-	pub fn seed(self: *Radio, items: []const json.Value) void {
-		if (items.len == 0) return;
-
-		var next: std.ArrayListUnmanaged(Wifi) = .empty;
-
-		for (items) |item| {
-			const ssid = self.allocator.dupe(u8, json.textAt(item, "ssid")) catch continue;
-			const security = self.allocator.dupe(u8, json.textAt(item, "security")) catch {
-				self.allocator.free(ssid);
-				continue;
-			};
-
-			next.append(self.allocator, .{
-				.ssid = ssid,
-				.security = security,
-				.signal = json.integer(json.field(item, "signal")),
-				.channel = 0,
-				.frequency = 0,
-				.in_use = json.flag(item, "inUse"),
-				.saved = json.flag(item, "saved"),
-			}) catch continue;
-		}
-
-		self.mutex.lockUncancelable(self.io);
-		freeNetworks(self.allocator, &self.networks);
-		self.networks = next;
-		self.mutex.unlock(self.io);
 	}
 
 	/// Copies the panel's view into `arena`; `iface` is the routed interface, marked active.

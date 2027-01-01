@@ -46,12 +46,6 @@ _WAYLAND = {name: "$(location :{}.xml)".format(name) for name in _FETCHED} | {
     for name, (url, sha256) in _FETCHED.items()
 ]
 
-dome_file(
-    name = "wuffs-v0.4.c",
-    sha256 = "458066457347bd6d9bc3c906aa8292bea4488577727569ddd9436fdd89d5f04d",
-    urls = ["https://raw.githubusercontent.com/google/wuffs/v0.4.0-alpha.12/release/c/wuffs-v0.4.c"],
-)
-
 [
     wayland_protocol(
         name = name + suffix,
@@ -87,7 +81,7 @@ filegroup(
 
 _LIBS = [
     "c", "m", "systemd", "polkit-gobject-1", "gio-2.0", "gobject-2.0", "glib-2.0",
-    "wayland-client", "wayland-egl", "EGL", "GLESv2", "turbojpeg", "webp",
+    "wayland-client", "wayland-egl", "EGL", "GLESv2", "turbojpeg", "webp", "png16",
     "avformat", "avcodec", "avutil", "swscale", "swresample", "pipewire-0.3",
     "ghostty-vt", "freetype", "xkbcommon",
 ]
@@ -105,8 +99,7 @@ cxx_library(
     compiler_flags = ["-std=gnu11"] + ["-isystem" + path for path in _INCLUDES],
     header_namespace = "",
     headers = {file.removeprefix("src/c/"): file for file in glob(["src/c/*.h"])} |
-              {name + "-client-protocol.h": ":{}-client-protocol.h".format(name) for name in _WAYLAND} |
-              {"wuffs-v0.4.c": ":wuffs-v0.4.c"},
+              {name + "-client-protocol.h": ":{}-client-protocol.h".format(name) for name in _WAYLAND},
     link_whole = True,
     preferred_linkage = "static",
     visibility = ["PUBLIC"],

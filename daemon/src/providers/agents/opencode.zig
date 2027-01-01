@@ -1189,50 +1189,34 @@ fn storedCredential(io: Io, allocator: Allocator) ?[]u8 {
 	defer allocator.free(directory);
 
 	const override = proc.env(io, allocator, "OPENCODE_DB");
-	if (override) |path| if (path.len == 0 or std.mem.eql(u8, path, ":memory:")) return legacyCredential(io, allocator, directory);
+	if (override) |path| if (path.len == 0 or std.mem.eql(u8, path, ":memory:")) return null;
 	const database = if (override) |path|
 		if (std.fs.path.isAbsolute(path)) allocator.dupe(u8, path) catch return null else std.fmt.allocPrint(allocator, "{s}/{s}", .{ directory, path }) catch return null
 	else
 		std.fmt.allocPrint(allocator, "{s}/opencode.db", .{directory}) catch return null;
 	defer allocator.free(database);
 
-	const result = exec.run(io, allocator, &.{ "sqlite3", "-readonly", "-json", database, credential_query }) catch return legacyCredential(io, allocator, directory);
+	const result = exec.run(io, allocator, &.{ "sqlite3", "-readonly", "-json", database, credential_query }) catch return null;
 	defer result.deinit(allocator);
-	return if (result.code == 0) parseCredential(allocator, result.out, true) orelse legacyCredential(io, allocator, directory) else legacyCredential(io, allocator, directory);
+	return if (result.code == 0) parseCredential(allocator, result.out) else null;
 }
 
-fn legacyCredential(io: Io, allocator: Allocator, directory: []const u8) ?[]u8 {
-	const auth_path = std.fmt.allocPrint(allocator, "{s}/auth.json", .{directory}) catch return null;
-	defer allocator.free(auth_path);
-	const body = proc.readFile(io, allocator, auth_path) catch return null;
-	defer allocator.free(body);
-	return parseCredential(allocator, body, false);
-}
-
-fn parseCredential(allocator: Allocator, body: []const u8, database: bool) ?[]u8 {
+fn parseCredential(allocator: Allocator, body: []const u8) ?[]u8 {
 	var arena = std.heap.ArenaAllocator.init(allocator);
 	defer arena.deinit();
 	const parsed = json.parse(arena.allocator(), body) catch return null;
-	const token: []const u8 = if (database) blk: {
-		const rows = json.list(parsed.value);
-		break :blk if (rows.len > 0) json.textAt(rows[0], "token") else "";
-	} else blk: {
-		for ([_][]const u8{ "opencode-go", "opencode" }) |provider| for ([_][]const u8{ "key", "access" }) |field| {
-			const value = json.textDeep(parsed.value, &.{ provider, field });
-			if (value.len > 0) break :blk value;
-		};
-		break :blk "";
-	};
+	const rows = json.list(parsed.value);
+	const token = if (rows.len > 0) json.textAt(rows[0], "token") else "";
 	if (token.len == 0) return null;
 	return allocator.dupe(u8, token) catch null;
 }
 
 test "database credential output reads a token" {
-	const token = parseCredential(std.testing.allocator, "[{\"token\":\"secret-value\"}]", true) orelse return error.MissingToken;
+	const token = parseCredential(std.testing.allocator, "[{\"token\":\"secret-value\"}]") orelse return error.MissingToken;
 	defer std.testing.allocator.free(token);
 	try std.testing.expectEqualStrings("secret-value", token);
 }
 
 test "database credential output ignores missing credentials" {
-	try std.testing.expect(parseCredential(std.testing.allocator, "[]", true) == null);
+	try std.testing.expect(parseCredential(std.testing.allocator, "[]") == null);
 }
