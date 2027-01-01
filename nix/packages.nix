@@ -1,18 +1,23 @@
-{ pkgs, lib, self, system, launcher, sources, toolchains, ... }:
+{ pkgs, lib, launcher, sources, toolchains, ... }:
 let
   isLinux = pkgs.stdenv.hostPlatform.isLinux;
   inherit (launcher) launcherPkg;
+  desktopRust = [ ../third-party/desktop ../third-party/agent/members.bzl ../desktop/kit ];
 
   mkPackage =
     {
       name,
+      files,
       targets,
       install,
     }:
     pkgs.stdenv.mkDerivation {
       pname = "dome-${name}";
       version = "0.1.0";
-      src = self;
+      src = lib.fileset.toSource {
+        root = ../.;
+        fileset = lib.fileset.unions ([ ../.buckconfig ../BUCK ../build ] ++ files);
+      };
       nativeBuildInputs = [
         pkgs.coreutils
         pkgs.bash
@@ -34,10 +39,7 @@ let
         export XDG_CONFIG_HOME=$NIX_BUILD_TOP/config
         export XDG_RUNTIME_DIR=$NIX_BUILD_TOP/run
         export TMPDIR=$NIX_BUILD_TOP/tmp
-        mkdir -p "$HOME" "$XDG_CACHE_HOME" "$XDG_CONFIG_HOME" "$XDG_RUNTIME_DIR" "$TMPDIR" "$NIX_BUILD_TOP/src"
-        cp -a $src/. $NIX_BUILD_TOP/src/
-        chmod -R u+w $NIX_BUILD_TOP/src
-        cd $NIX_BUILD_TOP/src
+        mkdir -p "$HOME" "$XDG_CACHE_HOME" "$XDG_CONFIG_HOME" "$XDG_RUNTIME_DIR" "$TMPDIR"
         export DOME_WORKSPACE=$PWD
         export DOME_NO_RUST_STATE=1
         export DOME_NIX_DOWNLOADS=${sources.downloads}
@@ -57,7 +59,7 @@ let
           DOME_WORKSPACE="$PWD" \
           DOME_NO_RUST_STATE=1 \
           DOME_NIX_DOWNLOADS=${sources.downloads} \
-          ${launcherPkg}/bin/dome build --standalone --jobs "$jobs" ${
+          ${launcherPkg}/bin/dome build --release --standalone --jobs "$jobs" ${
             lib.concatStringsSep " " targets
           } >"$log" 2>&1 || rc=$?
         cat "$log"
@@ -68,13 +70,13 @@ let
       '';
       installPhase = ''
         mkdir -p $out
-        cd $NIX_BUILD_TOP/src
         ${install}
       '';
     };
 
   daemon = mkPackage {
     name = "daemon";
+    files = [ ../daemon/BUCK ../daemon/src ../tools ../assets/BUCK ];
     targets = [ "//daemon:yudaemond" "//tools:yudae-clock.so" "//assets:launcher-index" ];
     install = ''
       mkdir -p $out/bin $out/lib/yudae $out/share/yudae
@@ -87,6 +89,7 @@ let
 
   shell = mkPackage {
     name = "shell";
+    files = desktopRust ++ [ ../desktop/run ../desktop/shell ../desktop/source ];
     targets = [ "//desktop/shell:shell" ];
     install = ''
       mkdir -p $out/bin
@@ -96,6 +99,7 @@ let
 
   lupa = mkPackage {
     name = "lupa";
+    files = [ ../daemon/agent ../third-party/agent ../third-party/desktop/members.bzl ];
     targets = [
       "//daemon/agent/crates/agentd:agentd"
       "//daemon/agent/crates/lupa:lupa-bin"
@@ -113,6 +117,7 @@ let
 
   oculus = mkPackage {
     name = "oculus";
+    files = [ ../apps/oculus ../assets/icons/oculus.svg ];
     targets = [ "//apps/oculus:oculus" ];
     install = ''
       mkdir -p $out/bin
@@ -124,6 +129,7 @@ let
 
   malta = mkPackage {
     name = "malta";
+    files = [ ../apps/malta ];
     targets = [ "//apps/malta:mt" ];
     install = ''
       mkdir -p $out/bin
@@ -144,7 +150,17 @@ let
 
   dome-app = mkPackage {
     name = "dome-app";
-    targets = [ "//:dome-app" ];
+    files = desktopRust ++ [
+      ../apps/dome
+      ../daemon/agent/crates/client
+      ../daemon/agent/crates/core
+      ../daemon/agent/crates/memory
+      ../daemon/agent/crates/remote
+    ] ++ lib.optionals isLinux [
+      ../config/applications/dome.desktop
+      ../desktop/shell/assets/providers
+    ];
+    targets = [ (if isLinux then "//apps/dome:dome-app" else "//apps/dome:bundle") ];
     install =
       if isLinux then
         ''

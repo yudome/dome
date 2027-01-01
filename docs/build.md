@@ -41,7 +41,7 @@ Built programs are linked under `target/bin/<package>/<name>`, where services, V
 
 ## Packages
 
-`nix build` produces isolated, reproducible packages. Each derivation copies the flake source into a private writable directory, runs Buck2 without the shared daemon or NativeLink service, uses only the pinned Nix source archives, and copies only the declared artifacts to `$out`. Nothing is fetched during the derivation and the Nix sandbox stays enabled.
+`nix build` runs Buck2 in release mode with a per-package source tree. When a target gains a dependency outside that tree, update its file set in `nix/packages.nix`. Unrelated edits such as changes to this guide leave the package derivations unchanged. Each build uses the pinned Nix source archives and copies only the declared artifacts to `$out`. The sandbox stays enabled and the build uses neither the shared daemon nor NativeLink.
 
 ```sh
 nix build                       # Linux: dome bundle; macOS: Dome.app
