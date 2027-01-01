@@ -1,4 +1,4 @@
-use crate::{Color, Motion, Node, glide, Place, Size, Style, part::{Slot, part}, theme::scale};
+use crate::{Color, Motion, Node, glide, Place, Size, Style, part::{Slot, part}, theme::{scale, whole}};
 use rune::{Align, El, Span, tok::TextStyle};
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
@@ -147,7 +147,7 @@ impl<S> From<Text> for Node<S> {
         if let Some((width, least)) = t.fit { font = fitted(&t.text, font, width.px(), least.px()) }
         if let Some(high) = t.within {
             let ((font, down), scale) = (within(high, font), scale());
-            let wide = (rune::text::measure(&t.text, &[], font, None).0 * scale).round() / scale;
+            let wide = whole(rune::text::measure(&t.text, &[], font, None).0);
             let left = if t.flush { -drawn(&t.text, font, scale)[0].round() / scale } else { 0.0 };
             let e = paint(live(rune::text(t.text).font(font).nowrap()).offset(left, down), &t.slot.place(), t.color, t.motion);
             let e = if t.plain { e.cache() } else { e };
@@ -157,7 +157,7 @@ impl<S> From<Text> for Node<S> {
             let scale = scale();
             let [_, top, _, bottom] = drawn(&t.text, font, scale);
             let (top, bottom) = (top.floor(), bottom.ceil());
-            let wide = (rune::text::measure(&t.text, &[], font, None).0 * scale).round() / scale;
+            let wide = whole(rune::text::measure(&t.text, &[], font, None).0);
             let e = paint(live(rune::text(t.text).font(font).nowrap()).offset(0.0, -top / scale), &t.slot.place(), t.color, t.motion);
             return Node::new(t.slot.put(crate::part::row().items_start().w(wide).h((bottom - top) / scale).paint_contained_self()).child(e));
         }

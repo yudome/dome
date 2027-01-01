@@ -1,30 +1,20 @@
 use crate::{Dome, color, data::{Forecast, Place as Spot}, motion, panel, size, space, text};
 use kit::{Act, Box, Field, Icon, Input, Key, Node, Part, Place, Popup, Press, Size, Stroke, Text, Ui};
 use source::json;
-use std::time::{Duration, Instant};
 
-pub const WEATHER: Popup<Dome> = panel::afloat(panel::popup("weather", weather, size::WEATHER)).on_key(keys).on_show(|s, on, _| if on { hold(s) } else { stop(s) });
+pub const WEATHER: Popup<Dome> = panel::afloat(panel::popup("weather", weather, size::WEATHER)).on_key(keys).on_show(|s, on, _| if on { s.card.brief.wake(&s.far) } else { stop(s) });
 
-const HOLD: Duration = Duration::from_millis(1800);
 const DAYS: usize = 7;
 
 #[derive(Default)]
-pub struct Card { over: bool, place: String, until: Option<Instant>, asks: Option<Ask>, find: Field, pick: usize, named: bool }
+pub struct Card { brief: panel::Brief, asks: Option<Ask>, find: Field, pick: usize, named: bool }
 
 #[derive(Clone, Copy, PartialEq)]
 enum Ask { Change, Add }
 
-fn hold(s: &mut Dome) {
-    s.card.until = Some(Instant::now() + HOLD);
-    s.far.after(HOLD, |_, _| {});
-}
-
 pub fn changed(s: &mut Dome) {
     s.card.pick = s.card.pick.min(s.live.data.weather.rows.len().saturating_sub(1));
-    let place = &s.live.data.weather.place_name;
-    if s.card.place == *place { return }
-    s.card.place.clone_from(place);
-    hold(s);
+    s.card.brief.notice(&s.far, &s.live.data.weather.place_name);
 }
 
 fn query(s: &mut Dome) {
@@ -57,12 +47,11 @@ fn shift(s: &Dome, by: i64) { s.link.command("weather", json!({ "shift": by })) 
 
 fn keys(s: &mut Dome, k: &Stroke, _: &mut Act) -> bool {
     if s.card.asks.is_some() { return false }
-    match &k.key {
-        Key::Enter => ask(s, Ask::Change),
-        Key::Left => shift(s, -1),
-        Key::Right => shift(s, 1),
-        Key::Text(t) if t == "h" => shift(s, -1),
-        Key::Text(t) if t == "l" => shift(s, 1),
+    let letter = match &k.key { Key::Text(t) => t.as_str(), _ => "" };
+    match (&k.key, letter) {
+        (Key::Enter, _) => ask(s, Ask::Change),
+        (Key::Left, _) | (_, "h") => shift(s, -1),
+        (Key::Right, _) | (_, "l") => shift(s, 1),
         _ => return false,
     }
     true
@@ -99,7 +88,7 @@ fn header(s: &Dome) -> Node<Dome> {
         let input = Input::new("Place", &s.card.find, |s: &mut Dome| &mut s.card.find).bare().style(text::PLACE).focused().on_key(typed).on_change(|s, _| query(s)).on_submit(|s, _| choose(s, s.card.pick));
         return Box::layers().fill_width().height(size::PLACE).child(ghost).child(Box::row().fill().child(input)).into();
     }
-    let shown = s.card.over || s.card.until.is_some_and(|t| Instant::now() < t);
+    let shown = s.card.brief.shown();
     let sign = |glyph: &str, name: &str| panel::sign(name, glyph, size::PLACE, size::PLACE_GLYPH, color::DIM, shown);
     let name = Box::row().height(size::PLACE).most_width(size::PLACE_MOST).child(Text::new(s.live.data.weather.place_name.as_str()).style(text::PLACE).color(if s.card.named { color::TEXT } else { color::MUTED }));
     Box::row().height(size::PLACE).fill_width()
@@ -157,5 +146,5 @@ fn weather(s: &Dome, _: &mut Ui<Dome>) -> Node<Dome> {
     let card = Box::column().pad(space::PANEL_PAD).gap(space::CARD_GAP).child(hero(s)).children(rows)
         .child(Box::row().height(size::UNIT).color(color::RULE))
         .child(Box::row().across(Place::Stretch).gap(space::FORECAST).children((0..count).map(|at| day(s, days.get(at)))));
-    Press::bare("Weather", card).pointer_only().on_hover(|s: &mut Dome, on, _| s.card.over = on).into()
+    Press::bare("Weather", card).pointer_only().on_hover(|s: &mut Dome, on, _| s.card.brief.over = on).into()
 }

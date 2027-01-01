@@ -26,8 +26,8 @@ fn shown(s: &mut Dome, on: bool, _: &mut Act) {
 }
 
 pub fn changed(s: &mut Dome) {
-    if s.live.up && !std::mem::replace(&mut s.agent.up, s.live.up) && s.agent.open { s.link.say(json!({ "gaze": true })) }
-    s.agent.up = s.live.up;
+    let was = std::mem::replace(&mut s.agent.up, s.live.up);
+    if s.live.up && !was && s.agent.open { s.link.say(json!({ "gaze": true })) }
     let d = &s.live.data;
     s.agent.face.feel(mood(d.state()));
     for (from, all) in s.agent.from.iter_mut().zip([&d.opencode.working, &d.opencode.done]) { *from = (*from).min(all.len().saturating_sub(ROWS)) }

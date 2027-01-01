@@ -265,6 +265,7 @@ fn talk(s: &Dome, ui: &Ui<Dome>, say: &Say) -> Piece {
     (w, h, Box::row().fill().child(card).enter(Enter::Pop(say.from), motion::LUPA_POP).key("lupa card").into())
 }
 
+#[derive(Clone, Copy)]
 struct Seat { x: f32, y: f32, size: f32 }
 
 impl Seat {
@@ -296,8 +297,7 @@ fn seat(s: &Dome, screen: &Screen, pill: f32) -> Seat {
     let side = pill / 2.0 + out;
     let (left, right, low) = (side - tuck * WIDE / 2.0, screen.width - side - tuck * WIDE / 2.0, screen.height - tuck * TALL - under - out * 2.0);
     let all = [(right, low), (left, low), (right, top), (left, top)].map(|(x, y)| Seat { x, y, size: tuck });
-    let at = all.iter().position(free).unwrap_or(0);
-    all.into_iter().nth(at).unwrap_or(home)
+    all.into_iter().find(free).unwrap_or(all[0])
 }
 
 fn moved(s: &mut Dome, (dx, dy): (f32, f32), ends: bool) {

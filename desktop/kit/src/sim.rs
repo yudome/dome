@@ -1,5 +1,5 @@
-use crate::{Bar, Box, Color, Frame, Image, Layer, LockNews, Node, Part, Picture, Remote, Screen, Seat, Shader, Shell, Text, Ui, act::{Ask, Change, Held, Hub, Shared, Spot}, color, effect, place::{self, Mark, Rect}, press::mark, reload, size, space, surface::{Away, Body, FRAME, Keys, Moved, Set, Spare, Stirred, Turned, flaps, spare}, text, theme, tip};
-use rune::{AppHandle, AppSpec, El, KeyEvent, Tx};
+use crate::{Bar, Box, Color, Frame, Image, Layer, LockNews, Node, Part, Picture, Remote, Screen, Seat, Shader, Shell, Text, Ui, act::{Ask, Change, Held, Hub, Shared, Spot, typed}, color, effect, place::{self, Mark, Rect}, press::mark, reload, size, space, surface::{Away, Body, FRAME, Keys, Moved, Set, Spare, Stirred, Turned, flaps, spare}, text, theme, tip};
+use rune::{AppHandle, AppSpec, El, Tx};
 use crate::part::el;
 use std::{cell::{Cell, RefCell}, rc::Rc, sync::{Arc, Mutex, OnceLock}, time::Duration};
 
@@ -65,12 +65,8 @@ pub fn simulate<S: 'static>(shell: Shell<S>, room: Room) {
     app.run()
 }
 
-pub(crate) fn typed<S>(h: &mut Held<S>, k: &KeyEvent, tx: &mut Tx) -> bool { h.typed(k, tx) }
-
 impl<S: 'static> Sim<S> {
     fn whole(&self) -> Screen { Screen { name: NAME.into(), x: 0.0, y: 0.0, width: self.room.size.0, height: self.room.size.1, scale: 1.0 } }
-
-    fn grabs(&self, name: &str) -> bool { self.set.grabs(name) }
 
     fn hide(&self, tx: &mut Tx, which: impl Fn(&str) -> bool) {
         for s in self.shown.borrow_mut().iter_mut().filter(|s| s.gone_at.is_none() && which(s.name)) {
@@ -83,7 +79,7 @@ impl<S: 'static> Sim<S> {
     }
 
     fn show(&self, tx: &mut Tx, name: &'static str) -> bool {
-        if !self.set.popups.iter().any(|p| p.name == name) && !self.set.overlays.iter().any(|o| o.name == name) { return false }
+        if self.set.popup(name).is_none() && self.set.overlay(name).is_none() { return false }
         self.hide(tx, |n| n != name && self.set.yields(n, name));
         let mut shown = self.shown.borrow_mut();
         let old = shown.iter().position(|s| s.name == name).map(|i| shown.remove(i));
@@ -97,7 +93,7 @@ impl<S: 'static> Sim<S> {
         if self.set.lock.is_none() || self.locked.replace(on) == on { return }
         let Some(f) = self.set.news else { return };
         let ((), asks) = state.clone().act(tx, |s, act| f(s, if on { LockNews::Locked } else { LockNews::Unlocked }, act));
-        self.after(&Spot { name: NAME, screen: Screen { name: NAME.into(), x: 0.0, y: 0.0, width: 0.0, height: 0.0, scale: 1.0 } }, asks, state, tx);
+        self.after(&Spot { name: NAME, screen: self.whole() }, asks, state, tx);
     }
 
     fn bar(&self, b: &'static Bar<S>, r: Rect, s: &S, ui: &mut Ui<S>) -> El {
@@ -140,14 +136,15 @@ impl<S: 'static> Sim<S> {
         }
         let shown: Vec<(&'static str, bool)> = self.shown.borrow().iter().map(|s| (s.name, s.gone_at.is_none())).collect();
         for (name, stays) in shown {
-            let (layer, made) = if let Some(p) = self.set.popups.iter().find(|p| p.name == name) {
+            let (layer, made) = if let Some(p) = self.set.popup(name) {
                 let from = marks.iter().rev().find(|(n, _)| *n == name).and_then(|m| m.1);
                 let side = from.map_or_else(|| self.set.bars.first().map_or(crate::Side::Top, |b| self.set.side(b)), |m| m.0);
-                let under = self.set.stand(name, s, &screen).under(side, p.gap);
+                let stand = self.set.stand(name, s, &screen);
+                let under = stand.under(side, p.gap);
                 let body = Body::Float { width: p.width, framed: p.framed, line: p.line, motion: p.motion, from: (!p.still).then_some(side), under, room: None };
                 let inside = (p.view)(s, ui);
-                (Layer::Overlay, self.float(name, body, inside, free, |own| place::popup(&self.set, p, &screen, from, self.set.stand(name, s, &screen), own), spare(p.framed, under), |own| self.set.far(name, s, &screen, Some(own)), ui))
-            } else if let Some(o) = self.set.overlays.iter().find(|o| o.name == name) {
+                (Layer::Overlay, self.float(name, body, inside, free, |own| place::popup(&self.set, p, &screen, from, stand, own), spare(p.framed, under), |own| self.set.far(name, s, &screen, Some(own)), ui))
+            } else if let Some(o) = self.set.overlay(name) {
                 let inside = (o.view)(s, ui);
                 let made = if o.full {
                     let open = self.shown.borrow().iter().any(|s| s.name == name && s.open);
@@ -158,7 +155,7 @@ impl<S: 'static> Sim<S> {
                 };
                 (o.layer, made)
             } else { continue };
-            if stays && self.grabs(name) {
+            if stays && self.set.grabs(name) {
                 layers[layer as usize].push(el().absolute(0.0, 0.0).w(w).h(h).key("outside").label("Outside").on_press(|h: &mut Held<S>, tx: &mut Tx| { h.shut(tx); }));
             }
             layers[layer as usize].push(made);
@@ -207,7 +204,7 @@ impl<S: 'static> Hub<S> for Sim<S> {
                 Ask::Close(n) => self.hide(tx, |name| name == n),
                 Ask::Toggle(n) if self.is_open(n) => self.hide(tx, |name| name == n),
                 Ask::Toggle(n) => back |= self.show(tx, n),
-                Ask::ClosePopups => self.hide(tx, |name| self.set.popups.iter().any(|p| p.name == name)),
+                Ask::ClosePopups => self.hide(tx, |name| self.set.popup(name).is_some()),
                 Ask::CloseAll => self.hide(tx, |name| self.set.passes(name)),
                 Ask::Lock => self.lock(true, state, tx),
                 Ask::Unlock => self.lock(false, state, tx),
@@ -235,7 +232,7 @@ impl<S: 'static> Hub<S> for Sim<S> {
     fn is_open(&self, name: &str) -> bool { self.shown.borrow().iter().any(|s| s.name == name && s.gone_at.is_none()) }
     fn front(&self, state: &S) -> Option<&'static str> {
         if self.locked.get() { return self.set.lock.map(|l| l.name) }
-        self.shown.borrow().iter().rev().find(|s| s.gone_at.is_none() && (self.grabs(s.name) || self.set.holds(s.name, state, &self.whole()))).map(|s| s.name)
+        self.shown.borrow().iter().rev().find(|s| s.gone_at.is_none() && (self.set.grabs(s.name) || self.set.holds(s.name, state, &self.whole()))).map(|s| s.name)
     }
     fn known(&self, name: &str) -> Option<Ask> {
         self.set.known(name).map(|a| if let Ask::Toggle(n) = a { Ask::Open(n) } else { a })

@@ -118,8 +118,8 @@ fn keep(s: &Dome) {
     if plugin.state != "settled" { return }
     let (link, set) = (s.link.clone(), &s.live.data.settings);
     let glow = (set.wallpaper_scene_bloom, set.wallpaper_scene_glow);
-    let Some(folder) = std::env::var_os("XDG_CACHE_HOME").map(Into::into).or_else(|| Some(std::path::PathBuf::from(std::env::var_os("HOME")?).join(".cache"))) else { return };
-    std::thread::spawn(move || match cells.painted(glow.0, glow.1).and_then(|p| p.save(&folder.join("yudae").join(format!("scene-{}.png", plugin.id)))) {
+    let folder = crate::lock::cache();
+    std::thread::spawn(move || match cells.painted(glow.0, glow.1).and_then(|p| p.save(&folder.join(format!("scene-{}.png", plugin.id)))) {
         Ok(()) => link.command("wallpaper", json!({ "still": plugin.id })),
         Err(why) => eprintln!("wallpaper: {why}"),
     });

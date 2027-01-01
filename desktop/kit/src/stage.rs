@@ -1,4 +1,4 @@
-use crate::{Act, blame::{self, Cost}, level::{self, Askew, Leaf}, Key, Node, Room, Screen, Shell, Ui, sim::{self, Post}, act::{Held, Shared, Spot}, surface::Body};
+use crate::{Act, blame::{self, Cost}, level::{self, Askew, Leaf}, Key, Node, Room, Screen, Shell, Ui, sim::{self, Post}, act::{Held, Shared, Spot, typed}, surface::Body};
 use std::{rc::Rc, sync::{Arc, OnceLock}, time::{Duration, Instant}};
 use rune::{Env, KeyEvent, Mods, PointerButton, Runtime, render::{Gpu, OFFSCREEN_FORMAT, Offscreen, Renderer}};
 
@@ -124,7 +124,7 @@ impl<S: 'static> Stage<S> {
         let front = |h: &Held<S>| h.hub.as_ref().and_then(|hub| hub.front(h.state.get()));
         let before = front(&self.run.state);
         self.run.key(event.clone());
-        if before.is_some() && front(&self.run.state) == before { self.run.update(|h, tx| { sim::typed(h, &event, tx); }) }
+        if before.is_some() && front(&self.run.state) == before { self.run.update(|h, tx| { typed(h, &event, tx); }) }
     }
     pub fn type_text(&mut self, text: &str) { for c in text.chars() { self.key(Key::Text(c.to_string())) } }
     pub fn overflow(&self) -> Vec<String> { self.run.overflow_warnings().iter().map(|w| format!("{w:?}")).collect() }

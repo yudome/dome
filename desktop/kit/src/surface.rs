@@ -261,10 +261,7 @@ impl<S> Set<S> {
     pub(crate) fn side(&self, b: &Bar<S>) -> Side { self.sides.borrow().get(b.name).copied().unwrap_or(b.side) }
     pub(crate) fn turn(&self, s: &S) { for b in &self.bars { if let Some(f) = b.side_by { self.sides.borrow_mut().insert(b.name, f(s)); } } }
     pub(crate) fn names(&self) -> Vec<&'static str> { self.popups.iter().map(|p| p.name).chain(self.overlays.iter().map(|o| o.name)).chain(self.lock.map(|l| l.name)).collect() }
-    pub(crate) fn known(&self, name: &str) -> Option<Ask> {
-        let floats = self.popups.iter().map(|p| p.name).chain(self.overlays.iter().map(|o| o.name)).find(|n| *n == name);
-        floats.map(Ask::Toggle).or_else(|| self.lock.filter(|l| l.name == name).map(|_| Ask::Lock))
-    }
+    pub(crate) fn known(&self, name: &str) -> Option<Ask> { self.popup(name).map(|p| Ask::Toggle(p.name)).or_else(|| self.overlay(name).map(|o| Ask::Toggle(o.name))).or_else(|| self.locks(name).map(|_| Ask::Lock)) }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -278,18 +275,15 @@ impl Away { pub(crate) fn at_once(self) -> Self { Self { jumps: true, ..self } }
 pub(crate) type Spare = [f32; 4];
 
 pub(crate) fn spare(framed: bool, under: Option<(Side, Space)>) -> Spare {
-    let mut all = [bleed(framed); 4];
+    let mut all = [if framed { let (y, blur, _) = shadow::POPUP.drop(); (y.abs() + 1.5 * blur).ceil() } else { 0.0 }; 4];
     if let Some((side, gap)) = under { let i = match side { Side::Left => 0, Side::Top => 1, Side::Right => 2, Side::Bottom => 3 }; all[i] = all[i].min(gap.px()) }
     all
 }
 
-fn bleed(framed: bool) -> f32 { if framed { let (y, blur, _) = shadow::POPUP.drop(); (y.abs() + 1.5 * blur).ceil() } else { 0.0 } }
-
 impl Body {
     pub(crate) fn lasts(self) -> f32 {
         match self {
-            Body::Float { motion, .. } => motion.spring().duration,
-            Body::Seated { motion, .. } => motion.spring().duration,
+            Body::Float { motion, .. } | Body::Seated { motion, .. } => motion.spring().duration,
             Body::Full { motion, veil, .. } => motion.spring().duration.max(veil.map_or(0.0, |(_, m)| m.spring().duration)),
             Body::Plain | Body::Lock => 0.0,
         }

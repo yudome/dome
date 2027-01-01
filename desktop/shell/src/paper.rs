@@ -4,7 +4,7 @@ use std::{collections::BTreeMap, path::Path, time::Duration};
 
 pub const PAPER: Overlay<Dome> = Overlay::new("paper", draw).full().quiet().layer(Layer::Background).on_every_screen().known_as("yudae-wallpaper").draws_when(|s| s.paper.turn);
 
-const WIDEST: u32 = 3840;
+pub const WIDEST: u32 = 3840;
 
 #[derive(Default)]
 pub struct Hung { walls: BTreeMap<String, Panel>, held: bool, serial: u64, turn: u64 }

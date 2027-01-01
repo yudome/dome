@@ -95,7 +95,13 @@ pub(crate) fn dress(text: &str) -> Result<bool, String> {
     Ok(true)
 }
 
-fn worn(own: &Theme, text: &str) -> Result<(), String> { swap(Theme::read(Some(own), text, &|n| Err(format!("no file {n}")))?) }
+fn worn(own: &Theme, text: &str) -> Result<(), String> {
+    let theme = Theme::read(Some(own), text, &|n| Err(format!("no file {n}")))?;
+    LIVE.with(|l| theme.same_names(&l.borrow().theme))?;
+    let next = Live::new(theme)?;
+    LIVE.with(|l| *l.borrow_mut() = next);
+    Ok(())
+}
 
 fn change(own: Theme) -> Result<(), String> {
     LIVE.with(|l| own.same_names(&l.borrow().theme))?;
@@ -110,13 +116,6 @@ pub(crate) fn refresh(own: Option<&Source>) -> Result<(), String> {
     let first = Path::new(crate::BASE.path);
     let base = if first.is_file() { Theme::open(first, None)? } else { base() };
     change(match own { Some(own) => Theme::open(Path::new(own.path), Some(&base))?, None => base })
-}
-
-fn swap(theme: Theme) -> Result<(), String> {
-    LIVE.with(|l| theme.same_names(&l.borrow().theme))?;
-    let next = Live::new(theme)?;
-    LIVE.with(|l| *l.borrow_mut() = next);
-    Ok(())
 }
 
 pub fn name() -> String { look(|t| t.name.clone()) }

@@ -147,7 +147,7 @@ fn shell() -> Shell<Dome> {
         "windows" => { switcher::call(s, act); Ok(()) }
         "windowsLeft" | "windowsRight" | "windowsUp" | "windowsDown" => { switcher::walk(s, &name["windows".len()..]); Ok(()) }
         "closeLauncher" => { act.close(&launcher::LAUNCH); act.close(&switcher::SWITCH); Ok(()) }
-        "speedtest" => { act.open(&net::NETWORK); if self::running(s) { return Ok(()) } net::test(s); Ok(()) }
+        "speedtest" => { act.open(&net::NETWORK); if s.live.data.network.speed.stage.is_empty() { net::test(s) } Ok(()) }
         "powerMenu" => { act.open(&leave::LEAVE); Ok(()) }
         "lupa" => { lupa::toggle(s, act); Ok(()) }
         "tray" => { tray::turn(s, act); Ok(()) }
@@ -158,8 +158,6 @@ fn shell() -> Shell<Dome> {
         _ => Err(format!("nothing here is called {name}")),
     })
 }
-
-fn running(s: &Dome) -> bool { !s.live.data.network.speed.stage.is_empty() }
 
 fn greeter() -> Shell<Dome> { Shell::new("dome-greeter", Dome::greeter).theme(&THEMES[0]).text_edges(Edges::Colored).overlay(&lock::GREETER).overlay(&sign::SIGN) }
 

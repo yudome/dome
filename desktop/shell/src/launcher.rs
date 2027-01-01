@@ -10,6 +10,7 @@ pub const LAUNCH: Overlay<Dome> = Overlay::new("search", card).known_as("launche
 const PATIENCE: Duration = Duration::from_millis(150);
 const GONE: Duration = Duration::from_millis(400);
 
+#[derive(Default)]
 pub struct Launch {
     pub now: data::Launcher, pub at: usize, pub first: usize, pub picked: String, pub backdrop: Option<Picture>, pub behind: String,
     field: Field, turn: i64, open: bool, waits: bool, recalls: bool, pointer: Option<((f32, f32), bool)>, files: i64, clip: String, more: usize,
@@ -17,8 +18,7 @@ pub struct Launch {
 
 impl Launch {
     pub fn new() -> Self {
-        let turn = std::time::SystemTime::UNIX_EPOCH.elapsed().map_or(1, |t| t.as_millis() as i64);
-        Self { now: data::Launcher::default(), at: 0, first: 0, picked: String::new(), backdrop: None, behind: String::new(), field: Field::new(""), turn, open: false, waits: false, recalls: false, pointer: None, files: -1, clip: String::new(), more: 0 }
+        Self { turn: std::time::SystemTime::UNIX_EPOCH.elapsed().map_or(1, |t| t.as_millis() as i64), files: -1, ..Self::default() }
     }
     pub fn carousel(&self) -> bool { matches!(self.now.page.as_str(), "appearance/wallpaper/images" | "appearance/wallpaper/live" | "appearance/theme") }
     pub fn row(&self) -> Option<&data::Row> { self.now.results.get(self.at) }

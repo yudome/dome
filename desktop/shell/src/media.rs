@@ -24,13 +24,11 @@ pub fn changed(s: &mut Dome, act: &mut Act) {
 fn send(s: &Dome, what: &str) { s.link.command("media", what) }
 
 fn keys(s: &mut Dome, k: &Stroke, _: &mut Act) -> bool {
-    match &k.key {
-        Key::Left => send(s, "previous"),
-        Key::Right => send(s, "next"),
-        Key::Text(t) if t == "h" => send(s, "previous"),
-        Key::Text(t) if t == "l" => send(s, "next"),
-        Key::Text(t) if t == " " => send(s, "playPause"),
-        Key::Enter => send(s, "playPause"),
+    let letter = match &k.key { Key::Text(t) => t.as_str(), _ => "" };
+    match (&k.key, letter) {
+        (Key::Left, _) | (_, "h") => send(s, "previous"),
+        (Key::Right, _) | (_, "l") => send(s, "next"),
+        (Key::Enter, _) | (_, " ") => send(s, "playPause"),
         _ => return false,
     }
     true

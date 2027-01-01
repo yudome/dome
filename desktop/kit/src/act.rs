@@ -159,6 +159,8 @@ impl<S> Held<S> {
     }
 }
 
+pub(crate) fn typed<S: 'static>(h: &mut Held<S>, k: &KeyEvent, tx: &mut Tx) -> bool { h.typed(k, tx) }
+
 pub struct Ui<'a, S: 'static>(pub(crate) &'a mut Cx<Held<S>>, pub(crate) &'a Held<S>);
 
 impl<S> Ui<'_, S> {

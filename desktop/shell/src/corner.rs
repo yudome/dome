@@ -11,11 +11,8 @@ fn draw(s: &Dome, _: &mut Ui<Dome>) -> Node<Dome> {
     let stack = |at: &'static str, side: Place| Box::column().across(side).gap(space::OUT).children(d.plugins.shell.iter().filter(move |c| c.at == at).map(move |c| {
         Box::row().pad_x(space::OUT).pad_y(space::CORNER).color(color::GLASS).border(line::HAIR, color::DIM).child(Text::new(c.text.replace("{agent}", agent)).style(text::LABEL).color(color::MUTED)).key(format!("corner {}", c.id))
     }));
-    let row = |y: &'static str, across: Place| {
-        let (left, right) = if y == "top" { ("top-left", "top-right") } else { ("bottom-left", "bottom-right") };
-        Box::row().fill_width().along(Place::Apart).across(across).child(stack(left, Place::Start)).child(stack(right, Place::End))
-    };
-    Box::column().fill().along(Place::Apart).pad_x(space::CORNER_X).pad_y(space::CORNER_Y).child(row("top", Place::Start)).child(row("bottom", Place::End)).into()
+    let row = |left: &'static str, right: &'static str, across: Place| Box::row().fill_width().along(Place::Apart).across(across).child(stack(left, Place::Start)).child(stack(right, Place::End));
+    Box::column().fill().along(Place::Apart).pad_x(space::CORNER_X).pad_y(space::CORNER_Y).child(row("top-left", "top-right", Place::Start)).child(row("bottom-left", "bottom-right", Place::End)).into()
 }
 
 #[cfg(test)]

@@ -1,4 +1,4 @@
-use crate::{Dome, alpha, clock, color, data::{Backdrop, Border, Edges, Person, Session, Settings, Shade, Strip}, greetd::{Door, Said}, leave::{Cell, cell}, look::rgb, motion, pam, size, space, text, wall};
+use crate::{Dome, alpha, clock, color, data::{Backdrop, Border, Edges, Person, Session, Settings, Shade, Strip}, greetd::{Door, Said}, leave::{Cell, cell}, look::rgb, motion, pam, paper, size, space, text, wall};
 use kit::{Act, Box, Clip, Still, Remote, Video, Layer, Overlay, Cells, Dots, Frame, Icon, Image, Key, Lock, LockNews, Node, Part, Picture, Place, Press, Stroke, Text, Ui};
 use source::json;
 use std::{path::{Path, PathBuf}, time::{Duration, Instant}};
@@ -206,8 +206,8 @@ fn wanted_at_start() -> bool {
 pub fn changed(s: &mut Dome, act: &mut Act) {
     let l = &s.live.data.lockscreen;
     let (locked, idle) = (l.locked, l.idle);
-    if locked && !std::mem::replace(&mut s.guard.seen, locked) { lock(s, idle, act) }
-    s.guard.seen = locked;
+    let was = std::mem::replace(&mut s.guard.seen, locked);
+    if locked && !was { lock(s, idle, act) }
     if s.guard.on { behind(s, act) }
 }
 
@@ -244,10 +244,8 @@ fn behind(s: &mut Dome, _: &mut Act) {
     s.guard.back = back.unwrap_or_else(|why| { eprintln!("lock: {why}"); Back::Plain });
 }
 
-const WIDEST: u32 = 3840;
-
 fn read(path: &str) -> Picture {
-    Picture::file(Path::new(path), WIDEST).unwrap_or_else(|why| { eprintln!("lock: {why}"); Picture::from_rgba(1, 1, vec![0, 0, 0, 255]).expect("one dot") })
+    Picture::file(Path::new(path), paper::WIDEST).unwrap_or_else(|why| { eprintln!("lock: {why}"); Picture::from_rgba(1, 1, vec![0, 0, 0, 255]).expect("one dot") })
 }
 
 fn video(of: &Backdrop, far: Remote<Dome>) -> Clip {

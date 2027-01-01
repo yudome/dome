@@ -77,6 +77,7 @@ fn power(s: &Dome, _: &mut Ui<Dome>) -> Node<Dome> {
     let d = &s.live.data;
     let (set, now) = (&d.settings, mode(d));
     let ink = if now == 0 { color::DIM } else { color::TEXT };
+    let names = names(s);
     let dragged = s.scale.drag.and_then(|i| d.system.governors.get(i));
     let total = dragged.unwrap_or(&d.system.governor);
     let river = d.battery().map(|b| {
@@ -85,8 +86,8 @@ fn power(s: &Dome, _: &mut Ui<Dome>) -> Node<Dome> {
         panel::inset(if way == 0.0 { river.values([0.0; 4]) } else { river.beat(motion::FLOW) })
     });
     let awake = Box::row().height(size::AWAKE).gap(space::PAIR)
-        .child(Box::row().grow().gap(space::AWAKE_GAP).child(Box::row().center().square(size::AWAKE_ICON).child(Icon::glyph(set.icon_awake.as_str()).size(size::AWAKE_ICON).color(ink))).child(panel::label(names(s)[now]).color(ink).grow()))
-        .child(panel::pill(s, "awake", &[(&set.icon_awake_off, names(s)[0]), (&set.icon_awake_auto, names(s)[1]), (&set.icon_awake_on, names(s)[2])], now, |s, i| stay(s, MODES[i])));
+        .child(Box::row().grow().gap(space::AWAKE_GAP).child(Box::row().center().square(size::AWAKE_ICON).child(Icon::glyph(set.icon_awake.as_str()).size(size::AWAKE_ICON).color(ink))).child(panel::label(names[now]).color(ink).grow()))
+        .child(panel::pill(s, "awake", &[(&set.icon_awake_off, names[0]), (&set.icon_awake_auto, names[1]), (&set.icon_awake_on, names[2])], now, |s, i| stay(s, MODES[i])));
     panel::page(&set.power_governor_title, if total.is_empty() { "0%" } else { total }, "").children(river)
         .child(panel::inset(govern(s))).child(panel::inset(Box::row().height(size::UNIT).color(color::DIM))).child(panel::inset(awake)).into()
 }

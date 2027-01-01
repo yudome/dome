@@ -19,7 +19,7 @@ pub fn changed(s: &mut Dome, act: &mut Act) {
     let now = d.notifications.seq;
     if s.notes.heard.replace(now).is_none_or(|before| before == now) { return }
     let Some(new) = d.notifications.list.iter().find(|n| n.id == d.notifications.last) else { return };
-    if new.kind == CALM { let new = new.clone(); vmnotice::show(s, new, act); return }
+    if new.kind == CALM { vmnotice::show(s, new.clone(), act); return }
     if s.notes.open { return }
     let stays = if new.timeout > 0 { new.timeout } else { d.settings.notify_timeout };
     act.open(&TOAST);

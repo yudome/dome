@@ -576,21 +576,16 @@ fn qt(color: &str, share: f32) -> String {
 
 fn tint(own: &str, other: &str) -> String { qt(if own.is_empty() { other } else { own }, 1.0) }
 
+fn hex([r, g, b]: [u8; 3]) -> String { format!("#{r:02x}{g:02x}{b:02x}") }
+
 fn blend(a: &str, b: &str, share: f32) -> String {
     let (a, b) = (rgb(a).unwrap_or([255; 3]), rgb(b).unwrap_or([63; 3]));
-    let [r, g, b] = [0, 1, 2].map(|i| (f32::from(a[i]) * (1.0 - share) + f32::from(b[i]) * share).round() as u8);
-    format!("#{r:02x}{g:02x}{b:02x}")
+    hex([0, 1, 2].map(|i| (f32::from(a[i]) * (1.0 - share) + f32::from(b[i]) * share).round() as u8))
 }
 
-fn darker(hex: &str, by: f32) -> String {
-    let [r, g, b] = rgb(hex).unwrap_or_default().map(|c| (f32::from(c) / by.max(1.0)).round() as u8);
-    format!("#{r:02x}{g:02x}{b:02x}")
-}
+fn darker(ink: &str, by: f32) -> String { hex(rgb(ink).unwrap_or_default().map(|c| (f32::from(c) / by.max(1.0)).round() as u8)) }
 
-fn turned(hex: &str) -> String {
-    let [r, g, b] = rgb(hex).unwrap_or([255; 3]).map(|c| 255 - c);
-    format!("#{r:02x}{g:02x}{b:02x}")
-}
+fn turned(ink: &str) -> String { hex(rgb(ink).unwrap_or([255; 3]).map(|c| 255 - c)) }
 
 #[cfg(test)]
 mod tests {

@@ -1,4 +1,4 @@
-use crate::{Color, Motion, Node, Size, Space, Style, glide, part::{Slot, el, part, row}, theme::scale, words::{drawn, seat}};
+use crate::{Color, Motion, Node, Size, Space, Style, glide, part::{Slot, el, part, row}, theme::{scale, whole}, words::{drawn, seat}};
 use rune::El;
 
 pub struct Dots { slot: Slot, count: usize, words: Option<String>, room: Size, dot: Size, gap: Space, high: Size, caret: Option<(Size, Motion)>, style: Style, color: Color, picked: Option<(Color, Color)>, grow: Motion, shrink: Motion, glide: Motion, ink: Motion }
@@ -17,10 +17,6 @@ impl Dots {
     pub fn pops(mut self, grow: Motion, shrink: Motion) -> Self { self.grow = grow; self.shrink = shrink; self }
     pub fn motion(mut self, glide: Motion, ink: Motion) -> Self { self.glide = glide; self.ink = ink; self }
 }
-
-fn whole(v: f32) -> f32 { (v * scale()).round() / scale() }
-
-fn middle(high: f32, own: f32) -> f32 { whole((high - own) / 2.0) }
 
 impl<S> From<Dots> for Node<S> {
     fn from(d: Dots) -> Self {
@@ -52,7 +48,7 @@ impl<S> From<Dots> for Node<S> {
                         .scale(if on { 1.0 } else { 0.0 }).scale_motion(if on { d.grow } else { d.shrink }.plays())
                         .opacity(if on { 1.0 } else { 0.0 }).opacity_motion(d.glide.plays())
                 });
-                kids.push(slides(row().absolute(0.0, middle(high, dot)).gap(gap).key(format!("{place} dots")).children(marks), start))
+                kids.push(slides(row().absolute(0.0, whole((high - dot) / 2.0)).gap(gap).key(format!("{place} dots")).children(marks), start))
             }
         }
         if let Some((width, blink)) = d.caret && d.picked.is_none() {
