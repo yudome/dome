@@ -53,7 +53,7 @@ pub fn run(io: Io, args: []const []const u8) !void {
 	const allocator = arena.allocator();
 
 	const state = fetch(io, allocator) orelse {
-		std.debug.print("yudaemond is not running\n", .{});
+		std.debug.print("dome is not running\n", .{});
 		std.process.exit(2);
 	};
 
@@ -86,6 +86,7 @@ pub fn run(io: Io, args: []const []const u8) !void {
 
 	sortmod.stable(Hog, hogs.items, {}, byRss);
 
+	const build = lastBuild(io, allocator);
 	const report = Report{
 		.binaryBytes = binarySize(io),
 		.bootMs = boot,
@@ -96,8 +97,8 @@ pub fn run(io: Io, args: []const []const u8) !void {
 		.shellRssKb = after.shell_rss,
 		.daemonPid = daemon_pid,
 		.hogs = hogs.items[0..@min(10, hogs.items.len)],
-		.buildMs = lastBuild(io, allocator).ms,
-		.cacheMb = lastBuild(io, allocator).cache_mb,
+		.buildMs = build.ms,
+		.cacheMb = build.cache_mb,
 	};
 
 	var buffer: [16384]u8 = undefined;

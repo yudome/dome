@@ -21,3 +21,8 @@ pub fn request(allocator: Allocator, body: []const u8) !std.json.Parsed(json.Val
 
 	return parsed;
 }
+
+pub fn field(writer: *std.Io.Writer, key: []const u8, text: []const u8) !void {
+	try writer.writeAll(key);
+	try json.encodeText(writer, text);
+}

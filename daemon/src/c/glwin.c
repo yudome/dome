@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "glwin.h"
 #include "wl.h"
+#include "util.h"
 
 #include <math.h>
 #include <poll.h>
@@ -29,8 +30,8 @@ static FILE *gl_log_file(void) {
 		tried = 1;
 		const char *dir = getenv("XDG_RUNTIME_DIR");
 		char path[512];
-		if (dir && dir[0]) snprintf(path, sizeof path, "%s/yudae-gl.log", dir);
-		else snprintf(path, sizeof path, "/tmp/yudae-gl.log");
+		if (dir && dir[0]) snprintf(path, sizeof path, "%s/dome-gl.log", dir);
+		else snprintf(path, sizeof path, "/tmp/dome-gl.log");
 		file = fopen(path, "a");
 		if (file) setvbuf(file, NULL, _IOLBF, 0);
 	}
@@ -40,7 +41,7 @@ static FILE *gl_log_file(void) {
 void glw_log(const char *fmt, ...) {
 	va_list args;
 	va_start(args, fmt);
-	fputs("yudaemond: gl ", stderr);
+	fputs("dome: gl ", stderr);
 	vfprintf(stderr, fmt, args);
 	fputc('\n', stderr);
 	va_end(args);
@@ -48,7 +49,7 @@ void glw_log(const char *fmt, ...) {
 	FILE *file = gl_log_file();
 	if (!file) return;
 	va_start(args, fmt);
-	fputs("yudaemond: gl ", file);
+	fputs("dome: gl ", file);
 	vfprintf(file, fmt, args);
 	fputc('\n', file);
 	va_end(args);
@@ -102,7 +103,6 @@ static void pointer_enter(void *data, struct wl_pointer *p, uint32_t serial, str
 	(void)p;
 	glw_display *g = data;
 	g->enter_serial = serial;
-	g->enter_surface = surf;
 	g->pointer_surface = surf;
 	g->ptr_x = wl_fixed_to_double(sx);
 	g->ptr_y = wl_fixed_to_double(sy);
@@ -187,15 +187,11 @@ static void keyboard_keymap(void *data, struct wl_keyboard *k, uint32_t format, 
 }
 
 static void keyboard_enter(void *data, struct wl_keyboard *k, uint32_t serial, struct wl_surface *surf, struct wl_array *keys) {
-	(void)k; (void)serial; (void)keys;
-	glw_display *g = data;
-	g->keyboard_surface = surf;
+	(void)data; (void)k; (void)serial; (void)surf; (void)keys;
 }
 
 static void keyboard_leave(void *data, struct wl_keyboard *k, uint32_t serial, struct wl_surface *surf) {
-	(void)k; (void)serial;
-	glw_display *g = data;
-	if (g->keyboard_surface == surf) g->keyboard_surface = NULL;
+	(void)data; (void)k; (void)serial; (void)surf;
 }
 
 static int mod_flags(struct xkb_state *state) {
@@ -214,8 +210,7 @@ static void keyboard_key(void *data, struct wl_keyboard *k, uint32_t serial, uin
 	const xkb_keysym_t sym = xkb_state_key_get_one_sym(g->xkb_state, code);
 	const uint32_t ch = xkb_state_key_get_utf32(g->xkb_state, code);
 	xkb_state_update_key(g->xkb_state, code, state == WL_KEYBOARD_KEY_STATE_PRESSED ? XKB_KEY_DOWN : XKB_KEY_UP);
-	g->mods = mod_flags(g->xkb_state);
-	if (g->listener.key) g->listener.key(g->listener.ctx, (uint32_t)sym, ch, g->mods, state == WL_KEYBOARD_KEY_STATE_PRESSED);
+	if (g->listener.key) g->listener.key(g->listener.ctx, (uint32_t)sym, ch, mod_flags(g->xkb_state), state == WL_KEYBOARD_KEY_STATE_PRESSED);
 }
 
 static void keyboard_modifiers(void *data, struct wl_keyboard *k, uint32_t serial, uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group) {
@@ -223,7 +218,6 @@ static void keyboard_modifiers(void *data, struct wl_keyboard *k, uint32_t seria
 	glw_display *g = data;
 	if (!g->xkb_state) return;
 	xkb_state_update_mask(g->xkb_state, depressed, latched, locked, 0, 0, group);
-	g->mods = mod_flags(g->xkb_state);
 }
 
 static void keyboard_repeat(void *data, struct wl_keyboard *k, int32_t rate, int32_t delay) {
@@ -411,11 +405,6 @@ static void gl_down(glw_display *g) {
 	g->egl = EGL_NO_DISPLAY;
 }
 
-static int fail(char *err, int len, const char *msg) {
-	if (err && len > 0) snprintf(err, len, "%s", msg);
-	return -1;
-}
-
 int glw_open(glw_display *g, const glw_listener *listener, char *err, int errlen) {
 	memset(g, 0, sizeof *g);
 	if (listener) g->listener = *listener;
@@ -477,8 +466,6 @@ int glw_surface_size(glw_display *g, glw_surface *s, int logical_w, int logical_
 	if (!s->wl) return -1;
 	if (logical_w < 1) logical_w = 1;
 	if (logical_h < 1) logical_h = 1;
-	s->lw = logical_w;
-	s->lh = logical_h;
 	const int scale = s->scale120 > 0 ? s->scale120 : 120;
 	if (buffer_w <= 0) buffer_w = (logical_w * scale + 119) / 120;
 	if (buffer_h <= 0) buffer_h = (logical_h * scale + 119) / 120;

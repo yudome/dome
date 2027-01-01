@@ -20,9 +20,9 @@ const filesmod = @import("../files/files.zig");
 
 const settle_ms = 400;
 
-extern "c" fn yudae_xdg_type(path: [*:0]const u8, out: [*]u8, len: usize) c_int;
-extern "c" fn yudae_xdg_handlers(mime: [*:0]const u8, out: [*]u8, len: usize) c_int;
-extern "c" fn yudae_xdg_set_default(mime: [*:0]const u8, id: [*:0]const u8) c_int;
+extern "c" fn dome_xdg_type(path: [*:0]const u8, out: [*]u8, len: usize) c_int;
+extern "c" fn dome_xdg_handlers(mime: [*:0]const u8, out: [*]u8, len: usize) c_int;
+extern "c" fn dome_xdg_set_default(mime: [*:0]const u8, id: [*:0]const u8) c_int;
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -38,17 +38,6 @@ pub const Entry = struct {
 	terminal: bool = false,
 	wmclass: []u8 = &.{},
 	comment: []u8 = &.{},
-};
-
-pub const EntryOut = struct {
-	id: []const u8,
-	name: []const u8,
-	icon: []const u8,
-	exec: []const u8,
-	command: []const u8,
-	terminal: bool,
-	wmclass: []const u8,
-	comment: []const u8,
 };
 
 pub const Launch = struct {
@@ -110,7 +99,7 @@ pub const Apps = struct {
 		const path = Io.Dir.cwd().realPathFileAlloc(self.io, try files.resolve(arena, wanted), arena) catch return error.NotFound;
 		if (files.hidden(path)) return error.Protected;
 		var buffer: [256]u8 = undefined;
-		const len = yudae_xdg_type(path.ptr, &buffer, buffer.len);
+		const len = dome_xdg_type(path.ptr, &buffer, buffer.len);
 		return .{ .path = path, .uri = try entrymod.fileUri(arena, path), .mime = if (len > 0) try arena.dupe(u8, buffer[0..@intCast(len)]) else "application/octet-stream" };
 	}
 
@@ -118,12 +107,11 @@ pub const Apps = struct {
 
 	fn handlers(arena: Allocator, mime: []const u8) !struct { default: []const u8, apps: []const Handler } {
 		const buffer = try arena.alloc(u8, 16 * 1024);
-		const len = yudae_xdg_handlers(try arena.dupeSentinel(u8, mime, 0), buffer.ptr, buffer.len);
+		const len = dome_xdg_handlers(try arena.dupeSentinel(u8, mime, 0), buffer.ptr, buffer.len);
 		var out: std.ArrayList(Handler) = .empty;
 		var lines = std.mem.splitScalar(u8, buffer[0..@intCast(@max(0, len))], '\n');
-		const first = lines.first();
+		const first = lines.next() orelse "";
 		const default = first[0 .. std.mem.indexOfScalar(u8, first, '\t') orelse 0];
-		lines.reset();
 		while (lines.next()) |line| {
 			const tab = std.mem.indexOfScalar(u8, line, '\t') orelse continue;
 			if (tab > 0) try out.append(arena, .{ .id = line[0..tab], .name = line[tab + 1 ..] });
@@ -201,7 +189,7 @@ pub const Apps = struct {
 	fn callStartup(self: *Apps, _: json.Value, allocator: Allocator) anyerror![]u8 {
 		var arena = std.heap.ArenaAllocator.init(allocator);
 		defer arena.deinit();
-		return std.fmt.allocPrint(allocator, "{{\"apps\":{f}}}", .{std.json.fmt(try programs.startup(self.io, arena.allocator()), .{})});
+		return std.fmt.allocPrint(allocator, "{f}", .{std.json.fmt(.{ .apps = try programs.startup(self.io, arena.allocator()) }, .{})});
 	}
 
 	fn callAutostart(self: *Apps, args: json.Value, allocator: Allocator) anyerror![]u8 {
@@ -238,7 +226,7 @@ pub const Apps = struct {
 		const mime = json.textAt(args, "type");
 		if (std.mem.indexOfScalar(u8, mime, '/') == null) return error.BadType;
 		const id = try std.fmt.allocPrintSentinel(a, "{s}.desktop", .{try self.idOf(a, json.textAt(args, "app"))}, 0);
-		if (yudae_xdg_set_default(try a.dupeSentinel(u8, mime, 0), id) != 0) return error.NotSaved;
+		if (dome_xdg_set_default(try a.dupeSentinel(u8, mime, 0), id) != 0) return error.NotSaved;
 		const now = (try handlers(a, mime)).default;
 		if (!std.mem.eql(u8, now, id)) return error.Overridden;
 		if (programs.roleOf(mime)) |role| {
@@ -299,7 +287,7 @@ pub const Apps = struct {
 	}
 
 	fn setError(self: *Apps, message: []const u8) void {
-		const copy: []u8 = if (message.len == 0) &.{} else self.allocator.dupe(u8, message) catch &.{};
+		const copy: []u8 = self.allocator.dupe(u8, message) catch &.{};
 
 		self.mutex.lockUncancelable(self.io);
 		const changed = !std.mem.eql(u8, self.@"error", copy);
@@ -380,12 +368,12 @@ pub const Apps = struct {
 
 		var arena = std.heap.ArenaAllocator.init(self.allocator);
 		defer arena.deinit();
+		const a = arena.allocator();
 
-		const dirs = launching.appDirs(self.io, arena.allocator()) catch return;
+		const dirs = launching.appDirs(self.io, a) catch return;
 
-		var seen: Ids = .empty;
-		defer dropIds(self.allocator, &seen);
-		for (dirs) |dir| self.scanDir(dir, &found, &seen, 0);
+		var seen: std.StringHashMapUnmanaged(void) = .empty;
+		for (dirs) |dir| self.scanDir(dir, &found, &seen, 0, a);
 
 		self.mutex.lockUncancelable(self.io);
 		for (self.entries.items) |entry| self.freeEntry(entry);
@@ -399,16 +387,10 @@ pub const Apps = struct {
 	}
 
 	fn freeEntry(self: *Apps, entry: Entry) void {
-		self.allocator.free(entry.id);
-		self.allocator.free(entry.name);
-		self.allocator.free(entry.icon);
-		self.allocator.free(entry.exec);
-		self.allocator.free(entry.command);
-		if (entry.wmclass.len > 0) self.allocator.free(entry.wmclass);
-		if (entry.comment.len > 0) self.allocator.free(entry.comment);
+		for ([_][]u8{ entry.id, entry.name, entry.icon, entry.exec, entry.command, entry.wmclass, entry.comment }) |value| self.allocator.free(value);
 	}
 
-	fn scanDir(self: *Apps, path: []const u8, out: *std.ArrayListUnmanaged(Entry), seen: *Ids, depth: usize) void {
+	fn scanDir(self: *Apps, path: []const u8, out: *std.ArrayListUnmanaged(Entry), seen: *std.StringHashMapUnmanaged(void), depth: usize, arena: Allocator) void {
 		var dir = std.Io.Dir.cwd().openDir(self.io, path, .{ .iterate = true }) catch return;
 		defer dir.close(self.io);
 
@@ -419,7 +401,7 @@ pub const Apps = struct {
 			defer self.allocator.free(child);
 
 			if (item.kind == .directory) {
-				if (depth < 5) self.scanDir(child, out, seen, depth + 1);
+				if (depth < 5) self.scanDir(child, out, seen, depth + 1, arena);
 				continue;
 			}
 
@@ -428,12 +410,12 @@ pub const Apps = struct {
 
 			const id = item.name[0 .. item.name.len - ".desktop".len];
 			if (seen.contains(id)) continue;
-			seen.put(self.allocator, self.allocator.dupe(u8, id) catch continue, {}) catch continue;
-			if (self.parseEntry(child, item.name)) |entry| out.append(self.allocator, entry) catch self.freeEntry(entry);
+			seen.put(arena, arena.dupe(u8, id) catch continue, {}) catch continue;
+			if (self.parseEntry(child, id)) |entry| out.append(self.allocator, entry) catch self.freeEntry(entry);
 		}
 	}
 
-	fn parseEntry(self: *Apps, path: []const u8, file_name: []const u8) ?Entry {
+	fn parseEntry(self: *Apps, path: []const u8, id: []const u8) ?Entry {
 		const body = proc.readFile(self.io, self.allocator, path) catch return null;
 		defer self.allocator.free(body);
 
@@ -442,12 +424,10 @@ pub const Apps = struct {
 		const entry = entrymod.parse(arena.allocator(), body, launching.locale(self.io, arena.allocator())) catch return null;
 		if (!entry.shown()) return null;
 
-		const dot = std.mem.lastIndexOfScalar(u8, file_name, '.') orelse file_name.len;
-
 		const command = execmod.line(self.allocator, entry.exec) catch return null;
 
 		return .{
-			.id = self.allocator.dupe(u8, file_name[0..dot]) catch return null,
+			.id = self.allocator.dupe(u8, id) catch return null,
 			.name = self.allocator.dupe(u8, entry.name) catch return null,
 			.icon = self.allocator.dupe(u8, entry.icon) catch return null,
 			.exec = self.allocator.dupe(u8, command) catch return null,
@@ -470,16 +450,7 @@ pub const Apps = struct {
 		for (self.entries.items, 0..) |entry, i| {
 			if (i > 0) try writer.writeAll(",");
 			try writer.print("\"{s}\":", .{entry.id});
-			try writer.print("{f}", .{std.json.fmt(EntryOut{
-				.id = entry.id,
-				.name = entry.name,
-				.icon = entry.icon,
-				.exec = entry.exec,
-				.command = entry.command,
-				.terminal = entry.terminal,
-				.wmclass = entry.wmclass,
-				.comment = entry.comment,
-			}, .{})});
+			try writer.print("{f}", .{std.json.fmt(entry, .{})});
 		}
 		try writer.writeAll("},\"error\":");
 		try json.encodeText(writer, self.@"error");
@@ -545,14 +516,6 @@ fn matchApp(arena: Allocator, entries: []const Entry, query: []const u8) ?usize 
 fn eqlTrimmedIgnoreCase(text: []const u8, needle: []const u8) bool {
 	const trimmed = std.mem.trim(u8, text, " \t\r\n");
 	return trimmed.len > 0 and std.ascii.eqlIgnoreCase(trimmed, needle);
-}
-
-const Ids = std.StringHashMapUnmanaged(void);
-
-fn dropIds(allocator: Allocator, ids: *Ids) void {
-	var keys = ids.keyIterator();
-	while (keys.next()) |key| allocator.free(key.*);
-	ids.deinit(allocator);
 }
 
 fn schemeOf(target: []const u8) ?[]const u8 {
@@ -660,10 +623,7 @@ test "the desktop scan walks nested dirs, skips hidden entries and stops at the 
 	try tmp.dir.writeFile(io, .{ .sub_path = "sub/Nested.desktop", .data = visible });
 	try tmp.dir.writeFile(io, .{ .sub_path = "sub/notes.txt", .data = "not a desktop file" });
 	try tmp.dir.writeFile(io, .{ .sub_path = "sub/Hidden.desktop", .data =
-		"[Desktop Entry]\n" ++
-		"Name=Hidden App\n" ++
-		"Exec=/bin/hidden\n" ++
-		"Hidden=true\n" });
+		"[Desktop Entry]\nName=Hidden App\nExec=/bin/hidden\nHidden=true\n" });
 	try tmp.dir.writeFile(io, .{ .sub_path = "sub/deeper/one/two/three/four/Missed.desktop", .data = visible });
 
 	var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
@@ -675,9 +635,10 @@ test "the desktop scan walks nested dirs, skips hidden entries and stops at the 
 		out.deinit(std.testing.allocator);
 	}
 
-	var seen: Ids = .empty;
-	defer dropIds(std.testing.allocator, &seen);
-	self.scanDir(buffer[0..len], &out, &seen, 0);
+	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+	defer arena.deinit();
+	var seen: std.StringHashMapUnmanaged(void) = .empty;
+	self.scanDir(buffer[0..len], &out, &seen, 0, arena.allocator());
 
 	try std.testing.expectEqual(@as(usize, 2), out.items.len);
 
@@ -729,28 +690,23 @@ test "the apps open command matches exact, fuzzy and ambiguous and reports no ma
 	defer arena.deinit();
 	const a = arena.allocator();
 
-	try sendOpen(self, a, "  FOOT  ");
-	try std.testing.expectEqual(@as(usize, 1), recorder.calls);
-	try std.testing.expectEqualStrings("foot", recorder.last());
+	const expectOpen = struct {
+		fn run(apps: *Apps, rec: *LaunchRecorder, alloc: Allocator, query: []const u8, calls: usize, id: []const u8) !void {
+			try sendOpen(apps, alloc, query);
+			try std.testing.expectEqual(calls, rec.calls);
+			try std.testing.expectEqualStrings(id, rec.last());
+		}
+	}.run;
 
-	try sendOpen(self, a, "  mozilla firefox ");
-	try std.testing.expectEqual(@as(usize, 2), recorder.calls);
-	try std.testing.expectEqualStrings("firefox", recorder.last());
-
-	try sendOpen(self, a, " ORG.GNOME.EXAMPLE ");
-	try std.testing.expectEqual(@as(usize, 3), recorder.calls);
-	try std.testing.expectEqualStrings("gedit", recorder.last());
-
-	try sendOpen(self, a, "fire");
-	try std.testing.expectEqual(@as(usize, 4), recorder.calls);
-	try std.testing.expectEqualStrings("firefox", recorder.last());
+	try expectOpen(self, &recorder, a, "  FOOT  ", 1, "foot");
+	try expectOpen(self, &recorder, a, "  mozilla firefox ", 2, "firefox");
+	try expectOpen(self, &recorder, a, " ORG.GNOME.EXAMPLE ", 3, "gedit");
+	try expectOpen(self, &recorder, a, "fire", 4, "firefox");
 
 	try std.testing.expectEqualStrings("firefox", try exactApp(self.entries.items, "mozilla firefox"));
 	for ([_][]const u8{ "fire", "vi", "" }) |name| try std.testing.expectError(error.NoApp, exactApp(self.entries.items, name));
 
-	try sendOpen(self, a, "vi");
-	try std.testing.expectEqual(@as(usize, 5), recorder.calls);
-	try std.testing.expectEqualStrings("image-viewer", recorder.last());
+	try expectOpen(self, &recorder, a, "vi", 5, "image-viewer");
 
 	try sendOpen(self, a, " zzz ");
 	try std.testing.expectEqual(@as(usize, 5), recorder.calls);
@@ -758,9 +714,7 @@ test "the apps open command matches exact, fuzzy and ambiguous and reports no ma
 	var section = json.field((try json.parse(a, body)).value, "apps").?;
 	try std.testing.expectEqualStrings("no app matching \"zzz\"", json.textAt(section, "error"));
 
-	try sendOpen(self, a, "foot");
-	try std.testing.expectEqual(@as(usize, 6), recorder.calls);
-	try std.testing.expectEqualStrings("foot", recorder.last());
+	try expectOpen(self, &recorder, a, "foot", 6, "foot");
 	body = try hub.syncSnapshot(a);
 	section = json.field((try json.parse(a, body)).value, "apps").?;
 	try std.testing.expectEqualStrings("", json.textAt(section, "error"));

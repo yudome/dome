@@ -6,7 +6,7 @@ const sleep = @import("../../lib/sys/sleep.zig");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
 
-const sink = "yudae-vm";
+const sink = "dome-vm";
 
 pub fn available(io: Io, allocator: Allocator) bool {
 	const result = exec.run(io, allocator, &.{ "pactl", "info" }) catch return false;
@@ -110,7 +110,7 @@ fn rehome(io: Io, allocator: Allocator) void {
 			current = std.mem.trim(u8, trimmed["Sink: ".len..], " \t");
 			continue;
 		}
-		if (std.mem.indexOf(u8, trimmed, "application.name = \"yudae-") != null) vm = true;
+		if (std.mem.indexOf(u8, trimmed, "application.name = \"dome-") != null) vm = true;
 		if (std.mem.indexOf(u8, trimmed, "application.process.binary = \"qemu-system-x86_64\"") != null) vm = true;
 	}
 	if (index.len > 0) entries.append(allocator, .{ .index = index, .sink = current, .vm = vm }) catch {};
@@ -129,7 +129,7 @@ fn loopback(io: Io, allocator: Allocator) ?[]u8 {
 	var lines = std.mem.splitScalar(u8, result.out, '\n');
 	while (lines.next()) |line| {
 		if (std.mem.indexOf(u8, line, "module-loopback") == null) continue;
-		if (std.mem.indexOf(u8, line, "yudae-vm.monitor") == null) continue;
+		if (std.mem.indexOf(u8, line, "dome-vm.monitor") == null) continue;
 		var fields = std.mem.tokenizeAny(u8, line, " \t");
 		const id = fields.next() orelse continue;
 		return allocator.dupe(u8, id) catch null;
@@ -147,8 +147,8 @@ fn unload(io: Io, allocator: Allocator) void {
 }
 
 test "the loopback is found by its source" {
-	const line = "536870917\tmodule-loopback\tsource=yudae-vm.monitor sink=alsa_output.pci-0000_00_1f.3.analog-stereo latency_msec=20\n";
+	const line = "536870917\tmodule-loopback\tsource=dome-vm.monitor sink=alsa_output.pci-0000_00_1f.3.analog-stereo latency_msec=20\n";
 	var fields = std.mem.tokenizeAny(u8, line, " \t");
 	try std.testing.expectEqualStrings("536870917", fields.next().?);
-	try std.testing.expect(std.mem.indexOf(u8, line, "yudae-vm.monitor") != null);
+	try std.testing.expect(std.mem.indexOf(u8, line, "dome-vm.monitor") != null);
 }

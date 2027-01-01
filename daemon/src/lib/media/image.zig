@@ -9,8 +9,9 @@ pub const Raw = extern struct {
 	h: c_int = 0,
 };
 
-extern fn wr_decode(path: [*:0]const u8, want_w: c_int, want_h: c_int, out: *Raw) c_int;
-extern fn wr_image_free(img: *Raw) void;
+pub extern fn wr_decode(path: [*:0]const u8, want_w: c_int, want_h: c_int, out: *Raw) c_int;
+pub extern fn wr_image_free(img: *Raw) void;
+pub extern fn wr_cover_scale(img: *const Raw, w: c_int, h: c_int, dst: [*]u8) c_int;
 
 pub const Decoded = struct {
 	width: usize,
@@ -42,7 +43,7 @@ pub fn decode(allocator: std.mem.Allocator, path: []const u8) !Decoded {
 }
 
 fn hasExt(name: []const u8, list: []const []const u8) bool {
-	const dot = std.mem.lastIndexOfScalar(u8, name, '.') orelse return false;
+	const dot = std.mem.findScalarLast(u8, name, '.') orelse return false;
 	for (list) |ext| {
 		if (std.ascii.eqlIgnoreCase(name[dot..], ext)) return true;
 	}

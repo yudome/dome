@@ -13,8 +13,7 @@ pub const Cgroup = struct {
 	path: []const u8,
 
 	pub fn create(io: Io, allocator: Allocator, name: []const u8, mem_mb: u32, cores: u32) !Cgroup {
-		const uid = std.os.linux.getuid();
-		const path = try std.fmt.allocPrint(allocator, "/sys/fs/cgroup/user.slice/user-{d}.slice/user@{d}.service/yudae-vm-{s}", .{ uid, uid, name });
+		const path = try pathOf(allocator, name);
 
 		std.Io.Dir.createDirAbsolute(io, path, .default_dir) catch |err| switch (err) {
 			error.PathAlreadyExists => {},
@@ -83,19 +82,16 @@ pub const Cgroup = struct {
 	}
 
 	pub fn open(allocator: Allocator, name: []const u8) Cgroup {
-		const uid = std.os.linux.getuid();
-		const path = std.fmt.allocPrint(allocator, "/sys/fs/cgroup/user.slice/user-{d}.slice/user@{d}.service/yudae-vm-{s}", .{ uid, uid, name }) catch "";
-		return .{ .path = path };
+		return .{ .path = pathOf(allocator, name) catch "" };
 	}
 
 	pub fn attach(self: Cgroup, io: Io, pid: i32) void {
 		if (pid <= 0) return;
 
-		const text = std.fmt.allocPrint(std.heap.smp_allocator, "{d}", .{pid}) catch return;
-		defer std.heap.smp_allocator.free(text);
-
-		const path = std.fs.path.join(std.heap.smp_allocator, &.{ self.path, "cgroup.procs" }) catch return;
-		defer std.heap.smp_allocator.free(path);
+		var text_buffer: [16]u8 = undefined;
+		const text = std.fmt.bufPrint(&text_buffer, "{d}", .{pid}) catch return;
+		var path_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+		const path = std.fmt.bufPrint(&path_buffer, "{s}/cgroup.procs", .{self.path}) catch return;
 
 		proc.writeFile(io, path, text) catch |err| {
 			std.debug.print("cgroup attach: {s}\n", .{@errorName(err)});
@@ -148,8 +144,9 @@ pub const Cgroup = struct {
 	}
 };
 
-pub fn reclaim(io: Io, allocator: Allocator, path: []const u8, bytes: u64) void {
-	reclaimBytes(io, allocator, path, bytes);
+fn pathOf(allocator: Allocator, name: []const u8) ![]u8 {
+	const uid = std.os.linux.getuid();
+	return std.fmt.allocPrint(allocator, "/sys/fs/cgroup/user.slice/user-{d}.slice/user@{d}.service/dome-vm-{s}", .{ uid, uid, name });
 }
 
 fn reclaimBytes(io: Io, allocator: Allocator, path: []const u8, bytes: u64) void {
@@ -164,41 +161,9 @@ fn reclaimBytes(io: Io, allocator: Allocator, path: []const u8, bytes: u64) void
 
 pub fn sampleProc(io: Io, allocator: Allocator, pid: i32) Sample {
 	if (pid <= 0) return .{};
-
-	const stat_path = std.fmt.allocPrint(allocator, "/proc/{d}/stat", .{pid}) catch return .{};
-	defer allocator.free(stat_path);
-
-	const status_path = std.fmt.allocPrint(allocator, "/proc/{d}/status", .{pid}) catch return .{};
-	defer allocator.free(status_path);
-
-	var out: Sample = .{};
-
-	if (proc.readFile(io, allocator, stat_path)) |body| {
-		defer allocator.free(body);
-
-		var it = std.mem.tokenizeAny(u8, body, " \n");
-
-		var field: usize = 1;
-		while (it.next()) |part| : (field += 1) {
-			if (field == 14) out.cpu_ticks = std.fmt.parseInt(u64, part, 10) catch 0;
-			if (field == 15) {
-				out.cpu_ticks += std.fmt.parseInt(u64, part, 10) catch 0;
-				break;
-			}
-		}
-	} else |_| {}
-
-	if (proc.readFile(io, allocator, status_path)) |body| {
-		defer allocator.free(body);
-
-		var lines = std.mem.splitScalar(u8, body, '\n');
-		while (lines.next()) |line| {
-			if (!std.mem.startsWith(u8, line, "VmRSS:")) continue;
-			const value = std.mem.trim(u8, line["VmRSS:".len..], " \tkB");
-			out.rss_kb = std.fmt.parseInt(u64, value, 10) catch 0;
-			break;
-		}
-	} else |_| {}
-
-	return out;
+	const info = proc.readProcess(io, allocator, pid) orelse return .{};
+	return .{
+		.cpu_ticks = @intCast(@max(info.ticks, 0)),
+		.rss_kb = @intCast(@max(info.rss_kb, 0)),
+	};
 }

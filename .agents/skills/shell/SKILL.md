@@ -5,7 +5,7 @@ description: Use when editing the desktop shell or its kit in desktop/, bar widg
 
 - The shell is `desktop/shell` (Rust, package `dome-shell`), built from the parts in `desktop/kit`. Read `desktop/README.md` for the parts and `docs/design-system.md` for the look.
 - Build with `nix run .#build -- dome`; it lands in `target/bin/desktop/shell/dome-shell`. Run it only in your own VM or sandbox.
-- `nix run .#sim -- dome` opens it in a window; `nix run .#sim -- dome shot FILE --open NAME` draws one surface to a picture without a screen.
+- `dome-shell shot FILE --open NAME` draws one surface to a picture without a screen.
 - Its log is the output of the process; in the VM `vm/shell restart` writes it to `/tmp/dome-shell.log`.
 - One file per feature in `desktop/shell/src`. Data types are in `data.rs`, tokens in `theme.toml`, and `look.rs` fills the theme from the settings.
 - Only `desktop/kit` uses Rune. A missing part goes into the kit first; a workaround in the shell means the kit needs a fix.

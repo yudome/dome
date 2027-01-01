@@ -17,12 +17,8 @@ fn runnable(name: &str) -> bool {
 
 fn scoped_command(program: &Path, size: &Value, systemd: bool) -> Command {
     let args = ["shell".to_string(), json!({"size": size}).to_string()];
-    if systemd {
-        let mut cmd = Command::new("systemd-run");
-        cmd.args(SCOPE).arg(program).args(&args);
-        return cmd;
-    }
-    let mut cmd = Command::new(program);
+    let mut cmd = if systemd { Command::new("systemd-run") } else { Command::new(program) };
+    if systemd { cmd.args(SCOPE).arg(program); }
     cmd.args(&args);
     cmd
 }
@@ -50,7 +46,8 @@ impl Drop for Seat {
 
 impl Seat {
     pub fn tell(&self, v: &Value) {
-        let known: serde_json::Map<_, _> = v.as_object().into_iter().flatten().filter(|(k, _)| ORDERS.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect();
+        let mut known = v.as_object().cloned().unwrap_or_default();
+        known.retain(|k, _| ORDERS.contains(&k.as_str()));
         if known.is_empty() { return }
         if let Some(s) = self.shells.all().shells.get(&self.id).filter(|s| s.seat == self.seat) { let _ = s.tell.send(known.into()); }
     }

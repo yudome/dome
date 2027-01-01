@@ -68,10 +68,7 @@ pub const Stills = struct {
 			self.mutex.unlock(self.io);
 			return;
 		};
-		slot.rest = seconds;
-		if (slot.mtime != stamp.mtime or slot.size != stamp.size) {
-			slot.* = .{ .rest = seconds };
-		}
+		if (slot.mtime != stamp.mtime or slot.size != stamp.size) slot.* = .{ .rest = seconds } else slot.rest = seconds;
 		self.mutex.unlock(self.io);
 		self.save();
 	}
@@ -138,10 +135,10 @@ pub const Stills = struct {
 		defer self.allocator.free(z);
 
 		const pick = wallmod.analyse(z) orelse {
-			std.debug.print("yudaemond: still pick failed for {s}\n", .{path});
+			std.debug.print("dome: still pick failed for {s}\n", .{path});
 			return;
 		};
-		std.debug.print("yudaemond: still pick {s} frame={d:.3}s settle={d}ms curve={d} over {d} frames\n", .{ path, pick.frame, pick.settle_ms, pick.curve, pick.frames });
+		std.debug.print("dome: still pick {s} frame={d:.3}s settle={d}ms curve={d} over {d} frames\n", .{ path, pick.frame, pick.settle_ms, pick.curve, pick.frames });
 
 		self.mutex.lockUncancelable(self.io);
 		const slot = self.entryFor(path);
@@ -211,8 +208,6 @@ pub const Stills = struct {
 		};
 		self.mutex.unlock(self.io);
 
-		const dir = cachepaths.stateDir(self.io, allocator);
-		std.Io.Dir.cwd().createDirPath(self.io, dir) catch {};
 		const path = cachepaths.stateFile(self.io, allocator, "wallpaper-videos.json");
 		proc.writeFileAtomic(self.io, self.allocator, path, buffer.written()) catch return;
 	}

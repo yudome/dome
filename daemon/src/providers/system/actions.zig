@@ -52,17 +52,16 @@ pub const Actions = struct {
 		const spec = self.hub.spec(provider_key, method) orelse return error.UnknownMethod;
 		const target = self.lookup.of(self.lookup.ctx, provider_key, method, values);
 		const state = self.queue.probe.state(self.queue.probe.ctx, target);
-		var out: Io.Writer.Allocating = .init(allocator);
-		errdefer out.deinit();
-		const name = try std.fmt.allocPrint(allocator, "{f}", .{target});
-		defer allocator.free(name);
-		try out.writer.writeAll("{\"target\":");
-		try json.encodeText(&out.writer, name);
-		try out.writer.print(",\"generation\":{d},\"confirm\":{},\"reads\":{},\"blocked\":\"{s}\",\"capabilities\":{f}}}", .{
-			state.generation, catalog.needsConfirm(spec, values), spec.reads,
-			if (state.blocked()) |why| @errorName(why) else "", std.json.fmt(target.kind.capabilities(), .{}),
-		});
-		return out.toOwnedSlice();
+		var buffer: [512]u8 = undefined;
+		const name = std.fmt.bufPrint(&buffer, "{f}", .{target}) catch return error.BadTarget;
+		return std.fmt.allocPrint(allocator, "{f}", .{std.json.fmt(.{
+			.target = name,
+			.generation = state.generation,
+			.confirm = catalog.needsConfirm(spec, values),
+			.reads = spec.reads,
+			.blocked = if (state.blocked()) |why| @errorName(why) else "",
+			.capabilities = target.kind.capabilities(),
+		}, .{})});
 	}
 
 	fn callCancel(self: *Actions, args: json.Value, allocator: Allocator) anyerror![]u8 {

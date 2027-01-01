@@ -88,14 +88,14 @@ fn serviceName(installed: bool, code: u8) []const u8 {
 fn firstIp(addresses: []const json.Value) []const u8 {
 	for (addresses) |address| {
 		const text = json.text(address);
-		if (text.len > 0 and std.mem.indexOfScalar(u8, text, ':') == null) return text;
+		if (text.len > 0 and std.mem.findScalar(u8, text, ':') == null) return text;
 	}
 
 	return "";
 }
 
 fn dnsLabel(name: []const u8) []const u8 {
-	return name[0 .. std.mem.indexOfScalar(u8, name, '.') orelse name.len];
+	return name[0 .. std.mem.findScalar(u8, name, '.') orelse name.len];
 }
 
 fn hostOf(node: json.Value) []const u8 {
@@ -168,10 +168,6 @@ fn parse(allocator: Allocator, body: []const u8) !Status {
 	return out;
 }
 
-fn unixGet(client: *http.Client, allocator: Allocator, socket_path: []const u8, url: []const u8) !http.Reply {
-	return client.getUnix(allocator, socket_path, url, &.{});
-}
-
 fn shouldOpen(url: []const u8, opened: []const u8, explicit: bool) bool {
 	return url.len > 0 and (explicit or !std.mem.eql(u8, url, opened));
 }
@@ -197,15 +193,12 @@ pub const Tailscale = struct {
 		const self = try allocator.create(Tailscale);
 		errdefer allocator.destroy(self);
 
-		const socket = try allocator.dupe(u8, default_socket);
-		errdefer allocator.free(socket);
-
 		self.* = .{
 			.allocator = allocator,
 			.io = io,
 			.hub = hub,
 			.http = client,
-			.socket = socket,
+			.socket = try allocator.dupe(u8, default_socket),
 		};
 
 		return self;
@@ -336,16 +329,9 @@ pub const Tailscale = struct {
 	}
 
 	fn poll(self: *Tailscale) looper.Next {
-		const reply = net.within(self.io, self.allocator, timeout_ms, unixGet, .{ self.http, self.allocator, self.socket, status_url }) catch {
-			self.off(self.classify());
-			return .fail;
-		};
+		const reply = net.within(self.io, self.allocator, timeout_ms, http.Client.getUnix, .{ self.http, self.allocator, self.socket, status_url, &.{} }) catch return self.offline();
 		defer reply.deinit(self.allocator);
-
-		if (!reply.ok()) {
-			self.off(self.classify());
-			return .fail;
-		}
+		if (!reply.ok()) return self.offline();
 
 		var status = parse(self.allocator, reply.body) catch return .fail;
 		self.adopt(&status);
@@ -354,6 +340,11 @@ pub const Tailscale = struct {
 		self.hub.publish();
 
 		return .ok;
+	}
+
+	fn offline(self: *Tailscale) looper.Next {
+		self.off(self.classify());
+		return .fail;
 	}
 
 	fn classify(self: *Tailscale) []const u8 {
@@ -390,14 +381,11 @@ pub const Tailscale = struct {
 
 	fn syncAvatar(self: *Tailscale) void {
 		self.mutex.lockUncancelable(self.io);
-		const pic = self.allocator.dupe(u8, self.status.pic) catch null;
-		const attempted = std.mem.eql(u8, self.avatar_url, self.status.pic);
+		const url = self.status.pic;
+		const attempted = std.mem.eql(u8, self.avatar_url, url);
 		const have = self.avatar.len > 0;
 		const waited = Io.Clock.real.now(self.io).toMilliseconds() - self.avatar_tried_ms;
 		self.mutex.unlock(self.io);
-
-		const url = pic orelse return;
-		defer self.allocator.free(url);
 
 		if (url.len == 0) {
 			if (!attempted or have) self.setAvatar("", "");
@@ -474,16 +462,14 @@ fn actionRun(job: *Job) void {
 		.login => if (job.accept_dns) &.{ "pkexec", "tailscale", "login" } else &.{ "pkexec", "tailscale", "login", "--accept-dns=false" },
 	};
 
-	const result = exec.run(self.io, self.allocator, argv) catch {
-		if (job.kind == .login) self.clearPendingLogin();
-		self.runner.wake();
-		self.setBusy(false);
-		return;
-	};
+	const result = exec.run(self.io, self.allocator, argv) catch return actionDone(self, job.kind, false);
 	defer result.deinit(self.allocator);
 
-	if (job.kind == .login and result.code != 0) self.clearPendingLogin();
+	actionDone(self, job.kind, result.code == 0);
+}
 
+fn actionDone(self: *Tailscale, kind: Action, ok: bool) void {
+	if (kind == .login and !ok) self.clearPendingLogin();
 	self.runner.wake();
 	self.setBusy(false);
 }
@@ -503,8 +489,8 @@ const recorded =
 	\\  "TailscaleUp": true,
 	\\  "Self": {
 	\\    "ID": "n1234",
-	\\    "HostName": "yudae",
-	\\    "DNSName": "yudae.tailnet-abc.ts.net.",
+	\\    "HostName": "dome",
+	\\    "DNSName": "dome.tailnet-abc.ts.net.",
 	\\    "UserID": 812345678,
 	\\    "TailscaleIPs": ["100.101.102.103", "fd7a:115c:a1e0::1"],
 	\\    "Online": true,
@@ -565,7 +551,7 @@ const recorded =
 ;
 
 const needs_login =
-	\\{"BackendState":"NeedsLogin","AuthURL":"https://login.tailscale.com/a/fixture","Self":{"HostName":"yudae","DNSName":"yudae.tailnet-abc.ts.net.","UserID":23,"TailscaleIPs":["fd7a:115c:a1e0::1"]},"CurrentTailnet":{"Name":"example.com"},"Peer":null,"User":null}
+	\\{"BackendState":"NeedsLogin","AuthURL":"https://login.tailscale.com/a/fixture","Self":{"HostName":"dome","DNSName":"dome.tailnet-abc.ts.net.","UserID":23,"TailscaleIPs":["fd7a:115c:a1e0::1"]},"CurrentTailnet":{"Name":"example.com"},"Peer":null,"User":null}
 ;
 
 test "status maps state, tailnet, user and sorted peers" {
@@ -582,7 +568,7 @@ test "status maps state, tailnet, user and sorted peers" {
 
 	try std.testing.expectEqual(@as(usize, 5), status.peers.items.len);
 
-	try std.testing.expectEqualStrings("yudae", status.peers.items[0].name);
+	try std.testing.expectEqualStrings("dome", status.peers.items[0].name);
 	try std.testing.expectEqualStrings("100.101.102.103", status.peers.items[0].ip);
 	try std.testing.expect(status.peers.items[0].online);
 	try std.testing.expect(status.peers.items[0].self);
@@ -613,7 +599,7 @@ test "needsLogin keeps the own device and an empty body has no peers" {
 	try std.testing.expectEqualStrings("", login.name);
 	try std.testing.expectEqualStrings("", login.login);
 	try std.testing.expectEqual(@as(usize, 1), login.peers.items.len);
-	try std.testing.expectEqualStrings("yudae", login.peers.items[0].name);
+	try std.testing.expectEqualStrings("dome", login.peers.items[0].name);
 	try std.testing.expectEqualStrings("", login.peers.items[0].ip);
 	try std.testing.expect(!login.peers.items[0].online);
 	try std.testing.expect(login.peers.items[0].self);
@@ -644,7 +630,7 @@ test "a missing install or unit reads missing and a present unit reads stopped" 
 }
 
 test "the snapshot carries the documented keys" {
-	const peers = [_]Peer{.{ .name = @constCast("yudae"), .ip = @constCast("100.101.102.103"), .online = true, .self = true }};
+	const peers = [_]Peer{.{ .name = @constCast("dome"), .ip = @constCast("100.101.102.103"), .online = true, .self = true }};
 	const out = Out{
 		.state = "off",
 		.service = "stopped",
@@ -659,7 +645,7 @@ test "the snapshot carries the documented keys" {
 	try writer.print("{f}", .{std.json.fmt(out, .{})});
 
 	try std.testing.expectEqualStrings(
-		"{\"state\":\"off\",\"service\":\"stopped\",\"busy\":false,\"tailnet\":\"\",\"user\":{\"name\":\"\",\"login\":\"\",\"avatar\":\"\"},\"peers\":[{\"name\":\"yudae\",\"ip\":\"100.101.102.103\",\"online\":true,\"self\":true}]}",
+		"{\"state\":\"off\",\"service\":\"stopped\",\"busy\":false,\"tailnet\":\"\",\"user\":{\"name\":\"\",\"login\":\"\",\"avatar\":\"\"},\"peers\":[{\"name\":\"dome\",\"ip\":\"100.101.102.103\",\"online\":true,\"self\":true}]}",
 		writer.buffered(),
 	);
 }

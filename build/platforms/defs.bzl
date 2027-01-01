@@ -1,8 +1,11 @@
-def _platform_impl(ctx):
+def _constraints(ctx):
     constraints = {}
     for dep in ctx.attrs.values:
         constraints.update(dep[ConfigurationInfo].constraints)
-    cfg = ConfigurationInfo(constraints = constraints, values = {})
+    return constraints
+
+def _platform_impl(ctx):
+    cfg = ConfigurationInfo(constraints = _constraints(ctx), values = {})
     return [DefaultInfo(), PlatformInfo(label = str(ctx.label.raw_target()), configuration = cfg)]
 
 dome_platform = rule(
@@ -30,9 +33,7 @@ def _executor(service, priority, cpu, memory_mb):
     )
 
 def _exec_impl(ctx):
-    constraints = {}
-    for dep in ctx.attrs.values:
-        constraints.update(dep[ConfigurationInfo].constraints)
+    constraints = _constraints(ctx)
     platforms = []
     for size, (cpu, memory_mb) in ctx.attrs.sizes.items():
         own = dict(constraints)

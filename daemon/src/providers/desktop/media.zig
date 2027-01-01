@@ -64,7 +64,6 @@ pub const Media = struct {
 	http: ?*http.Client = null,
 	length_us: i64 = 0,
 	position_us: i64 = 0,
-	signature: []u8 = &.{},
 
 	pub fn create(allocator: Allocator, io: Io, hub: *Hub) !*Media {
 		const self = try allocator.create(Media);
@@ -171,25 +170,11 @@ pub const Media = struct {
 			if (props.playing) break;
 		}
 
-		const signature = std.fmt.allocPrint(arena.allocator(), "{s}|{d}|{s}|{s}|{s}|{s}|{d}|{d}", .{
-			snapshot.name,
-			@intFromBool(snapshot.playing),
-			snapshot.title,
-			snapshot.artist,
-			snapshot.album,
-			snapshot.art,
-			snapshot.length_us,
-			snapshot.position_us,
-		}) catch return;
-
 		self.mutex.lockUncancelable(self.io);
-		const same = std.mem.eql(u8, self.signature, signature);
-		self.mutex.unlock(self.io);
-
-		if (same) return;
-
-		self.mutex.lockUncancelable(self.io);
-		setStr(self.allocator, &self.signature, signature) catch {};
+		if (self.same(snapshot)) {
+			self.mutex.unlock(self.io);
+			return;
+		}
 		setStr(self.allocator, &self.name, snapshot.name) catch {};
 		setStr(self.allocator, &self.title, snapshot.title) catch {};
 		setStr(self.allocator, &self.artist, snapshot.artist) catch {};
@@ -202,6 +187,17 @@ pub const Media = struct {
 
 		self.hub.publish();
 		self.findPicture(arena.allocator(), snapshot.art);
+	}
+
+	fn same(self: *Media, snapshot: Snapshot) bool {
+		return self.playing == snapshot.playing and
+			self.length_us == snapshot.length_us and
+			self.position_us == snapshot.position_us and
+			std.mem.eql(u8, self.name, snapshot.name) and
+			std.mem.eql(u8, self.title, snapshot.title) and
+			std.mem.eql(u8, self.artist, snapshot.artist) and
+			std.mem.eql(u8, self.album, snapshot.album) and
+			std.mem.eql(u8, self.art, snapshot.art);
 	}
 
 	fn findPicture(self: *Media, arena: Allocator, art: []const u8) void {
@@ -497,7 +493,7 @@ const Fake = struct {
 test "a player on the bus is read and controlled over one connection" {
 	const allocator = std.testing.allocator;
 	const io = std.testing.io;
-	const socket = "/tmp/yudae-media-test-bus";
+	const socket = "/tmp/dome-media-test-bus";
 	std.Io.Dir.cwd().deleteFile(io, socket) catch {};
 	defer std.Io.Dir.cwd().deleteFile(io, socket) catch {};
 
@@ -527,7 +523,7 @@ test "a player on the bus is read and controlled over one connection" {
 		media.bus.close();
 		hub.deinit();
 		media.scratch.deinit();
-		for ([_][]u8{ media.name, media.title, media.artist, media.album, media.art, media.signature, media.shown, media.picture }) |text| allocator.free(text);
+		for ([_][]u8{ media.name, media.title, media.artist, media.album, media.art, media.shown, media.picture }) |text| allocator.free(text);
 		allocator.destroy(media);
 	}
 

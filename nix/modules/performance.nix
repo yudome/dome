@@ -7,6 +7,7 @@
 let
   cfg = config.dome.performance;
   scx = lib.hasPrefix "scx_" cfg.scheduler;
+  kernelPackages = { zen = pkgs.linuxPackages_zen; stock = pkgs.linuxPackages_latest; };
 in
 {
   options.dome.performance = {
@@ -48,12 +49,7 @@ in
       };
     }
     (lib.mkIf cfg.enable {
-      boot.kernelPackages = lib.mkOverride 900 (
-        if cfg.kernel == "zen" then
-          pkgs.linuxPackages_zen
-        else
-          pkgs.linuxPackages_latest
-      );
+      boot.kernelPackages = lib.mkOverride 900 kernelPackages.${cfg.kernel};
 
       specialisation = lib.mkIf (cfg.kernel == "zen" && !config.dome.guest.enable) {
         stock-kernel.configuration.dome.performance.kernel = lib.mkForce "stock";

@@ -1,13 +1,13 @@
 use dome_core::Usage;
 use serde::{Deserialize, Serialize};
-use std::{path::PathBuf, sync::Mutex, time::{SystemTime, UNIX_EPOCH}};
+use std::{path::PathBuf, sync::Mutex};
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 struct Day { day: u64, used: Usage }
 
 pub struct Spend { path: PathBuf, now: Mutex<(Day, Usage)> }
 
-fn day() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() / 86_400 }
+fn day() -> u64 { dome_memory::now_ms() as u64 / 86_400_000 }
 
 impl Spend {
     pub fn open(path: PathBuf) -> Self {
@@ -19,7 +19,8 @@ impl Spend {
 
     pub fn add(&self, u: Usage) -> (Usage, Usage) {
         let mut g = self.now.lock().unwrap();
-        if g.0.day != day() { g.0 = Day { day: day(), used: Usage::default() } }
+        let today = day();
+        if g.0.day != today { g.0 = Day { day: today, used: Usage::default() } }
         g.0.used += u;
         g.1 += u;
         let part = self.path.with_extension("part");

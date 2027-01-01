@@ -9,8 +9,6 @@ const Io = std.Io;
 
 const px = 256;
 
-extern fn wr_cover_scale(img: *const image.Raw, w: c_int, h: c_int, dst: [*]u8) c_int;
-
 pub fn get(io: Io, arena: Allocator, cache: []const u8, path: []const u8, mtime_s: i64) ![]const u8 {
 	if (std.mem.startsWith(u8, path, cache) or !image.supported(path)) return error.NoThumbnail;
 	const uri = try entry.fileUri(arena, path);
@@ -25,7 +23,7 @@ pub fn get(io: Io, arena: Allocator, cache: []const u8, path: []const u8, mtime_
 	const size = fit(full.width, full.height);
 	const small = try arena.alloc(u8, size[0] * size[1] * 4);
 	const raw: image.Raw = .{ .px = full.rgba.ptr, .w = @intCast(full.width), .h = @intCast(full.height) };
-	if (wr_cover_scale(&raw, @intCast(size[0]), @intCast(size[1]), small.ptr) != 0) return error.NoThumbnail;
+	if (image.wr_cover_scale(&raw, @intCast(size[0]), @intCast(size[1]), small.ptr) != 0) return error.NoThumbnail;
 	const body = try png.encodeTagged(arena, size[0], size[1], size[0] * 4, 4, small, &.{ .{ "Thumb::URI", uri }, .{ "Thumb::MTime", stamp } });
 
 	const private: Io.File.Permissions = .fromMode(0o700);

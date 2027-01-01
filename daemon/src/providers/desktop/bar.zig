@@ -214,35 +214,24 @@ fn layoutFile(allocator: Allocator, layout: Value) ![]u8 {
 fn writeLayout(w: *Writer, value: Value, level: usize, compact: bool) !void {
 	switch (value) {
 		.object => |map| {
-			if (compact) {
-				try w.writeAll("{ ");
-				var first = true;
-				var it = map.iterator();
-				while (it.next()) |entry| {
-					if (!first) try w.writeAll(", ");
-					first = false;
-					try std.json.Stringify.encodeJsonString(entry.key_ptr.*, .{}, w);
-					try w.writeAll(": ");
-					try writeLayout(w, entry.value_ptr.*, level, true);
-				}
-				try w.writeAll(" }");
-				return;
-			}
-
-			try w.writeAll("{\n");
+			try w.writeAll(if (compact) "{ " else "{\n");
 			var first = true;
 			var it = map.iterator();
 			while (it.next()) |entry| {
-				if (!first) try w.writeAll(",\n");
+				if (!first) try w.writeAll(if (compact) ", " else ",\n");
 				first = false;
-				try indent(w, level + 1);
+				if (!compact) try indent(w, level + 1);
 				try std.json.Stringify.encodeJsonString(entry.key_ptr.*, .{}, w);
 				try w.writeAll(": ");
-				try writeLayout(w, entry.value_ptr.*, level + 1, false);
+				try writeLayout(w, entry.value_ptr.*, if (compact) level else level + 1, compact);
 			}
-			try w.writeByte('\n');
-			try indent(w, level);
-			try w.writeByte('}');
+			if (compact) {
+				try w.writeAll(" }");
+			} else {
+				try w.writeByte('\n');
+				try indent(w, level);
+				try w.writeByte('}');
+			}
 		},
 		.array => |items| {
 			try w.writeAll("[\n");

@@ -74,7 +74,7 @@ impl Tool for Bash {
     fn tier(&self, _: &Ctx) -> Tier { if self.change { Tier::Confirm } else { Tier::Auto } }
     fn say(&self) -> String { if self.change { format!("Run `{}`", self.command) } else { format!("look: `{}`", self.command) } }
     async fn run(self, cx: Ctx) -> Result<Out> {
-        if self.change && cx.input().is_ok() { crate::daemon::changeable(&yudae_client::Client::new(crate::daemon::socket())).await? }
+        if self.change && cx.input().is_ok() { crate::daemon::changeable(&dome_client::Client::new(crate::daemon::socket())).await? }
         let mut c = tokio::process::Command::new(if self.change { "bash" } else { "bwrap" });
         if !self.change {
             let (cx, command) = (cx.clone(), self.command.clone());
@@ -162,7 +162,7 @@ mod tests {
         assert!(seen.trim().ends_with("\nok") && seen.contains("Permission denied") && !seen.contains("hush") && !seen.contains("/none"), "{seen}");
         let seen = go("cat ~/.bash-test; touch ~/made; rm ~/.bash-test; ls /run; cat < /dev/tcp/1.1.1.1/53; env").await.unwrap();
         std::fs::remove_file(&hidden).expect("still there");
-        assert!(!seen.contains("hush") && !home().join("made").exists() && !seen.contains("CREDENTIALS") && !seen.contains("yudaemond.sock"), "{seen}");
+        assert!(!seen.contains("hush") && !home().join("made").exists() && !seen.contains("CREDENTIALS") && !seen.contains("dome.sock"), "{seen}");
         assert!(go("echo -----BEGIN PRIVATE KEY-----").await.is_err());
         assert!(go("yes").await.unwrap().len() <= 12_100);
     }

@@ -59,9 +59,7 @@ pub const Index = struct {
 
     pub fn search(self: Index, arena: std.mem.Allocator, terms: []const []const u8, only: ?Source) ![]Hit {
         var longest = terms[0];
-        for (terms) |t| if (t.len > longest.len) {
-            longest = t;
-        };
+        for (terms) |t| longest = if (t.len > longest.len) t else longest;
         var hits: std.ArrayList(Ranked) = .empty;
         for (std.enums.values(Source)) |s| {
             if (only) |o| if (o != s) continue;

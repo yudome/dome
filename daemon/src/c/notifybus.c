@@ -1,11 +1,8 @@
 #include "notifybus.h"
+#include "busloop.h"
 
-#include <poll.h>
-#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/eventfd.h>
-#include <unistd.h>
 
 #include <systemd/sd-bus.h>
 
@@ -19,65 +16,33 @@ typedef struct {
 	char key[KEY_SIZE];
 } event;
 
-static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-static event queue[QUEUE_SIZE];
-static int queue_head;
-static int queue_count;
-static int wake_fd = -1;
+BUS_QUEUE(queue, event, QUEUE_SIZE);
+
 static sd_bus *bus;
 static void *callback_ctx;
 static nb_notify_fn on_notify;
 static nb_close_fn on_close;
 
-static void push(event *entry)
-{
-	pthread_mutex_lock(&lock);
-
-	if (queue_count < QUEUE_SIZE) {
-		queue[(queue_head + queue_count) % QUEUE_SIZE] = *entry;
-		queue_count++;
-	}
-
-	pthread_mutex_unlock(&lock);
-
-	if (wake_fd >= 0) {
-		uint64_t one = 1;
-		ssize_t ignored = write(wake_fd, &one, sizeof(one));
-		(void)ignored;
-	}
-}
-
 void nb_emit_closed(uint32_t id, uint32_t reason)
 {
 	event entry = { .id = id, .reason = reason };
-	push(&entry);
+	bus_push(&queue, &entry);
 }
 
 void nb_emit_action(uint32_t id, const char *key)
 {
 	event entry = { .id = id, .is_action = 1 };
 	strncpy(entry.key, key, KEY_SIZE - 1);
-	push(&entry);
+	bus_push(&queue, &entry);
 }
 
-static void drain(void)
+static void drain(void *ctx)
 {
-	for (;;) {
-		event entry;
+	event entry;
 
-		pthread_mutex_lock(&lock);
+	(void)ctx;
 
-		if (queue_count == 0) {
-			pthread_mutex_unlock(&lock);
-			return;
-		}
-
-		entry = queue[queue_head];
-		queue_head = (queue_head + 1) % QUEUE_SIZE;
-		queue_count--;
-
-		pthread_mutex_unlock(&lock);
-
+	while (bus_pop(&queue, &entry)) {
 		if (entry.is_action)
 			sd_bus_emit_signal(bus, "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "ActionInvoked", "us", entry.id, entry.key);
 		else
@@ -113,19 +78,16 @@ static int read_hint(sd_bus_message *m, nb_note *note)
 	if ((strcmp(key, "image-path") == 0 || strcmp(key, "image_path") == 0) && strcmp(contents, "s") == 0)
 		return sd_bus_message_read(m, "v", "s", &note->image_path);
 
-	if (strcmp(key, "sender-pid") == 0 && strlen(contents) == 1) {
+	if (strcmp(key, "sender-pid") == 0 && contents[0] && !contents[1] && strchr("iuxt", contents[0])) {
 		int64_t value = 0;
-
-		if (contents[0] == 'i' || contents[0] == 'u' || contents[0] == 'x' || contents[0] == 't') {
-			r = sd_bus_message_enter_container(m, 'v', contents);
-			if (r < 0)
-				return r;
-			r = sd_bus_message_read_basic(m, contents[0], &value);
-			if (r < 0)
-				return r;
-			note->pid = (int32_t)value;
-			return sd_bus_message_exit_container(m);
-		}
+		r = sd_bus_message_enter_container(m, 'v', contents);
+		if (r < 0)
+			return r;
+		r = sd_bus_message_read_basic(m, contents[0], &value);
+		if (r < 0)
+			return r;
+		note->pid = (int32_t)value;
+		return sd_bus_message_exit_container(m);
 	}
 
 	if ((strcmp(key, "image-data") == 0 || strcmp(key, "image_data") == 0 || strcmp(key, "icon_data") == 0) && strcmp(contents, "(iiibiiay)") == 0) {
@@ -263,7 +225,7 @@ static int method_info(sd_bus_message *m, void *userdata, sd_bus_error *error)
 	(void)userdata;
 	(void)error;
 
-	return sd_bus_reply_method_return(m, "ssss", "yudaemond", "yudae", "1.0", "1.2");
+	return sd_bus_reply_method_return(m, "ssss", "dome", "dome", "1.0", "1.2");
 }
 
 static const sd_bus_vtable vtable[] = {
@@ -285,10 +247,6 @@ int nb_run(void *ctx, nb_notify_fn notify, nb_close_fn close_fn)
 	on_notify = notify;
 	on_close = close_fn;
 
-	wake_fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
-	if (wake_fd < 0)
-		return -1;
-
 	r = sd_bus_open_user(&bus);
 	if (r < 0)
 		return r;
@@ -301,37 +259,5 @@ int nb_run(void *ctx, nb_notify_fn notify, nb_close_fn close_fn)
 	if (r < 0)
 		return r;
 
-	for (;;) {
-		struct pollfd fds[2];
-		uint64_t usec = UINT64_MAX;
-		int timeout = -1;
-
-		drain();
-
-		while ((r = sd_bus_process(bus, NULL)) > 0)
-			;
-
-		if (r < 0)
-			return r;
-
-		sd_bus_get_timeout(bus, &usec);
-
-		if (usec != UINT64_MAX)
-			timeout = (int)((usec + 999) / 1000);
-
-		fds[0].fd = sd_bus_get_fd(bus);
-		fds[0].events = (short)sd_bus_get_events(bus);
-		fds[0].revents = 0;
-		fds[1].fd = wake_fd;
-		fds[1].events = POLLIN;
-		fds[1].revents = 0;
-
-		poll(fds, 2, timeout);
-
-		if (fds[1].revents & POLLIN) {
-			uint64_t sink;
-			ssize_t ignored = read(wake_fd, &sink, sizeof(sink));
-			(void)ignored;
-		}
-	}
+	return bus_loop(bus, &queue, drain, NULL);
 }

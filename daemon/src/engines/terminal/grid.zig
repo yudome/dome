@@ -59,7 +59,7 @@ pub fn frameLen(header: Header) usize {
 }
 
 pub fn socketPath(io: Io, allocator: Allocator) ![]u8 {
-	return std.fmt.allocPrint(allocator, "{s}/yudaemond-grid.sock", .{proc.runtimeDir(io, allocator)});
+	return std.fmt.allocPrint(allocator, "{s}/dome-grid.sock", .{proc.runtimeDir(io, allocator)});
 }
 
 pub const Status = struct {

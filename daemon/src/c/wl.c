@@ -1,22 +1,16 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "wl.h"
+#include "util.h"
 
 #include <dirent.h>
 #include <errno.h>
 #include <poll.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
-#include <time.h>
 
 #include <wayland-client.h>
-
-static int64_t now_ms(void) {
-	struct timespec ts;
-	clock_gettime(CLOCK_MONOTONIC, &ts);
-	return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
 
 struct wl_display *wl_connect_any(void) {
 	if (getenv("WAYLAND_DISPLAY")) return wl_display_connect(NULL);

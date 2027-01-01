@@ -3,8 +3,8 @@ const sortmod = @import("../../lib/sort.zig");
 const hubmod = @import("../../core/hub.zig");
 const catalog = @import("../../core/catalog.zig");
 const hypr = @import("../../lib/desktop/hypr.zig");
+const hyprx = @import("hyprx.zig");
 const json = @import("../../lib/text/json.zig");
-const exec = @import("../../lib/sys/exec.zig");
 const proc = @import("../../lib/sys/proc.zig");
 const paths = @import("../../lib/sys/paths.zig");
 const sock = @import("../../lib/sys/sock.zig");
@@ -30,7 +30,6 @@ pub const Workspaces = struct {
 	allocator: Allocator,
 	io: Io,
 	hub: *Hub,
-	alone: bool = false,
 	mutex: std.Io.Mutex = .init,
 	ids: std.ArrayListUnmanaged(i64) = .empty,
 	focused_slot: i64 = -1,
@@ -83,30 +82,10 @@ pub const Workspaces = struct {
 	}
 
 	pub fn start(self: *Workspaces, hook: Hook) !void {
-		if (proc.env(self.io, self.allocator, "DOME_SIM") != null) {
-			self.alone = true;
-			return self.keep(1);
-		}
-
 		self.seed();
 
 		const listener = try std.Thread.spawn(.{}, loop, .{ self, hook });
 		listener.detach();
-	}
-
-	/// Without a compositor the slots live here, so the simulator can switch between them.
-	fn keep(self: *Workspaces, id: i64) !void {
-		if (id > max_slot) return;
-
-		self.mutex.lockUncancelable(self.io);
-		errdefer self.mutex.unlock(self.io);
-		self.ids.clearRetainingCapacity();
-		try self.ids.appendSlice(self.allocator, &persistent);
-		if (id > persistent.len) try self.ids.append(self.allocator, id);
-		self.focused_slot = id;
-		self.mutex.unlock(self.io);
-
-		self.hub.publish();
 	}
 
 	pub const Hook = struct {
@@ -173,31 +152,18 @@ pub const Workspaces = struct {
 		self.mutex.unlock(self.io);
 
 		if (id == shown) return;
-		if (self.alone) return self.keep(id) catch {};
 
 		const thread = std.Thread.spawn(.{}, focusThread, .{ self, id }) catch return;
 		thread.detach();
 	}
 
 	fn focusThread(self: *Workspaces, id: i64) void {
-		var buffer: [96]u8 = undefined;
-
-		if (hypr.usingLua(self.io, self.allocator)) {
-			const script = std.fmt.bufPrint(&buffer, "hl.dispatch(hl.dsp.focus({{ workspace = {d} }}))", .{id}) catch return;
-			const result = hypr.ctl(self.io, self.allocator, &.{ "eval", script }) catch return;
-			result.deinit(self.allocator);
-			return;
-		}
-
-		const command = std.fmt.bufPrint(&buffer, "dispatch workspace {d}", .{id}) catch return;
-		const answer = hypr.request(self.io, self.allocator, command) catch return;
-		self.allocator.free(answer);
+		hyprx.dispatch(self.io, self.allocator, "hl.dispatch(hl.dsp.focus({{ workspace = {d} }}))", .{id}, "dispatch workspace {d}", .{id}) catch return;
 	}
 
 	/// Focuses a workspace by its name, which may carry a slot version; any name hidden from the bar works too.
 	pub fn show(self: *Workspaces, name: []const u8) void {
 		if (!safeName(name)) return;
-		if (self.alone) return self.focus(std.fmt.parseInt(i64, name, 10) catch return);
 
 		const owned = self.allocator.dupe(u8, name) catch return;
 		const thread = std.Thread.spawn(.{}, showThread, .{ self, owned }) catch {
@@ -209,19 +175,8 @@ pub const Workspaces = struct {
 
 	fn showThread(self: *Workspaces, name: []u8) void {
 		defer self.allocator.free(name);
-		var buffer: [128]u8 = undefined;
-
-		if (hypr.usingLua(self.io, self.allocator)) {
-			const script = std.fmt.bufPrint(&buffer, "hl.dispatch(hl.dsp.focus({{ workspace = \"{s}\" }}))", .{name}) catch return;
-			const result = hypr.ctl(self.io, self.allocator, &.{ "eval", script }) catch return;
-			result.deinit(self.allocator);
-			return;
-		}
-
-		const numeric = if (std.fmt.parseInt(i64, name, 10)) |_| true else |_| false;
-		const command = std.fmt.bufPrint(&buffer, "dispatch workspace {s}{s}", .{ if (numeric) "" else "name:", name }) catch return;
-		const answer = hypr.request(self.io, self.allocator, command) catch return;
-		self.allocator.free(answer);
+		const prefix: []const u8 = if (std.fmt.parseInt(i64, name, 10)) |_| "" else |_| "name:";
+		hyprx.dispatch(self.io, self.allocator, "hl.dispatch(hl.dsp.focus({{ workspace = \"{s}\" }}))", .{name}, "dispatch workspace {s}{s}", .{ prefix, name }) catch return;
 	}
 
 	fn seed(self: *Workspaces) void {
@@ -240,9 +195,8 @@ pub const Workspaces = struct {
 			if (json.flag(entry, "hasfullscreen")) break;
 		} else return &.{};
 
-		const body = hypr.request(self.io, arena, "j/monitors") catch return &.{};
-		const monitors = json.parse(arena, body) catch return &.{};
-		return covered(arena, all, json.list(monitors.value)) catch &.{};
+		const monitors = hyprx.query(self.io, arena, "j/monitors") catch return &.{};
+		return covered(arena, all, json.list(monitors)) catch &.{};
 	}
 
 	pub fn refresh(self: *Workspaces) void {
@@ -251,20 +205,17 @@ pub const Workspaces = struct {
 
 		const allocator = arena.allocator();
 
-		const all = hypr.request(self.io, allocator, "j/workspaces") catch return;
-		const active = hypr.request(self.io, allocator, "j/activeworkspace") catch return;
+		const all = hyprx.query(self.io, allocator, "j/workspaces") catch return;
+		const active = hyprx.query(self.io, allocator, "j/activeworkspace") catch return;
 
-		const all_json = json.parse(allocator, all) catch return;
-		const active_json = json.parse(allocator, active) catch return;
-
-		const hidden = self.coveredMonitors(allocator, json.list(all_json.value));
+		const hidden = self.coveredMonitors(allocator, json.list(all));
 
 		var ids: std.ArrayListUnmanaged(i64) = .empty;
 		for (persistent) |id| ids.append(allocator, id) catch return;
 
 		self.mutex.lockUncancelable(self.io);
 
-		for (json.list(all_json.value)) |entry| {
+		for (json.list(all)) |entry| {
 			const id = json.integer(json.field(entry, "id"));
 			if (id > 0) ids.append(allocator, id) catch {};
 
@@ -275,8 +226,8 @@ pub const Workspaces = struct {
 			}
 		}
 
-		const name = json.textAt(active_json.value, "name");
-		const active_id = json.integer(json.field(active_json.value, "id"));
+		const name = json.textAt(active, "name");
+		const active_id = json.integer(json.field(active, "id"));
 		const place = slotOf(name);
 		const slot = if (place) |found| found.slot else active_id;
 		const version = if (place) |found| found.version else 1;
@@ -396,28 +347,6 @@ fn keepNames(allocator: Allocator, names: []const []const u8) ![]const []const u
 	return out;
 }
 
-test "without a compositor the slots are kept here" {
-	const allocator = std.testing.allocator;
-	var hub: Hub = .{ .allocator = allocator, .io = std.testing.io };
-	defer hub.deinit();
-	const self = try Workspaces.create(allocator, std.testing.io, &hub);
-	defer {
-		self.ids.deinit(allocator);
-		self.fullscreen_store.deinit();
-		allocator.destroy(self);
-	}
-	self.alone = true;
-
-	try self.keep(1);
-	self.focus(3);
-	try std.testing.expectEqual(@as(i64, 3), self.focused_slot);
-	try std.testing.expectEqualSlices(i64, &persistent, self.ids.items);
-	self.show("7");
-	try std.testing.expectEqualSlices(i64, &.{ 1, 2, 3, 4, 7 }, self.ids.items);
-	self.focus(max_slot + 1);
-	try std.testing.expectEqual(@as(i64, 7), self.focused_slot);
-}
-
 test "a monitor is covered while its shown workspace has a fullscreen window" {
 	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
 	defer arena.deinit();
@@ -434,16 +363,9 @@ test "a monitor is covered while its shown workspace has a fullscreen window" {
 	try std.testing.expect(changes("fullscreen>>1").workspaces and changes("workspacev2>>1,1").workspaces and !changes("openwindow>>1").workspaces);
 }
 
-const Place = struct { slot: i64, version: i64 };
-
-fn slotOf(name: []const u8) ?Place {
-	if (name.len < 4 or name[0] != 'v') return null;
-
-	const dot = std.mem.indexOfScalar(u8, name, '.') orelse return null;
-	const slot = std.fmt.parseInt(i64, name[1..dot], 10) catch return null;
-	const version = std.fmt.parseInt(i64, name[dot + 1 ..], 10) catch return null;
-
-	return .{ .slot = slot, .version = version };
+fn slotOf(name: []const u8) ?hyprx.Slot {
+	if (name.len < 4 or name[0] != 'v' or std.mem.indexOfScalar(u8, name, '.') == null) return null;
+	return hyprx.workspaceSlot(name);
 }
 
 test "versioned workspace names carry a slot and a version" {

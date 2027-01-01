@@ -37,7 +37,6 @@ const Writer = std.Io.Writer;
 const tiers = @import("tier.zig");
 const Sidecar = bootmod.Sidecar;
 const kill = bootmod.kill;
-const waitFile = bootmod.waitFile;
 const Tier = tiers.Tier;
 const idleDestroy = tiers.idleDestroy;
 
@@ -219,31 +218,36 @@ fn backendOf(vm: *const Vm) []const u8 {
 	return if (vm.sandbox) "sandbox" else "gl";
 }
 
+fn targetLocked(vm: *const Vm) vsock.Target {
+	if (vm.sandbox) return .{ .path = vm.socket };
+	if (vm.key) |key| return .{ .keyed = .{ .cid = vm.cid, .key = key } };
+	return .{ .cid = vm.cid };
+}
+
 fn writeVm(writer: *Writer, vm: *const Vm, now: i64) !void {
-	try writer.writeAll("{\"name\":");
-	try std.json.Stringify.encodeJsonString(vm.name, .{}, writer);
-	try writer.writeAll(",\"tier\":");
-	try std.json.Stringify.encodeJsonString(@tagName(vm.tier), .{}, writer);
-	try writer.print(",\"cid\":{d},\"pid\":{d},\"cores\":{d},\"memMb\":{d},\"gl\":{s},\"backend\":\"{s}\",\"cpu\":{d:.1},\"rssKb\":{d},\"agent\":", .{
+	try writer.print("{{\"name\":{f},\"tier\":{f},\"cid\":{d},\"pid\":{d},\"cores\":{d},\"memMb\":{d},\"gl\":{},\"backend\":{f},\"cpu\":{d:.1},\"rssKb\":{d},\"agent\":{f},\"controller\":{f},\"harness\":{f},\"session\":{f},\"sessionTitle\":{f},\"agentSinceMs\":{d},\"lastCallMs\":{d},\"thumb\":{},\"thumbAt\":{d},\"lastUsed\":{d},\"upMs\":{d}}}", .{
+		std.json.fmt(vm.name, .{}),
+		std.json.fmt(@tagName(vm.tier), .{}),
 		vm.cid,
 		vm.pid,
 		vm.cores,
 		vm.mem_mb,
-		if (vm.gl) "true" else "false",
-		backendOf(vm),
+		vm.gl,
+		std.json.fmt(backendOf(vm), .{}),
 		vm.cpu_pct,
 		vm.rss_kb,
+		std.json.fmt(vm.agent, .{}),
+		std.json.fmt(vm.controller, .{}),
+		std.json.fmt(vm.harness, .{}),
+		std.json.fmt(vm.session, .{}),
+		std.json.fmt(vm.session_title, .{}),
+		vm.agent_since_ms,
+		vm.last_call_ms,
+		vm.thumb,
+		vm.thumb_ms,
+		vm.used_ms,
+		now - vm.created_ms,
 	});
-	try std.json.Stringify.encodeJsonString(vm.agent, .{}, writer);
-	try writer.writeAll(",\"controller\":");
-	try std.json.Stringify.encodeJsonString(vm.controller, .{}, writer);
-	try writer.writeAll(",\"harness\":");
-	try std.json.Stringify.encodeJsonString(vm.harness, .{}, writer);
-	try writer.writeAll(",\"session\":");
-	try std.json.Stringify.encodeJsonString(vm.session, .{}, writer);
-	try writer.writeAll(",\"sessionTitle\":");
-	try std.json.Stringify.encodeJsonString(vm.session_title, .{}, writer);
-	try writer.print(",\"agentSinceMs\":{d},\"lastCallMs\":{d},\"thumb\":{s},\"thumbAt\":{d},\"lastUsed\":{d},\"upMs\":{d}}}", .{ vm.agent_since_ms, vm.last_call_ms, if (vm.thumb) "true" else "false", vm.thumb_ms, vm.used_ms, now - vm.created_ms });
 }
 
 pub const Vms = struct {
@@ -307,33 +311,6 @@ pub const Vms = struct {
 		notes.run(notes.ctx, kind, app, summary, body, -1);
 	}
 
-	pub const Info = struct {
-		name: []const u8,
-		tier: Tier,
-		mem_mb: u32,
-		cores: u32,
-		gl: bool,
-	};
-
-	pub fn info(self: *Vms, allocator: Allocator) ![]Info {
-		self.mutex.lockUncancelable(self.io);
-		defer self.mutex.unlock(self.io);
-
-		var out: std.ArrayList(Info) = .empty;
-
-		for (self.list.items) |vm| {
-			try out.append(allocator, .{
-				.name = try allocator.dupe(u8, vm.name),
-				.tier = vm.tier,
-				.mem_mb = vm.mem_mb,
-				.cores = vm.cores,
-				.gl = vm.gl,
-			});
-		}
-
-		return out.toOwnedSlice(allocator);
-	}
-
 	pub fn provider(self: *Vms) hubmod.Provider {
 		return hubmod.Provider.of(Vms, "vms", self);
 	}
@@ -353,7 +330,7 @@ pub const Vms = struct {
 
 			if (vm.gl) gl_count += 1;
 
-			if (vm.pid > 0 and vm.tier != .off) {
+			if (vm.pid > 0) {
 				const sample = self.sampleOf(vm);
 
 				if (vm.cpu_ms > 0 and now > vm.cpu_ms) {
@@ -399,8 +376,8 @@ pub const Vms = struct {
 	const verbs = [_]Verb{
 		.{ .spec = .{ .name = "create", .summary = "Create and start a VM", .args = &.{ catalog.s("name"), catalog.s("from"), catalog.s("session"), catalog.s("backend"), catalog.s("agent"), catalog.s("harness"), catalog.i("mem"), catalog.i("cores"), catalog.b("gl"), catalog.s("net") }, .safety = .safe }, .method = "createVm", .wake = false },
 		.{ .spec = .{ .name = "start", .summary = "Boot a stopped VM", .args = &.{catalog.s("name")}, .safety = .safe }, .method = "startVm", .wake = false },
-		.{ .spec = .{ .name = "list", .summary = "List VMs and budget", .args = &.{}, .safety = .safe, .reads = true }, .method = "listCall", .wake = false },
-		.{ .spec = .{ .name = "doctor", .summary = "Report GPU and VM backend health", .args = &.{}, .safety = .safe, .reads = true }, .method = "doctorCall", .wake = false },
+		.{ .spec = .{ .name = "list", .summary = "List VMs and budget", .args = &.{}, .safety = .safe, .reads = true }, .method = "listJson", .wake = false },
+		.{ .spec = .{ .name = "doctor", .summary = "Report GPU and VM backend health", .args = &.{}, .safety = .safe, .reads = true }, .method = "doctorVm", .wake = false },
 		.{ .spec = .{ .name = "destroy", .summary = "Destroy a VM and delete its files", .args = &.{catalog.s("name")}, .safety = .confirm }, .method = "destroyVm", .wake = false },
 		.{ .spec = .{ .name = "stop", .summary = "Shut down a VM", .args = &.{catalog.s("name")}, .safety = .confirm }, .method = "stopVm", .wake = false },
 		.{ .spec = .{ .name = "sleep", .summary = "Put a VM to sleep", .args = &.{catalog.s("name")}, .safety = .safe }, .method = "sleepVm", .wake = false },
@@ -472,38 +449,27 @@ pub const Vms = struct {
 		return catalog.dispatchCall(Vms, self, Vms.calls, method, args, allocator);
 	}
 
-	fn listCall(self: *Vms, _: json.Value, allocator: Allocator) ![]u8 {
-		return self.listJson(allocator);
-	}
-
-	fn doctorCall(self: *Vms, _: json.Value, allocator: Allocator) ![]u8 {
-		return self.doctorVm(allocator);
-	}
-
-
 	fn wakeForCall(self: *Vms, name: []const u8) void {
 		const vm = self.lockVm(name) catch return;
-
-		const previous = vm.tier;
-		if (previous == .off) {
+		if (vm.tier == .off) {
 			self.mutex.unlock(self.io);
 			return;
 		}
-
-		vm.tier = .hot;
-		self.touchUsed(vm, fmt.nowMs(self.io));
-		const client = vm.qmp;
-		const cid = vm.cid;
-		const full = tiers.fullBytes(vm.mem_mb);
+		const slept = self.resumeLocked(vm);
 		self.mutex.unlock(self.io);
+		if (slept) |cid| self.syncGuestClock(cid);
+	}
 
-		if (client) |qmp_client| {
-			qmp_client.balloon(full) catch {};
-			_ = qmp_client.execute(null, "cont", null) catch {};
+	fn resumeLocked(self: *Vms, vm: *Vm) ?u32 {
+		const previous = vm.tier;
+		if (vm.qmp) |client| {
+			client.balloon(tiers.fullBytes(vm.mem_mb)) catch {};
+			_ = client.execute(null, "cont", null) catch {};
 		}
 		if (vm.sandbox) if (vm.cgroup) |group| group.freeze(self.io, self.allocator, false, "Hyprland");
-
-		if (previous == .warm or previous == .parked) self.syncGuestClock(cid);
+		vm.tier = .hot;
+		self.touchUsed(vm, fmt.nowMs(self.io));
+		return if (previous == .warm or previous == .parked) vm.cid else null;
 	}
 
 	fn touchUsed(self: *Vms, vm: *Vm, now: i64) void {
@@ -516,14 +482,17 @@ pub const Vms = struct {
 		var spins: usize = 0;
 		while (spins < 240) : (spins += 1) {
 			const vm = self.lockVm(name) catch return;
-			const client = vm.qmp;
-			if (vm.tier != .hot or client == null) {
+			if (vm.tier != .hot) {
 				self.mutex.unlock(self.io);
 				return;
 			}
+			const client = vm.qmp orelse {
+				self.mutex.unlock(self.io);
+				return;
+			};
 			const target = tiers.sleepBytes(vm.mem_mb);
-			if (spins == 0) client.?.balloon(target) catch {};
-			const actual = client.?.balloonActual() catch 0;
+			if (spins == 0) client.balloon(target) catch {};
+			const actual = client.balloonActual() catch 0;
 			self.mutex.unlock(self.io);
 			if (actual <= target) return;
 			sleep.ms(25);
@@ -627,15 +596,13 @@ pub const Vms = struct {
 
 	fn audioWindowCheck(self: *Vms) void {
 		self.mutex.lockUncancelable(self.io);
-		const viewing = self.selected.len > 0;
-		const since = self.audio_since_ms;
-		self.mutex.unlock(self.io);
-		if (!viewing or fmt.nowMs(self.io) - since < 20000) return;
-
-		self.mutex.lockUncancelable(self.io);
+		if (self.selected.len == 0 or fmt.nowMs(self.io) - self.audio_since_ms < 20000) {
+			self.mutex.unlock(self.io);
+			return;
+		}
 		self.audio_since_ms = 0;
 		self.allocator.free(self.selected);
-		self.selected = self.allocator.dupe(u8, "") catch &.{};
+		self.selected = &.{};
 		self.mutex.unlock(self.io);
 		_ = audio.passthrough(self.io, self.allocator, false);
 		self.hub.publish();
@@ -719,12 +686,10 @@ pub const Vms = struct {
 
 		const vm = self.lockVm(name) catch return;
 		self.mutex.unlock(self.io);
-		self.haltVm(vm);
-		if (vm.cgroup) |group| group.destroy(self.io);
-		vm.cgroup = null;
+		self.cleanupVm(vm);
 	}
 
-	fn doctorVm(self: *Vms, allocator: Allocator) ![]u8 {
+	fn doctorVm(self: *Vms, _: json.Value, allocator: Allocator) ![]u8 {
 		var arena = std.heap.ArenaAllocator.init(allocator);
 		defer arena.deinit();
 		return allocator.dupe(u8, try vmhost.report(self.io, arena.allocator()));
@@ -739,7 +704,7 @@ pub const Vms = struct {
 		const runs = xdg.runsDir(self.io, a);
 		const guard: access.Guard = .{ .home = proc.home(self.io, a), .dirs = &.{runs} };
 		const out = try self.allocator.alloc(access.Share, specs.len);
-		for (specs, 0..) |item, i| out[i] = access.share(self.io, self.allocator, guard, json.text(item)) catch |err| return err;
+		for (specs, 0..) |item, i| out[i] = try access.share(self.io, self.allocator, guard, json.text(item));
 		return out;
 	}
 
@@ -772,10 +737,7 @@ pub const Vms = struct {
 			self.mutex.unlock(self.io);
 
 			if (boot) {
-				self.bootVm(existing) catch |err| {
-					self.cleanupVm(existing);
-					return err;
-				};
+				try self.bootOrFail(existing);
 				self.hub.publish();
 			}
 
@@ -814,7 +776,7 @@ pub const Vms = struct {
 		const disk = if (from.len > 0) blk: {
 			if (self.diskOf(from) != null) break :blk try self.cloneDisk(name, from);
 			break :blk images.overlayFrom(self.io, self.allocator, name, from) catch return error.NotFound;
-		} else try images.overlay(self.io, self.allocator, name);
+		} else try images.overlayFrom(self.io, self.allocator, name, "");
 
 		vm.* = try Vm.init(self.allocator, self.io, .{
 			.name = name,
@@ -833,10 +795,7 @@ pub const Vms = struct {
 			.destroy_ms = destroyIdleOf(args),
 		});
 
-		self.bootVm(vm) catch |err| {
-			self.cleanupVm(vm);
-			return err;
-		};
+		try self.bootOrFail(vm);
 
 		self.mutex.lockUncancelable(self.io);
 		try self.list.append(self.allocator, vm);
@@ -859,10 +818,7 @@ pub const Vms = struct {
 		self.mutex.unlock(self.io);
 
 		if (boot) {
-			self.bootVm(vm) catch |err| {
-				self.cleanupVm(vm);
-				return err;
-			};
+			try self.bootOrFail(vm);
 			self.hub.publish();
 		}
 
@@ -886,7 +842,7 @@ pub const Vms = struct {
 		var arena = std.heap.ArenaAllocator.init(self.allocator);
 		defer arena.deinit();
 		const a = arena.allocator();
-		const dir = std.fmt.allocPrint(a, "{s}/yudae-state", .{proc.runtimeDir(self.io, a)}) catch return;
+		const dir = std.fmt.allocPrint(a, "{s}/dome-state", .{proc.runtimeDir(self.io, a)}) catch return;
 		std.Io.Dir.cwd().createDirPath(self.io, dir) catch return;
 
 		const settings = proc.readFile(self.io, a, xdg.stateFile(self.io, a, "settings.lua")) catch "";
@@ -915,22 +871,18 @@ pub const Vms = struct {
 
 		var arena = std.heap.ArenaAllocator.init(self.allocator);
 		defer arena.deinit();
-
-		if (self.guestExec(cid, &.{ "bash", script }, arena.allocator())) |result| {
-			_ = result;
-		} else |_| {}
-
+		if (self.guestExec(cid, &.{ "bash", script }, arena.allocator())) |_| {} else |_| {}
 		self.syncGuestClock(cid);
 	}
 
-	fn runQemu(self: *Vms, vm: *Vm, spec: struct { argv: []const []const u8, attach: []const i32 }) !void {
+	fn runQemu(self: *Vms, vm: *Vm, argv: []const []const u8, attach: []const i32) !void {
 		const running = try bootmod.runQemu(self.io, self.allocator, .{
-			.argv = spec.argv,
+			.argv = argv,
 			.dir = vm.dir,
 			.name = vm.name,
 			.mem_mb = vm.mem_mb,
 			.cores = vm.cores,
-			.attach = spec.attach,
+			.attach = attach,
 		});
 		vm.pid = running.pid;
 		vm.qemu_child = running.child;
@@ -952,57 +904,43 @@ pub const Vms = struct {
 	}
 
 
-	fn startWall(self: *Vms, vm: *Vm, wall_dir: []const u8) !bool {
+	fn startWall(self: *Vms, vm: *Vm, wall_dir: []const u8) bool {
 		if (wall_dir.len == 0) return false;
-		return self.startShare(vm, wall_dir, "wallpaper", &vm.wall, true);
+		self.startShare(vm, wall_dir, "wallpaper", &vm.wall, true) catch return false;
+		return true;
 	}
 
 	/// Shares the host's wallpaper state read-only, so the guest daemon shows the same still
 	/// image and ink without decoding video or measuring.
 	fn startState(self: *Vms, vm: *Vm) bool {
-		const dir = std.fmt.allocPrint(self.allocator, "{s}/yudae-state", .{proc.runtimeDir(self.io, self.allocator)}) catch return false;
+		const dir = std.fmt.allocPrint(self.allocator, "{s}/dome-state", .{proc.runtimeDir(self.io, self.allocator)}) catch return false;
 		defer self.allocator.free(dir);
 		std.Io.Dir.cwd().createDirPath(self.io, dir) catch return false;
-		return self.startShare(vm, dir, "state", &vm.state, true);
+		self.startShare(vm, dir, "state", &vm.state, true) catch return false;
+		return true;
 	}
 
-	fn startShare(self: *Vms, vm: *Vm, dir: []const u8, name: []const u8, slot: *Sidecar, readonly: bool) bool {
-		const socket = std.fmt.allocPrint(self.allocator, "{s}/{s}.sock", .{ vm.dir, name }) catch return false;
+	fn startShare(self: *Vms, vm: *Vm, dir: []const u8, name: []const u8, slot: *Sidecar, readonly: bool) !void {
+		const socket = try std.fmt.allocPrint(self.allocator, "{s}/{s}.sock", .{ vm.dir, name });
 		defer self.allocator.free(socket);
 		std.Io.Dir.cwd().deleteFile(self.io, socket) catch {};
-		const socket_arg = std.fmt.allocPrint(self.allocator, "--socket-path={s}", .{socket}) catch return false;
+		const socket_arg = try std.fmt.allocPrint(self.allocator, "--socket-path={s}", .{socket});
 		defer self.allocator.free(socket_arg);
-		const real = sharedDir(self.io, self.allocator, dir) catch return false;
+		const real = try sharedDir(self.io, self.allocator, dir);
 		defer self.allocator.free(real);
-		const dir_arg = std.fmt.allocPrint(self.allocator, "--shared-dir={s}", .{real}) catch return false;
+		const dir_arg = try std.fmt.allocPrint(self.allocator, "--shared-dir={s}", .{real});
 		defer self.allocator.free(dir_arg);
-		const virtiofsd = vmhost.tool(self.io, self.allocator, .virtiofsd) orelse return false;
+		const virtiofsd = vmhost.tool(self.io, self.allocator, .virtiofsd) orelse return error.VirtiofsSpawnFailed;
 		defer self.allocator.free(virtiofsd);
-		const uid_arg = if (readonly) "" else std.fmt.allocPrint(self.allocator, "--translate-uid=squash-guest:0:{d}:65536", .{std.os.linux.getuid()}) catch return false;
+		const uid_arg = if (readonly) "" else try std.fmt.allocPrint(self.allocator, "--translate-uid=squash-guest:0:{d}:65536", .{std.os.linux.getuid()});
 		defer if (uid_arg.len > 0) self.allocator.free(uid_arg);
-		const gid_arg = if (readonly) "" else std.fmt.allocPrint(self.allocator, "--translate-gid=squash-guest:0:{d}:65536", .{std.os.linux.getgid()}) catch return false;
+		const gid_arg = if (readonly) "" else try std.fmt.allocPrint(self.allocator, "--translate-gid=squash-guest:0:{d}:65536", .{std.os.linux.getgid()});
 		defer if (gid_arg.len > 0) self.allocator.free(gid_arg);
-		var argv: [8][]const u8 = undefined;
-		var n: usize = 0;
-		argv[n] = virtiofsd;
-		n += 1;
-		argv[n] = socket_arg;
-		n += 1;
-		argv[n] = dir_arg;
-		n += 1;
-		if (readonly) {
-			argv[n] = "--readonly";
-			n += 1;
-		} else {
-			argv[n] = uid_arg;
-			n += 1;
-			argv[n] = gid_arg;
-			n += 1;
-		}
-		argv[n] = "--cache=never";
-		n += 1;
-		bootmod.launch(self.io, slot, .{ .argv = argv[0..n], .socket = socket, .timeout_ms = 5000, .spawn_error = error.VirtiofsSpawnFailed, .socket_error = error.VirtiofsSocket }) catch return false;
-		return true;
+		const argv: []const []const u8 = if (readonly)
+			&.{ virtiofsd, socket_arg, dir_arg, "--readonly", "--cache=never" }
+		else
+			&.{ virtiofsd, socket_arg, dir_arg, uid_arg, gid_arg, "--cache=never" };
+		try bootmod.launch(self.io, slot, .{ .argv = argv, .socket = socket, .timeout_ms = 5000, .spawn_error = error.VirtiofsSpawnFailed, .socket_error = error.VirtiofsSocket });
 	}
 
 
@@ -1012,7 +950,7 @@ pub const Vms = struct {
 		const script = try std.fs.path.join(self.allocator, &.{ repo, "vm", "audio-bridge" });
 		const idx = try std.fmt.allocPrint(self.allocator, "{d}", .{index});
 		const child = exec.spawn(self.io, .{
-			.argv = &.{ "setsid", "sh", script, idx, "yudae-vm" },
+			.argv = &.{ "setsid", "sh", script, idx, "dome-vm" },
 			.stdin = .ignore,
 			.stdout = .ignore,
 			.stderr = .ignore,
@@ -1037,21 +975,11 @@ pub const Vms = struct {
 		}
 
 		const repo = proc.repo(self.io, self.allocator);
-		if (vm.repo_share) {
-			const vfs_socket = try std.fs.path.join(self.allocator, &.{ vm.dir, "virtiofsd.sock" });
-			const vfs_args = [_][]const u8{
-				vmhost.tool(self.io, self.allocator, .virtiofsd) orelse return error.VirtiofsSpawnFailed,
-				try std.fmt.allocPrint(self.allocator, "--socket-path={s}", .{vfs_socket}),
-				try std.fmt.allocPrint(self.allocator, "--shared-dir={s}", .{try sharedDir(self.io, self.allocator, repo)}),
-				"--readonly",
-				"--cache=never",
-			};
-			try bootmod.launch(self.io, &vm.vfs, .{ .argv = &vfs_args, .socket = vfs_socket, .timeout_ms = 5000, .spawn_error = error.VirtiofsSpawnFailed, .socket_error = error.VirtiofsSocket });
-		}
+		if (vm.repo_share) try self.startShare(vm, repo, "virtiofsd", &vm.vfs, true);
 
 		const wall_dir = self.wallpaperDir();
 		defer if (wall_dir.len > 0) self.allocator.free(wall_dir);
-		const share_wall = try self.startWall(vm, wall_dir);
+		const share_wall = self.startWall(vm, wall_dir);
 		const share_state = self.startState(vm);
 		try self.startNet(vm);
 		if (vm.shares.len > 0) {
@@ -1060,7 +988,7 @@ pub const Vms = struct {
 			for (vm.shares, procs, 0..) |share, *slot, i| {
 				const tag = try std.fmt.allocPrint(self.allocator, "share{d}", .{i});
 				defer self.allocator.free(tag);
-				if (!self.startShare(vm, share.host, tag, slot, !share.rw)) return error.ShareStartFailed;
+				self.startShare(vm, share.host, tag, slot, !share.rw) catch return error.ShareStartFailed;
 			}
 		}
 
@@ -1103,21 +1031,17 @@ pub const Vms = struct {
 
 		const alsa_config = if (mode == .alsa) try std.fs.path.join(self.allocator, &.{ repo, "vm", "asound.conf" }) else "";
 		const attach = [_]i32{ vm.vfs.pid, vm.wall.pid, vm.state.pid };
-		try self.runQemu(vm, .{ .argv = try bootmod.qemuEnv(self.allocator, argv, .{ .pulse_sink = mode == .pa, .alsa_config = alsa_config, .virgl = virgl }), .attach = &attach });
+		try self.runQemu(vm, try bootmod.qemuEnv(self.allocator, argv, .{ .pulse_sink = mode == .pa, .alsa_config = alsa_config, .virgl = virgl }), &attach);
 		vm.used_ms = fmt.nowMs(self.io);
 		self.writeMeta(vm);
 
 
-		const boot_name = self.allocator.dupe(u8, vm.name) catch null;
-		const agent = if (boot_name) |name|
-			std.Thread.spawn(.{}, agentBoot, .{ self, vm.cid, name }) catch null
-		else
-			null;
-		if (agent) |thread| {
-			thread.detach();
-		} else if (boot_name) |name| {
+		const name = self.allocator.dupe(u8, vm.name) catch return;
+		const agent = std.Thread.spawn(.{}, agentBoot, .{ self, vm.cid, name }) catch {
 			self.allocator.free(name);
-		}
+			return;
+		};
+		agent.detach();
 	}
 
 	fn recover(self: *Vms) void {
@@ -1130,26 +1054,18 @@ pub const Vms = struct {
 		while (iterator.next(self.io) catch null) |entry| {
 			if (entry.kind != .directory) continue;
 
-			const meta_path = std.fs.path.join(self.allocator, &.{ runs, entry.name, "vm.json" }) catch continue;
-			const body = proc.readFile(self.io, self.allocator, meta_path) catch continue;
-
 			var arena = std.heap.ArenaAllocator.init(self.allocator);
-			const parsed = json.parse(arena.allocator(), body) catch {
-				arena.deinit();
-				continue;
-			};
+			defer arena.deinit();
+			const scratch = arena.allocator();
 
-			const record = meta.parse(arena.allocator(), parsed.value) orelse {
-				arena.deinit();
-				continue;
-			};
+			const meta_path = std.fs.path.join(scratch, &.{ runs, entry.name, "vm.json" }) catch continue;
+			const body = proc.readFile(self.io, scratch, meta_path) catch continue;
+			const parsed = json.parse(scratch, body) catch continue;
+			const record = meta.parse(scratch, parsed.value) orelse continue;
 			const name = record.name;
 			const pid = record.pid;
 
-			const vm = self.allocator.create(Vm) catch {
-				arena.deinit();
-				continue;
-			};
+			const vm = self.allocator.create(Vm) catch continue;
 
 			const alive_pid = pid > 0 and proc.running(self.io, self.allocator, pid);
 			const is_sandbox = record.sandbox;
@@ -1159,10 +1075,7 @@ pub const Vms = struct {
 			const alive = if (is_sandbox) alive_pid and init_alive else alive_pid;
 			const now = fmt.nowMs(self.io);
 			const meta_mtime_ms = fileMtimeMs(self.io, meta_path) orelse 0;
-			const dir_path = std.fs.path.join(self.allocator, &.{ runs, entry.name }) catch {
-				arena.deinit();
-				continue;
-			};
+			const dir_path = std.fs.path.join(self.allocator, &.{ runs, entry.name }) catch continue;
 
 			if (stale_sandbox) {
 				var group = cgroup.Cgroup.open(self.allocator, name);
@@ -1181,10 +1094,7 @@ pub const Vms = struct {
 			}
 
 			vm.* = .{
-				.name = self.allocator.dupe(u8, name) catch {
-					arena.deinit();
-					continue;
-				},
+				.name = self.allocator.dupe(u8, name) catch continue,
 				.dir = dir_path,
 				.disk = std.fs.path.join(self.allocator, &.{ dir_path, "disk.qcow2" }) catch "",
 				.agent = self.allocator.dupe(u8, record.agent) catch "",
@@ -1216,12 +1126,10 @@ pub const Vms = struct {
 			};
 
 			const thumb_path = std.fs.path.join(self.allocator, &.{ vm.dir, "thumb.jpg" }) catch "";
-			if (thumb_path.len > 0) {
-				if (std.Io.Dir.cwd().statFile(self.io, thumb_path, .{})) |stat| {
-					vm.thumb = true;
-					vm.thumb_ms = @intCast(@divTrunc(stat.mtime.nanoseconds, std.time.ns_per_ms));
-				} else |_| {}
-			}
+			if (thumb_path.len > 0) if (fileMtimeMs(self.io, thumb_path)) |mtime| {
+				vm.thumb = true;
+				vm.thumb_ms = mtime;
+			};
 
 			if (alive and is_sandbox) {
 				vm.cgroup = cgroup.Cgroup.open(self.allocator, vm.name);
@@ -1245,7 +1153,6 @@ pub const Vms = struct {
 			}
 
 			self.list.append(self.allocator, vm) catch {};
-			arena.deinit();
 		}
 	}
 
@@ -1296,10 +1203,8 @@ pub const Vms = struct {
 		vm.share_procs = &.{};
 		vm.net.stop(self.io);
 
-		if (vm.qemu_child) |*child| {
-			_ = child.wait(self.io) catch {};
-			vm.qemu_child = null;
-		}
+		if (vm.qemu_child) |*child| _ = child.wait(self.io) catch {};
+		vm.qemu_child = null;
 		vm.vfs.stop(self.io);
 
 		vm.pid = 0;
@@ -1310,10 +1215,13 @@ pub const Vms = struct {
 		vm.rss_kb = 0;
 	}
 
-	fn setGuestMode(self: *Vms, cid: u32, width: u32, height: u32, scale: []const u8) void {
+	fn setGuestMode(self: *Vms, cid: u32, human: bool) void {
 		var arena = std.heap.ArenaAllocator.init(self.allocator);
 		defer arena.deinit();
 		const allocator = arena.allocator();
+		const width: u32 = if (human) 2560 else 1536;
+		const height: u32 = if (human) 1440 else 864;
+		const scale = if (human) "1.6667" else "1";
 
 		const command = std.fmt.allocPrint(allocator, "sudo -n timedatectl set-ntp false >/dev/null 2>&1; " ++
 			guest.environment ++
@@ -1326,13 +1234,11 @@ pub const Vms = struct {
 	fn agentBoot(self: *Vms, cid: u32, name: []const u8) void {
 		defer self.allocator.free(name);
 
-		var attempt: usize = 0;
-		while (attempt < 360) : (attempt += 1) {
+		for (0..360) |_| {
 			var arena = std.heap.ArenaAllocator.init(self.allocator);
 			defer arena.deinit();
-			if (self.guestExec(cid, &.{ "sh", "-lc", guest.environment ++ "hyprctl monitors | grep -q ^Monitor" }, arena.allocator())) |result| {
-				if (result.code == 0) break;
-			} else |_| {}
+			const ready = if (self.guestExec(cid, &.{ "sh", "-lc", guest.environment ++ "hyprctl monitors | grep -q ^Monitor" }, arena.allocator())) |result| result.code == 0 else |_| false;
+			if (ready) break;
 			sleep.ms(250);
 		}
 		var human = false;
@@ -1340,10 +1246,17 @@ pub const Vms = struct {
 		if (self.findLocked(name)) |vm| human = std.mem.eql(u8, vm.controller, "human");
 		self.mutex.unlock(self.io);
 
-		if (human) self.setGuestMode(cid, 2560, 1440, "1.6667") else self.setGuestMode(cid, 1536, 864, "1");
+		self.setGuestMode(cid, human);
 		self.applyDesktop(cid);
 	}
 
+
+	fn bootOrFail(self: *Vms, vm: *Vm) !void {
+		self.bootVm(vm) catch |err| {
+			self.cleanupVm(vm);
+			return err;
+		};
+	}
 
 	fn cleanupVm(self: *Vms, vm: *Vm) void {
 		self.haltVm(vm);
@@ -1360,13 +1273,7 @@ pub const Vms = struct {
 		defer self.op.unlock(self.io);
 
 		const vm = try self.lockVm(name);
-		var index: usize = 0;
-		while (index < self.list.items.len) : (index += 1) {
-			if (self.list.items[index] == vm) {
-				_ = self.list.swapRemove(index);
-				break;
-			}
-		}
+		if (std.mem.findScalar(*Vm, self.list.items, vm)) |index| _ = self.list.swapRemove(index);
 		self.mutex.unlock(self.io);
 
 		self.cleanupVm(vm);
@@ -1394,50 +1301,29 @@ pub const Vms = struct {
 	}
 
 	fn sleepVm(self: *Vms, args: json.Value, allocator: Allocator) ![]u8 {
-		const name = json.textAt(args, "name");
-		self.shrinkGuest(name);
-
-		const vm = try self.lockVm(name);
-
-		if (vm.qmp) |client| {
-			client.execute(null, "stop", null) catch {};
-		}
-
-		if (vm.sandbox) if (vm.cgroup) |group| group.freeze(self.io, self.allocator, true, "Hyprland");
-
-		vm.tier = .warm;
-		self.touchUsed(vm, fmt.nowMs(self.io));
-		const reply = std.fmt.allocPrint(allocator, "{{\"name\":\"{s}\",\"tier\":\"warm\"}}", .{vm.name}) catch {
-			self.mutex.unlock(self.io);
-			return error.OutOfMemory;
-		};
-		self.mutex.unlock(self.io);
-		self.hub.publish();
-
-		return reply;
+		return self.lowerVm(args, allocator, .warm);
 	}
 
 	fn parkVm(self: *Vms, args: json.Value, allocator: Allocator) ![]u8 {
+		return self.lowerVm(args, allocator, .parked);
+	}
+
+	fn lowerVm(self: *Vms, args: json.Value, allocator: Allocator, tier: Tier) ![]u8 {
 		const name = json.textAt(args, "name");
 		self.shrinkGuest(name);
 
 		const vm = try self.lockVm(name);
-
-		if (vm.qmp) |client| {
-			client.execute(null, "stop", null) catch {};
-		}
+		errdefer self.mutex.unlock(self.io);
+		if (vm.qmp) |client| client.execute(null, "stop", null) catch {};
 
 		if (vm.cgroup) |group| {
 			if (vm.sandbox) group.freeze(self.io, self.allocator, true, "Hyprland");
-			group.park(self.io, self.allocator);
+			if (tier == .parked) group.park(self.io, self.allocator);
 		}
 
-		vm.tier = .parked;
+		vm.tier = tier;
 		self.touchUsed(vm, fmt.nowMs(self.io));
-		const reply = std.fmt.allocPrint(allocator, "{{\"name\":\"{s}\",\"tier\":\"parked\"}}", .{vm.name}) catch {
-			self.mutex.unlock(self.io);
-			return error.OutOfMemory;
-		};
+		const reply = try std.fmt.allocPrint(allocator, "{{\"name\":\"{s}\",\"tier\":\"{s}\"}}", .{ vm.name, @tagName(tier) });
 		self.mutex.unlock(self.io);
 		self.hub.publish();
 
@@ -1445,54 +1331,32 @@ pub const Vms = struct {
 	}
 
 	fn wakeVm(self: *Vms, args: json.Value, allocator: Allocator) ![]u8 {
-		const name = json.textAt(args, "name");
-
-		const vm = try self.lockVm(name);
-		const off = vm.tier == .off;
-		if (off) {
+		const vm = try self.lockVm(json.textAt(args, "name"));
+		if (vm.tier == .off) {
 			self.mutex.unlock(self.io);
 			return self.startVm(args, allocator);
 		}
-
-		const slept = vm.tier != .hot;
-		if (vm.qmp) |client| {
-			client.balloon(tiers.fullBytes(vm.mem_mb)) catch {};
-			_ = client.execute(null, "cont", null) catch {};
-		}
-		if (vm.sandbox) if (vm.cgroup) |group| group.freeze(self.io, self.allocator, false, "Hyprland");
-
-		vm.tier = .hot;
-		self.touchUsed(vm, fmt.nowMs(self.io));
-		const cid = vm.cid;
+		const slept = self.resumeLocked(vm);
 		self.mutex.unlock(self.io);
-
-		if (slept) self.syncGuestClock(cid);
-
+		if (slept) |cid| self.syncGuestClock(cid);
 		self.hub.publish();
-
 		return std.fmt.allocPrint(allocator, "{{\"name\":\"{s}\",\"tier\":\"hot\"}}", .{vm.name});
 	}
 
 	fn execVm(self: *Vms, args: json.Value, allocator: Allocator) ![]u8 {
-		const name = json.textAt(args, "name");
-		const cid = self.cidOf(name) orelse return error.NotFound;
+		const target = try self.targetOfName(json.textAt(args, "name"));
 		const command = json.textAt(args, "cmd");
 
-		var argv: []const []const u8 = undefined;
-
-		if (command.len > 0) {
-			argv = &.{ "sh", "-lc", command };
-		} else {
+		const argv: []const []const u8 = if (command.len > 0) &.{ "sh", "-lc", command } else blk: {
 			const list = json.listAt(args, "argv");
 			const built = try allocator.alloc([]const u8, list.len);
-
-			for (list, 0..) |item, index| built[index] = json.text(item);
-			argv = built;
-		}
+			for (list, built) |item, *slot| slot.* = json.text(item);
+			break :blk built;
+		};
 
 		if (argv.len == 0) return error.MissingArgs;
 
-		const result = self.guestExec(cid, argv, allocator) catch |err| {
+		const result = guest.exec(self.io, allocator, target, argv) catch |err| {
 			return std.fmt.allocPrint(allocator, "{{\"code\":255,\"out\":\"\",\"err\":\"{s}\"}}", .{@errorName(err)});
 		};
 
@@ -1508,24 +1372,18 @@ pub const Vms = struct {
 	}
 
 	fn stateVm(self: *Vms, args: json.Value, allocator: Allocator) ![]u8 {
-		const name = json.textAt(args, "name");
-		const cid = self.cidOf(name) orelse return error.NotFound;
-		return self.guestState(cid, allocator);
-	}
-
-	fn guestScreenshot(self: *Vms, vm: *Vm, path: []const u8, allocator: Allocator) !void {
-		return guest.screenshot(self.io, allocator, self.targetOf(vm.cid), guest.env(vm.sandbox), path);
+		return guest.state(self.io, allocator, try self.targetOfName(json.textAt(args, "name")));
 	}
 
 	fn guestThumb(self: *Vms, vm: *Vm, path: []const u8, allocator: Allocator) !void {
 		const command =
 			guest.environment ++
-			"timeout 3 grim -t jpeg -q 80 /tmp/yudae-thumb.jpg >/dev/null 2>&1; [ $? = 124 ] && exit 124; base64 -w0 /tmp/yudae-thumb.jpg";
+			"timeout 3 grim -t jpeg -q 80 /tmp/dome-thumb.jpg >/dev/null 2>&1; [ $? = 124 ] && exit 124; base64 -w0 /tmp/dome-thumb.jpg";
 
 		var text: []const u8 = "";
 		var attempts: usize = 0;
 		while (attempts < 20) : (attempts += 1) {
-			const result = self.guestExec(vm.cid, &.{ "sh", "-lc", command }, allocator) catch null;
+			const result = guest.exec(self.io, allocator, targetLocked(vm), &.{ "sh", "-lc", command }) catch null;
 			if (result) |value| {
 				if (value.code == 124) return error.ScreenshotFailed;
 				if (value.code == 0) {
@@ -1540,11 +1398,8 @@ pub const Vms = struct {
 		}
 		if (text.len == 0) return error.ScreenshotFailed;
 
-		const decoder = std.base64.standard.Decoder;
-		const size = try decoder.calcSizeForSlice(text);
-		const bytes = try allocator.alloc(u8, size);
+		const bytes = try guest.decodeBase64(allocator, text);
 		defer allocator.free(bytes);
-		try decoder.decode(bytes, text);
 		try proc.writeFile(self.io, path, bytes);
 	}
 
@@ -1570,31 +1425,24 @@ pub const Vms = struct {
 		const vm = try self.lockVm(name);
 		self.mutex.unlock(self.io);
 
-		const path = if (json.textAt(args, "path").len > 0)
-			try allocator.dupe(u8, json.textAt(args, "path"))
+		const path_arg = json.textAt(args, "path");
+		const path = if (path_arg.len > 0)
+			try allocator.dupe(u8, path_arg)
 		else
 			try std.fmt.allocPrint(allocator, "{s}/shot-{d}.png", .{ vm.dir, fmt.nowMs(self.io) });
 
 		if (vm.gl or vm.sandbox) {
-			if (self.guestScreenshot(vm, path, allocator)) |_| {
+			if (guest.screenshot(self.io, allocator, targetLocked(vm), guest.env(vm.sandbox), path)) |_| {
 				return std.fmt.allocPrint(allocator, "{{\"path\":\"{s}\"}}", .{path});
 			} else |_| {}
 		}
 
 		const client = vm.qmp orelse return error.NotRunning;
 
-		var body: std.Io.Writer.Allocating = .init(allocator);
-		const writer = &body.writer;
-		try writer.writeAll("{\"filename\":");
-		try std.json.Stringify.encodeJsonString(path, .{}, writer);
-		try writer.writeAll(",\"format\":\"png\"}");
-
-		_ = client.execute(allocator, "screendump", body.written()) catch {
-			var fallback: std.Io.Writer.Allocating = .init(allocator);
-			try fallback.writer.writeAll("{\"filename\":");
-			try std.json.Stringify.encodeJsonString(path, .{}, &fallback.writer);
-			try fallback.writer.writeAll("}");
-			_ = client.execute(allocator, "screendump", fallback.written()) catch return error.ScreenshotFailed;
+		const body = try std.fmt.allocPrint(allocator, "{{\"filename\":{f},\"format\":\"png\"}}", .{std.json.fmt(path, .{})});
+		_ = client.execute(allocator, "screendump", body) catch {
+			const fallback = try std.fmt.allocPrint(allocator, "{{\"filename\":{f}}}", .{std.json.fmt(path, .{})});
+			_ = client.execute(allocator, "screendump", fallback) catch return error.ScreenshotFailed;
 		};
 
 		return std.fmt.allocPrint(allocator, "{{\"path\":\"{s}\"}}", .{path});
@@ -1604,26 +1452,20 @@ pub const Vms = struct {
 		return guest.exec(self.io, allocator, self.targetOf(cid), argv);
 	}
 
-	fn guestState(self: *Vms, cid: u32, allocator: Allocator) ![]u8 {
-		return guest.state(self.io, allocator, self.targetOf(cid));
-	}
-
 	fn pushVm(self: *Vms, args: json.Value, allocator: Allocator) ![]u8 {
-		const name = json.textAt(args, "name");
-		const cid = self.cidOf(name) orelse return error.NotFound;
+		const target = try self.targetOfName(json.textAt(args, "name"));
 		const path = json.textAt(args, "path");
 		const to = if (json.textAt(args, "to").len > 0) json.textAt(args, "to") else path;
-		return guest.push(self.io, allocator, self.targetOf(cid), path, to);
+		return guest.push(self.io, allocator, target, path, to);
 	}
 
 	fn pullVm(self: *Vms, args: json.Value, allocator: Allocator) ![]u8 {
-		const name = json.textAt(args, "name");
-		const cid = self.cidOf(name) orelse return error.NotFound;
+		const target = try self.targetOfName(json.textAt(args, "name"));
 		const path = json.textAt(args, "path");
 		const raw_to = json.textAt(args, "to");
 		if (std.mem.indexOf(u8, raw_to, "..") != null) return error.BadPath;
 		const to = try self.landing(allocator, raw_to);
-		return guest.pull(self.io, allocator, self.targetOf(cid), path, to);
+		return guest.pull(self.io, allocator, target, path, to);
 	}
 
 	/// `record start` runs wf-recorder at 60 fps inside the guest or sandbox; `record stop [to]`
@@ -1632,21 +1474,19 @@ pub const Vms = struct {
 	fn recordVm(self: *Vms, args: json.Value, allocator: Allocator) ![]u8 {
 		const name = json.textAt(args, "name");
 		const action = json.textAt(args, "action");
-		const guest_file = "/tmp/yudae-rec.mp4";
+		const guest_file = "/tmp/dome-rec.mp4";
 
 		if (std.mem.eql(u8, action, "start")) {
-			const command = guest.environment ++ "pkill -INT -f 'wf-recorder.*yudae-rec' ; rm -f " ++ guest_file ++ "; " ++
-				"setsid wf-recorder -y -r 60 -f " ++ guest_file ++ " >/tmp/yudae-rec.log 2>&1 </dev/null & sleep 0.6; " ++
-				"pgrep -f 'wf-recorder.*yudae-rec' >/dev/null || { tail -3 /tmp/yudae-rec.log; exit 1; }";
-			const started = try self.call("exec", try execArgs(allocator, name, command), allocator);
-			if (json.integer(json.field((try json.parse(allocator, started)).value, "code")) != 0) return error.RecordFailed;
+			const command = guest.environment ++ "pkill -INT -f 'wf-recorder.*dome-rec' ; rm -f " ++ guest_file ++ "; " ++
+				"setsid wf-recorder -y -r 60 -f " ++ guest_file ++ " >/tmp/dome-rec.log 2>&1 </dev/null & sleep 0.6; " ++
+				"pgrep -f 'wf-recorder.*dome-rec' >/dev/null || { tail -3 /tmp/dome-rec.log; exit 1; }";
+			if (try self.commandCode(allocator, name, command) != 0) return error.RecordFailed;
 			return allocator.dupe(u8, "{\"recording\":true}");
 		}
 		if (!std.mem.eql(u8, action, "stop")) return error.MissingArgs;
 
-		const stop = "pkill -INT -f 'wf-recorder.*yudae-rec'; for i in $(seq 50); do pgrep -f 'wf-recorder.*yudae-rec' >/dev/null || break; sleep 0.1; done; test -s " ++ guest_file;
-		const stopped = try self.call("exec", try execArgs(allocator, name, stop), allocator);
-		if (json.integer(json.field((try json.parse(allocator, stopped)).value, "code")) != 0) return error.NoRecording;
+		const stop = "pkill -INT -f 'wf-recorder.*dome-rec'; for i in $(seq 50); do pgrep -f 'wf-recorder.*dome-rec' >/dev/null || break; sleep 0.1; done; test -s " ++ guest_file;
+		if (try self.commandCode(allocator, name, stop) != 0) return error.NoRecording;
 
 		const to = if (json.textAt(args, "to").len > 0)
 			try allocator.dupe(u8, json.textAt(args, "to"))
@@ -1654,11 +1494,7 @@ pub const Vms = struct {
 			try std.fmt.allocPrint(allocator, "{s}/shots/{s}/rec-{d}.mp4", .{ xdg.runsDir(self.io, allocator), name, fmt.nowMs(self.io) });
 
 		var pull: std.Io.Writer.Allocating = .init(allocator);
-		try pull.writer.writeAll("{\"name\":");
-		try std.json.Stringify.encodeJsonString(name, .{}, &pull.writer);
-		try pull.writer.writeAll(",\"path\":\"" ++ guest_file ++ "\",\"to\":");
-		try std.json.Stringify.encodeJsonString(to, .{}, &pull.writer);
-		try pull.writer.writeAll("}");
+		try pull.writer.print("{{\"name\":{f},\"path\":\"" ++ guest_file ++ "\",\"to\":{f}}}", .{ std.json.fmt(name, .{}), std.json.fmt(to, .{}) });
 		_ = try self.call("pull", (try json.parse(allocator, pull.written())).value, allocator);
 
 		const absolute = try self.landing(allocator, to);
@@ -1670,6 +1506,11 @@ pub const Vms = struct {
 	}
 
 	/// Mean luma per frame of `video` after `filter`, from ffmpeg's metadata printer.
+	fn commandCode(self: *Vms, allocator: Allocator, name: []const u8, command: []const u8) !i64 {
+		const reply = try self.call("exec", try execArgs(allocator, name, command), allocator);
+		return json.integer(json.field((try json.parse(allocator, reply)).value, "code"));
+	}
+
 	fn frameStat(self: *Vms, allocator: Allocator, video: []const u8, filter: []const u8) ![]const recording.Sample {
 		const out = try std.fmt.allocPrint(allocator, "{s}.stat", .{video});
 		defer std.Io.Dir.cwd().deleteFile(self.io, out) catch {};
@@ -1680,30 +1521,16 @@ pub const Vms = struct {
 	}
 
 	fn uiTreeVm(self: *Vms, args: json.Value, allocator: Allocator) ![]u8 {
-		const name = json.textAt(args, "name");
-		const cid = self.cidOf(name) orelse return error.NotFound;
-
-		const state = try self.guestState(cid, allocator);
-		const command =
-			guest.environment ++
-			"hyprctl -j clients";
-
-		const clients = self.guestExec(cid, &.{ "sh", "-lc", command }, allocator) catch null;
+		const target = try self.targetOfName(json.textAt(args, "name"));
+		const state = try guest.state(self.io, allocator, target);
+		const command = guest.environment ++ "hyprctl -j clients";
+		const clients = guest.exec(self.io, allocator, target, &.{ "sh", "-lc", command }) catch null;
 		var tree: []const u8 = "[]";
-
 		if (clients) |value| {
 			const trimmed = std.mem.trim(u8, value.out, " \r\n");
 			if (value.code == 0 and trimmed.len > 0 and (trimmed[0] == '[' or trimmed[0] == '{')) tree = trimmed;
 		}
-
-		var out: std.Io.Writer.Allocating = .init(allocator);
-		const writer = &out.writer;
-		try writer.writeAll("{\"state\":");
-		try writer.writeAll(state);
-		try writer.writeAll(",\"clients\":");
-		try writer.writeAll(tree);
-		try writer.writeAll("}");
-		return out.written();
+		return std.fmt.allocPrint(allocator, "{{\"state\":{s},\"clients\":{s}}}", .{ state, tree });
 	}
 
 	fn scenarioVm(self: *Vms, args: json.Value, allocator: Allocator) ![]u8 {
@@ -1711,7 +1538,7 @@ pub const Vms = struct {
 		if (name.len == 0) return error.MissingArgs;
 
 		const repo = proc.repo(self.io, self.allocator);
-		const path = try std.fs.path.join(allocator, &.{ repo, "vm", "scenarios", try std.fmt.allocPrint(allocator, "{s}.json", .{name}) });
+		const path = try std.fmt.allocPrint(allocator, "{s}/vm/scenarios/{s}.json", .{ repo, name });
 		const body = proc.readFile(self.io, allocator, path) catch return error.ScenarioMissing;
 		return scenario.run(self.io, allocator, .{ .context = self, .callFn = callErased }, xdg.runsDir(self.io, allocator), name, args, body);
 	}
@@ -1833,7 +1660,7 @@ pub const Vms = struct {
 
 		_ = audio.passthrough(self.io, self.allocator, true);
 		self.audio_since_ms = fmt.nowMs(self.io);
-		self.setGuestMode(cid, 2560, 1440, "1.6667");
+		self.setGuestMode(cid, true);
 
 		self.hub.publish();
 
@@ -1849,7 +1676,7 @@ pub const Vms = struct {
 		if (name.len == 0 or app.len == 0) return error.MissingArgs;
 		if (!validName(app)) return error.BadName;
 
-		const cid = self.cidOf(name) orelse return error.NotFound;
+		const target = try self.targetOfName(name);
 		const env =
 			"export XDG_RUNTIME_DIR=/run/user/1000; " ++
 			"export WAYLAND_DISPLAY=$(basename $(ls /run/user/1000/wayland-* 2>/dev/null | grep -v '\\.lock$' | head -1)); " ++
@@ -1857,7 +1684,7 @@ pub const Vms = struct {
 
 		const command = try std.fmt.allocPrint(allocator, "{s}setsid {s} >/tmp/{s}.log 2>&1 &", .{ env, app, app });
 
-		const result = self.guestExec(cid, &.{ "sh", "-lc", command }, allocator) catch return error.GuestUnreachable;
+		const result = guest.exec(self.io, allocator, target, &.{ "sh", "-lc", command }) catch return error.GuestUnreachable;
 		if (result.code != 0) return error.AppFailed;
 
 		return std.fmt.allocPrint(allocator, "{{\"name\":\"{s}\",\"app\":\"{s}\"}}", .{ name, app });
@@ -1874,16 +1701,14 @@ pub const Vms = struct {
 		if (mem != 0 and (mem < 512 or mem > 65536)) return error.BadValue;
 
 		const vm = try self.lockVm(name);
+		errdefer self.mutex.unlock(self.io);
 
 		if (cores > 0) vm.cores = @intCast(cores);
 		if (mem > 0) vm.mem_mb = @intCast(mem);
 		if (vm.sandbox) if (vm.cgroup) |group| group.limit(self.io, self.allocator, vm.mem_mb, vm.cores) catch {};
 		self.writeMeta(vm);
 
-		const reply = std.fmt.allocPrint(allocator, "{{\"name\":\"{s}\",\"cores\":{d},\"memMb\":{d}}}", .{ vm.name, vm.cores, vm.mem_mb }) catch {
-			self.mutex.unlock(self.io);
-			return error.OutOfMemory;
-		};
+		const reply = try std.fmt.allocPrint(allocator, "{{\"name\":\"{s}\",\"cores\":{d},\"memMb\":{d}}}", .{ vm.name, vm.cores, vm.mem_mb });
 		self.mutex.unlock(self.io);
 		self.hub.publish();
 
@@ -1905,7 +1730,7 @@ pub const Vms = struct {
 	fn uiVm(self: *Vms, args: json.Value, allocator: Allocator) ![]u8 {
 		const name = json.textAt(args, "name");
 		const action = json.textAt(args, "action");
-		const cid = self.cidOf(name) orelse return error.NotFound;
+		const target = try self.targetOfName(name);
 
 		const glyph = if (std.mem.eql(u8, action, "clipboard"))
 			"clipboard"
@@ -1917,7 +1742,7 @@ pub const Vms = struct {
 		const command = try std.fmt.allocPrint(allocator, guest.environment ++
 			"hyprctl dispatch 'hl.dsp.event(\"dome-shell {s}\")'", .{glyph});
 
-		const result = try self.guestExec(cid, &.{ "sh", "-lc", command }, allocator);
+		const result = try guest.exec(self.io, allocator, target, &.{ "sh", "-lc", command });
 		if (result.code != 0) return error.UiFailed;
 
 		return std.fmt.allocPrint(allocator, "{{\"name\":\"{s}\",\"action\":\"{s}\"}}", .{ name, action });
@@ -1939,12 +1764,12 @@ pub const Vms = struct {
 		}
 
 		self.allocator.free(self.selected);
-		self.selected = try self.allocator.dupe(u8, "");
+		self.selected = &.{};
 		_ = audio.passthrough(self.io, self.allocator, false);
 		self.mutex.unlock(self.io);
 
 		self.captureThumb(vm);
-		self.setGuestMode(cid, 1536, 864, "1");
+		self.setGuestMode(cid, false);
 		self.hub.publish();
 
 		return std.fmt.allocPrint(allocator, "{{\"name\":\"{s}\",\"controller\":\"agent\"}}", .{vm.name});
@@ -2000,7 +1825,9 @@ pub const Vms = struct {
 
 	fn sendSteps(self: *Vms, args: json.Value, steps: []const stepsmod.Step, allocator: Allocator) !void {
 		const name = json.textAt(args, "name");
-		if (self.humanHolds(name) and !humanRequest(args)) return error.HumanControl;
+		const human = json.flag(args, "human");
+		const watched = if (human) "" else name;
+		if (self.humanHolds(name) and !human) return error.HumanControl;
 		if (self.sandboxCid(name)) |cid| return self.guestSteps(cid, steps, allocator);
 		const client = self.qmpOf(name) orelse return error.NotRunning;
 		for (steps) |step| if (step == .text) for (step.text) |char| if (keys.keyOf(char) == null) {
@@ -2008,22 +1835,20 @@ pub const Vms = struct {
 		};
 		var screen = [2]u32{ 2560, 1440 };
 		for (steps) |step| if (step == .move) {
-			const cid = self.cidOf(name) orelse return error.NotFound;
-			screen = guest.screenSize(self.io, allocator, self.targetOf(cid), guest.env(false)) catch screen;
+			screen = guest.screenSize(self.io, allocator, try self.targetOfName(name), guest.env(false)) catch screen;
 			break;
 		};
 		var machine: Machine = .{ .vms = self, .client = client, .allocator = allocator, .screen = screen };
 		defer machine.letGo();
-		for (steps) |step| try machine.run(step, if (humanRequest(args)) "" else name);
+		for (steps) |step| try machine.run(step, watched);
 	}
 
 
 	fn waitVm(self: *Vms, args: json.Value, allocator: Allocator) ![]u8 {
-		const name = json.textAt(args, "name");
 		const until = json.textAt(args, "until");
-		const timeout = if (json.integer(json.field(args, "timeout")) > 0) json.integer(json.field(args, "timeout")) else 30000;
-		const cid = self.cidOf(name) orelse return error.NotFound;
-		return guest.wait(self.io, allocator, self.targetOf(cid), until, timeout);
+		const raw = json.integer(json.field(args, "timeout"));
+		const timeout = if (raw > 0) raw else 30000;
+		return guest.wait(self.io, allocator, try self.targetOfName(json.textAt(args, "name")), until, timeout);
 	}
 
 	fn snapshotVm(self: *Vms, args: json.Value, allocator: Allocator) ![]u8 {
@@ -2035,15 +1860,12 @@ pub const Vms = struct {
 
 		if (self.tierOf(name) != .off) {
 			const client = self.qmpOf(name) orelse return error.NotRunning;
-			const body = try std.fmt.allocPrint(allocator, "{{\"device\":\"disk0\",\"name\":\"{s}\"}}", .{tag});
+			const body = try std.fmt.allocPrint(allocator, "{{\"device\":\"disk0\",\"name\":{f}}}", .{std.json.fmt(tag, .{})});
 			_ = client.execute(allocator, "blockdev-snapshot-internal-sync", body) catch return error.SnapshotFailed;
 			return allocator.dupe(u8, "{\"ok\":true,\"live\":true}");
 		}
 
-		const result = try exec.run(self.io, allocator, &.{ "qemu-img", "snapshot", "-c", tag, disk });
-		defer result.deinit(allocator);
-
-		if (result.code != 0) return error.SnapshotFailed;
+		try self.snapshotDisk(allocator, "-c", tag, disk);
 		return allocator.dupe(u8, "{\"ok\":true}");
 	}
 
@@ -2055,11 +1877,14 @@ pub const Vms = struct {
 		const disk = self.diskOf(name) orelse return error.NotFound;
 		if (self.tierOf(name) != .off) return error.MustStop;
 
-		const result = try exec.run(self.io, allocator, &.{ "qemu-img", "snapshot", "-a", tag, disk });
-		defer result.deinit(allocator);
-
-		if (result.code != 0) return error.SnapshotFailed;
+		try self.snapshotDisk(allocator, "-a", tag, disk);
 		return allocator.dupe(u8, "{\"ok\":true}");
+	}
+
+	fn snapshotDisk(self: *Vms, allocator: Allocator, flag: []const u8, tag: []const u8, disk: []const u8) !void {
+		const result = try exec.run(self.io, allocator, &.{ "qemu-img", "snapshot", flag, tag, disk });
+		defer result.deinit(allocator);
+		if (result.code != 0) return error.SnapshotFailed;
 	}
 
 	fn forkVm(self: *Vms, args: json.Value, allocator: Allocator) ![]u8 {
@@ -2133,19 +1958,21 @@ pub const Vms = struct {
 	fn targetOf(self: *Vms, cid: u32) vsock.Target {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
-
-		for (self.list.items) |vm| {
-			if (vm.cid != cid) continue;
-			if (vm.sandbox) return .{ .path = vm.socket };
-			if (vm.key) |key| return .{ .keyed = .{ .cid = cid, .key = key } };
-		}
+		for (self.list.items) |vm| if (vm.cid == cid) return targetLocked(vm);
 		return .{ .cid = cid };
+	}
+
+	fn targetOfName(self: *Vms, name: []const u8) !vsock.Target {
+		self.mutex.lockUncancelable(self.io);
+		defer self.mutex.unlock(self.io);
+		const vm = self.findLocked(name) orelse return error.NotFound;
+		return targetLocked(vm);
 	}
 
 	fn sandboxSocket(self: *Vms, name: []const u8) ![]u8 {
 		const sandbox_dir = try sandbox.dir(self.allocator, proc.runtimeDir(self.io, self.allocator), name);
 		defer self.allocator.free(sandbox_dir);
-		return sandbox.socket(self.allocator, sandbox_dir);
+		return std.fs.path.join(self.allocator, &.{ sandbox_dir, "dome.sock" });
 	}
 
 	fn repoOf(self: *Vms, vm: *const Vm) []const u8 {
@@ -2189,10 +2016,7 @@ pub const Vms = struct {
 		const marker = try std.fs.path.join(allocator, &.{ vm.dir, "dev" });
 		if (json.flag(args, "dev")) try proc.writeFile(self.io, marker, "") else std.Io.Dir.cwd().deleteFile(self.io, marker) catch {};
 
-		self.bootVm(vm) catch |err| {
-			self.cleanupVm(vm);
-			return err;
-		};
+		try self.bootOrFail(vm);
 
 		self.mutex.lockUncancelable(self.io);
 		try self.list.append(self.allocator, vm);
@@ -2267,14 +2091,14 @@ pub const Vms = struct {
 		self.writeMeta(vm);
 	}
 
-	/// `--dev`: `<run dir>/bin/yudaemond` and `yudae` point at the repo's `target/bin/daemon/yudaemond`, first
+	/// `--dev`: `<run dir>/bin/dome` and `dome` point at the repo's `target/bin/daemon/dome`, first
 	/// on the sandbox's PATH, so the sandbox runs the daemon as built, with its `target/bin/lib` shim.
 	fn devBin(self: *Vms, allocator: Allocator, run_dir: []const u8, repo: []const u8) ![]const u8 {
-		const built = try std.fs.path.join(allocator, &.{ repo, "target", "bin", "daemon", "yudaemond" });
+		const built = try std.fs.path.join(allocator, &.{ repo, "target", "bin", "daemon", "dome" });
 		if (!proc.exists(self.io, built)) return error.NoDaemonBuild;
 		const bin = try std.fs.path.join(allocator, &.{ run_dir, "bin" });
 		try std.Io.Dir.cwd().createDirPath(self.io, bin);
-		for ([_][]const u8{ "yudaemond", "yudae" }) |link| {
+		for ([_][]const u8{ "dome", "dome" }) |link| {
 			const at = try std.fs.path.join(allocator, &.{ bin, link });
 			std.Io.Dir.cwd().deleteFile(self.io, at) catch {};
 			try std.Io.Dir.cwd().symLink(self.io, built, at, .{});
@@ -2416,10 +2240,8 @@ pub const Vms = struct {
 		if (vm.pid > 0) std.posix.kill(vm.pid, std.posix.SIG.KILL) catch {};
 		vm.init_pid = 0;
 
-		if (vm.qemu_child) |*child| {
-			_ = child.wait(self.io) catch {};
-			vm.qemu_child = null;
-		}
+		if (vm.qemu_child) |*child| _ = child.wait(self.io) catch {};
+		vm.qemu_child = null;
 		self.clearWork(vm.dir);
 
 		const sandbox_dir = sandbox.dir(self.allocator, proc.runtimeDir(self.io, self.allocator), vm.name) catch return;
@@ -2440,13 +2262,8 @@ pub const Vms = struct {
 		std.Io.Dir.cwd().deleteTree(self.io, work) catch {};
 	}
 
-	fn sandboxRun(self: *Vms, cid: u32, argv: []const []const u8, allocator: Allocator) !void {
-		const result = self.guestExec(cid, argv, allocator) catch return error.GuestUnreachable;
-		if (result.code != 0) return error.InputFailed;
-	}
-
 	fn guestSteps(self: *Vms, cid: u32, steps: []const stepsmod.Step, allocator: Allocator) !void {
-		const result = self.guestExec(cid, &.{ "yudaemond", "input", try inputmod.encode(allocator, steps) }, allocator) catch return error.GuestUnreachable;
+		const result = self.guestExec(cid, &.{ "dome", "input", try inputmod.encode(allocator, steps) }, allocator) catch return error.GuestUnreachable;
 		if (result.code != 0) return error.InputFailed;
 	}
 
@@ -2467,7 +2284,7 @@ pub const Vms = struct {
 		const lua = if (show)
 			try std.fmt.allocPrint(allocator, "local ws = hl.get_active_workspace() for _, w in ipairs(hl.get_windows()) do if w.pid == {d} then hl.dispatch(hl.dsp.window.move({{ window = w, workspace = ws.id, follow = false }})) hl.dispatch(hl.dsp.focus({{ window = w }})) end end", .{window_pid})
 		else
-			try std.fmt.allocPrint(allocator, "for _, w in ipairs(hl.get_windows()) do if w.pid == {d} then hl.dispatch(hl.dsp.window.move({{ window = w, workspace = \"special:yudae-sandbox\", follow = false }})) end end", .{window_pid});
+			try std.fmt.allocPrint(allocator, "for _, w in ipairs(hl.get_windows()) do if w.pid == {d} then hl.dispatch(hl.dsp.window.move({{ window = w, workspace = \"special:dome-sandbox\", follow = false }})) end end", .{window_pid});
 
 		const moved = try hypr.ctl(self.io, allocator, &.{ "eval", lua });
 		if (moved.code != 0) return error.SandboxViewFailed;
@@ -2504,7 +2321,7 @@ pub const Vms = struct {
 		return std.fmt.allocPrint(allocator, "{{\"path\":\"{s}\",\"bytes\":{d}}}", .{ to, body.len });
 	}
 
-	fn listJson(self: *Vms, allocator: Allocator) ![]u8 {
+	fn listJson(self: *Vms, _: json.Value, allocator: Allocator) ![]u8 {
 		var out: std.Io.Writer.Allocating = .init(allocator);
 		const writer = &out.writer;
 
@@ -2515,15 +2332,15 @@ pub const Vms = struct {
 
 		for (self.list.items, 0..) |vm, index| {
 			if (index > 0) try writer.writeAll(",");
-			try writer.print("{{\"name\":\"{s}\",\"tier\":\"{s}\",\"cid\":{d},\"pid\":{d},\"cores\":{d},\"memMb\":{d},\"gl\":{s},\"backend\":\"{s}\"}}", .{
-				vm.name,
-				@tagName(vm.tier),
+			try writer.print("{{\"name\":{f},\"tier\":{f},\"cid\":{d},\"pid\":{d},\"cores\":{d},\"memMb\":{d},\"gl\":{},\"backend\":{f}}}", .{
+				std.json.fmt(vm.name, .{}),
+				std.json.fmt(@tagName(vm.tier), .{}),
 				vm.cid,
 				vm.pid,
 				vm.cores,
 				vm.mem_mb,
-				if (vm.gl) "true" else "false",
-				backendOf(vm),
+				vm.gl,
+				std.json.fmt(backendOf(vm), .{}),
 			});
 		}
 
@@ -2541,16 +2358,18 @@ pub const Vms = struct {
 		return std.fmt.allocPrint(self.allocator, "vm-{d}", .{fmt.nowMs(self.io)});
 	}
 
+	fn capped(_: *Vms, args: json.Value, key: []const u8, fallback: u32, max: u32) u32 {
+		const value = json.integer(json.field(args, key));
+		if (value <= 0) return @min(fallback, max);
+		return @intCast(@min(@as(i64, max), value));
+	}
+
 	fn memOf(self: *Vms, args: json.Value) u32 {
-		const value = json.integer(json.field(args, "mem"));
-		if (value <= 0) return @min(2048, self.limit.mem_mb);
-		return @intCast(@min(@as(i64, self.limit.mem_mb), value));
+		return self.capped(args, "mem", 2048, self.limit.mem_mb);
 	}
 
 	fn coresOf(self: *Vms, args: json.Value) u32 {
-		const value = json.integer(json.field(args, "cores"));
-		if (value <= 0) return @min(self.limit.cores, 2);
-		return @intCast(@min(@as(i64, self.limit.cores), value));
+		return self.capped(args, "cores", 2, self.limit.cores);
 	}
 
 	fn sampleOf(self: *Vms, vm: *const Vm) cgroup.Sample {
@@ -2663,22 +2482,17 @@ test "the timezone is what follows zoneinfo in the localtime link" {
 }
 
 fn execArgs(allocator: Allocator, name: []const u8, command: []const u8) !json.Value {
-	var out: std.Io.Writer.Allocating = .init(allocator);
-	try out.writer.writeAll("{\"name\":");
-	try std.json.Stringify.encodeJsonString(name, .{}, &out.writer);
-	try out.writer.writeAll(",\"cmd\":");
-	try std.json.Stringify.encodeJsonString(command, .{}, &out.writer);
-	try out.writer.writeAll("}");
-	return (try json.parse(allocator, out.written())).value;
+	const body = try std.fmt.allocPrint(allocator, "{{\"name\":{f},\"cmd\":{f}}}", .{ std.json.fmt(name, .{}), std.json.fmt(command, .{}) });
+	return (try json.parse(allocator, body)).value;
 }
 
 /// The host rule that hides a sandbox's window is on only while one boots,
 /// so other nested Hyprland windows are never matched.
 fn hostRule(io: Io, allocator: Allocator, enabled: bool) void {
 	const lua = if (enabled)
-		"if not _G.yudae_sandbox_rule then _G.yudae_sandbox_rule = hl.window_rule({ name = \"yudae-sandbox\", match = { class = \"aquamarine\" }, workspace = \"special:yudae-sandbox silent\", float = true, size = \"1536 864\", no_initial_focus = true, render_unfocused = true }) end _G.yudae_sandbox_rule:set_enabled(true)"
+		"if not _G.dome_sandbox_rule then _G.dome_sandbox_rule = hl.window_rule({ name = \"dome-sandbox\", match = { class = \"aquamarine\" }, workspace = \"special:dome-sandbox silent\", float = true, size = \"1536 864\", no_initial_focus = true, render_unfocused = true }) end _G.dome_sandbox_rule:set_enabled(true)"
 	else
-		"if _G.yudae_sandbox_rule then _G.yudae_sandbox_rule:set_enabled(false) end";
+		"if _G.dome_sandbox_rule then _G.dome_sandbox_rule:set_enabled(false) end";
 	const result = hypr.ctl(io, allocator, &.{ "eval", lua }) catch return;
 	result.deinit(allocator);
 }
@@ -2690,17 +2504,9 @@ fn sandboxWindow(io: Io, allocator: Allocator, init_pid: i32) i64 {
 	const parsed = json.parse(allocator, listing.out) catch return 0;
 	for (json.list(parsed.value)) |client| {
 		const pid = json.integer(json.field(client, "pid"));
-		if (pid > 0 and sandbox.owns(io, allocator, init_pid, @intCast(pid))) return pid;
+		if (pid > 0 and proc.descends(io, allocator, init_pid, @intCast(pid))) return pid;
 	}
 	return 0;
-}
-
-fn humanRequest(args: json.Value) bool {
-	const value = json.field(args, "human") orelse return false;
-	return switch (value) {
-		.bool => |flag| flag,
-		else => false,
-	};
 }
 
 fn validName(name: []const u8) bool {
@@ -2718,7 +2524,7 @@ fn validName(name: []const u8) bool {
 const used_save_ms: i64 = 60000;
 
 fn idleDestroyDefault() i64 {
-	const raw = std.c.getenv("YUDAE_VM_IDLE_DESTROY_MS") orelse return 86400000;
+	const raw = std.c.getenv("DOME_VM_IDLE_DESTROY_MS") orelse return 86400000;
 	return @max(std.fmt.parseInt(i64, std.mem.span(raw), 10) catch 86400000, 0);
 }
 
@@ -2738,17 +2544,17 @@ fn destroyIdleOf(args: json.Value) i64 {
 	return idleDestroyDefault();
 }
 
+fn sendInput(client: *qmp.Qmp, allocator: Allocator, comptime format: []const u8, args: anytype) !void {
+	const body = try std.fmt.allocPrint(allocator, format, args);
+	_ = client.execute(allocator, "input-send-event", body) catch return error.InputFailed;
+}
+
 fn pointer(client: *qmp.Qmp, allocator: Allocator, x: f64, y: f64, screen: [2]u32) !void {
 	const width: f64 = @floatFromInt(screen[0]);
 	const height: f64 = @floatFromInt(screen[1]);
 	const px: i64 = @intFromFloat(@max(0, @min(32767, x / width * 32767.0)));
 	const py: i64 = @intFromFloat(@max(0, @min(32767, y / height * 32767.0)));
-
-	var body: std.Io.Writer.Allocating = .init(allocator);
-	const writer = &body.writer;
-	try writer.print("{{\"events\":[{{\"type\":\"abs\",\"data\":{{\"axis\":\"x\",\"value\":{d}}}}},{{\"type\":\"abs\",\"data\":{{\"axis\":\"y\",\"value\":{d}}}}}]}}", .{ px, py });
-
-	_ = client.execute(allocator, "input-send-event", body.written()) catch return error.InputFailed;
+	try sendInput(client, allocator, "{{\"events\":[{{\"type\":\"abs\",\"data\":{{\"axis\":\"x\",\"value\":{d}}}}},{{\"type\":\"abs\",\"data\":{{\"axis\":\"y\",\"value\":{d}}}}}]}}", .{ px, py });
 }
 
 test "stopping a frozen sandbox thaws and reaps its child" {
@@ -2771,24 +2577,20 @@ test "stopping a frozen sandbox thaws and reaps its child" {
 	sleep.ms(30);
 
 	var vms: Vms = .{ .allocator = a, .io = io, .hub = undefined, .limit = .{ .mem_mb = 1, .cores = 1 } };
-	var vm: Vm = .{
+	var vm = try Vm.init(a, io, .{
 		.name = name,
 		.dir = try a.dupe(u8, ""),
 		.disk = try a.dupe(u8, ""),
-		.agent = try a.dupe(u8, ""),
-		.harness = try a.dupe(u8, ""),
-		.session = try a.dupe(u8, ""),
+		.agent = "",
 		.cid = 3,
 		.cores = 1,
 		.mem_mb = 1,
-		.gl = false,
 		.sandbox = true,
-		.pid = pid,
-		.qemu_child = child,
-		.cgroup = group,
-		.created_ms = 0,
-		.used_ms = 0,
-	};
+		.destroy_ms = 0,
+	});
+	vm.pid = pid;
+	vm.qemu_child = child;
+	vm.cgroup = group;
 
 	const started = fmt.nowMs(io);
 	vms.stopSandbox(&vm);
@@ -2845,10 +2647,7 @@ const Machine = struct {
 				try buttonEvent(self.client, self.allocator, @tagName(button), true);
 			},
 			.up => |button| {
-				for (self.buttons.items, 0..) |held, index| if (held == button) {
-					_ = self.buttons.orderedRemove(index);
-					break;
-				};
+				if (std.mem.findScalar(stepsmod.Button, self.buttons.items, button)) |index| _ = self.buttons.orderedRemove(index);
 				try buttonEvent(self.client, self.allocator, @tagName(button), false);
 			},
 			.scroll => |amount| {
@@ -2898,20 +2697,11 @@ const Machine = struct {
 };
 
 fn keyEvent(client: *qmp.Qmp, allocator: Allocator, code: []const u8, down: bool) !void {
-	const body = try std.fmt.allocPrint(allocator, "{{\"events\":[{{\"type\":\"key\",\"data\":{{\"down\":{},\"key\":{{\"type\":\"qcode\",\"data\":{f}}}}}}}]}}", .{ down, std.json.fmt(code, .{}) });
-	_ = client.execute(allocator, "input-send-event", body) catch return error.KeyFailed;
+	sendInput(client, allocator, "{{\"events\":[{{\"type\":\"key\",\"data\":{{\"down\":{},\"key\":{{\"type\":\"qcode\",\"data\":{f}}}}}}}]}}", .{ down, std.json.fmt(code, .{}) }) catch return error.KeyFailed;
 }
 
 fn buttonEvent(client: *qmp.Qmp, allocator: Allocator, button: []const u8, down: bool) !void {
-	var body: std.Io.Writer.Allocating = .init(allocator);
-	const writer = &body.writer;
-	try writer.writeAll("{\"events\":[{\"type\":\"btn\",\"data\":{\"down\":");
-	try writer.writeAll(if (down) "true" else "false");
-	try writer.writeAll(",\"button\":");
-	try std.json.Stringify.encodeJsonString(button, .{}, writer);
-	try writer.writeAll("}}]}");
-
-	_ = client.execute(allocator, "input-send-event", body.written()) catch return error.InputFailed;
+	try sendInput(client, allocator, "{{\"events\":[{{\"type\":\"btn\",\"data\":{{\"down\":{},\"button\":{f}}}}}]}}", .{ down, std.json.fmt(button, .{}) });
 }
 
 test "a dead recovered vm keeps its recorded use time or falls back to the meta mtime" {
@@ -3003,30 +2793,35 @@ test "a new agent session posts once and a repeated one does not" {
 	};
 	defer vms.list.deinit(a);
 
+	const Fixed = struct {
+		buf: [32]u8 = undefined,
+		len: usize = 0,
+
+		fn set(self: *@This(), value: []const u8) void {
+			self.len = @min(self.buf.len, value.len);
+			@memcpy(self.buf[0..self.len], value[0..self.len]);
+		}
+
+		fn slice(self: *const @This()) []const u8 {
+			return self.buf[0..self.len];
+		}
+	};
+
 	const Sink = struct {
 		count: usize = 0,
-		kind: [16]u8 = undefined,
-		kind_len: usize = 0,
-		app: [32]u8 = undefined,
-		app_len: usize = 0,
-		summary: [32]u8 = undefined,
-		summary_len: usize = 0,
-		body: [32]u8 = undefined,
-		body_len: usize = 0,
+		kind: Fixed = .{},
+		app: Fixed = .{},
+		summary: Fixed = .{},
+		body: Fixed = .{},
 		timeout: i32 = 0,
-
-		fn put(buffer: []u8, len: *usize, value: []const u8) void {
-			len.* = @min(buffer.len, value.len);
-			@memcpy(buffer[0..len.*], value[0..len.*]);
-		}
 
 		fn run(ctx: *anyopaque, kind: []const u8, app: []const u8, summary: []const u8, body: []const u8, timeout: i32) void {
 			const self: *@This() = @ptrCast(@alignCast(ctx));
 			self.count += 1;
-			put(&self.kind, &self.kind_len, kind);
-			put(&self.app, &self.app_len, app);
-			put(&self.summary, &self.summary_len, summary);
-			put(&self.body, &self.body_len, body);
+			self.kind.set(kind);
+			self.app.set(app);
+			self.summary.set(summary);
+			self.body.set(body);
 			self.timeout = timeout;
 		}
 	};
@@ -3035,30 +2830,26 @@ test "a new agent session posts once and a repeated one does not" {
 	vms.notifications = .{ .ctx = &sink, .run = Sink.run };
 
 	const vm = try a.create(Vm);
-	vm.* = .{
-		.name = try a.dupe(u8, "demo"),
+	vm.* = try Vm.init(a, io, .{
+		.name = "demo",
 		.dir = try a.dupe(u8, ""),
 		.disk = try a.dupe(u8, ""),
-		.agent = try a.dupe(u8, ""),
-		.harness = try a.dupe(u8, ""),
-		.session = try a.dupe(u8, ""),
+		.agent = "",
 		.cid = 3,
 		.cores = 1,
 		.mem_mb = 1,
-		.gl = false,
-		.created_ms = 0,
-		.used_ms = 0,
-	};
+		.destroy_ms = 0,
+	});
 	try vms.list.append(a, vm);
 
 	const first = (try json.parse(a, "{\"name\":\"demo\",\"harness\":\"opencode\",\"session\":\"s1\"}")).value;
 	hub.last_publish_ms.store(0, .monotonic);
 	_ = try vms.agentVm(first, a);
 	try std.testing.expectEqual(@as(usize, 1), sink.count);
-	try std.testing.expectEqualStrings("vm", sink.kind[0..sink.kind_len]);
-	try std.testing.expectEqualStrings("opencode", sink.app[0..sink.app_len]);
-	try std.testing.expectEqualStrings("Agent joined a VM", sink.summary[0..sink.summary_len]);
-	try std.testing.expectEqualStrings("demo", sink.body[0..sink.body_len]);
+	try std.testing.expectEqualStrings("vm", sink.kind.slice());
+	try std.testing.expectEqualStrings("opencode", sink.app.slice());
+	try std.testing.expectEqualStrings("Agent joined a VM", sink.summary.slice());
+	try std.testing.expectEqualStrings("demo", sink.body.slice());
 	try std.testing.expectEqual(@as(i32, -1), sink.timeout);
 
 	const again = (try json.parse(a, "{\"name\":\"demo\",\"harness\":\"opencode\",\"session\":\"s1\"}")).value;

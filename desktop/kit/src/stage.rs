@@ -1,4 +1,4 @@
-use crate::{Act, blame::{self, Cost}, level::{self, Askew, Leaf}, Key, Node, Room, Screen, Shell, Ui, sim::{self, Post}, act::{Held, Shared, Spot}, surface::Body};
+use crate::{Act, blame::{self, Cost}, level::{self, Askew, Leaf}, Key, Node, Room, Screen, Shell, Ui, sim::{self, Post}, act::{Held, Shared, Spot, typed}, surface::Body};
 use std::{rc::Rc, sync::{Arc, OnceLock}, time::{Duration, Instant}};
 use rune::{Env, KeyEvent, Mods, PointerButton, Runtime, render::{Gpu, OFFSCREEN_FORMAT, Offscreen, Renderer}};
 
@@ -43,11 +43,11 @@ fn shared_gpu() -> Option<&'static Gpu> {
 
 impl<S: 'static> Stage<S> {
     pub fn new(state: S, size: (f32, f32), scale: f32, view: impl Fn(&S, &mut Ui<S>) -> Node<S> + 'static) -> Self {
-        Self::with(Held { state: Shared::new(state), view: Rc::new(view), spot: Spot { name: "stage", screen: Screen { name: "stage".into(), x: 0.0, y: 0.0, width: size.0, height: size.1, scale } }, hub: None, body: Body::Plain, open: true, gone_at: None, measured: false, typing: Default::default(), tip: None }, None, size, scale)
+        Self::with(Held::new(Shared::new(state), Rc::new(view), Spot { name: "stage", screen: Screen { name: "stage".into(), x: 0.0, y: 0.0, width: size.0, height: size.1, scale } }, None, Body::Plain, true), None, size, scale)
     }
     pub fn shell(shell: Shell<S>, room: Room, scale: f32) -> Self {
         let size = room.size;
-        let (held, post) = sim::build(shell, room, scale, false);
+        let (held, post) = sim::build(shell, room, scale);
         Self::with(held, Some(post), size, scale)
     }
     fn with(held: Held<S>, post: Option<Arc<Post<S>>>, size: (f32, f32), scale: f32) -> Self {
@@ -124,7 +124,7 @@ impl<S: 'static> Stage<S> {
         let front = |h: &Held<S>| h.hub.as_ref().and_then(|hub| hub.front(h.state.get()));
         let before = front(&self.run.state);
         self.run.key(event.clone());
-        if before.is_some() && front(&self.run.state) == before { self.run.update(|h, tx| { sim::typed(h, &event, tx); }) }
+        if before.is_some() && front(&self.run.state) == before { self.run.update(|h, tx| { typed(h, &event, tx); }) }
     }
     pub fn type_text(&mut self, text: &str) { for c in text.chars() { self.key(Key::Text(c.to_string())) } }
     pub fn overflow(&self) -> Vec<String> { self.run.overflow_warnings().iter().map(|w| format!("{w:?}")).collect() }
@@ -252,7 +252,7 @@ mod tests {
 
     #[test]
     fn a_card_on_its_own_surface_follows_a_drag_with_super() {
-        let mut s = Stage::with(Held { state: Shared::new(()), view: Rc::new(|_: &(), _: &mut crate::Ui<()>| Node::new(rune::el().w(100.0).h(40.0))), spot: Spot { name: "stage", screen: Screen { name: "stage".into(), x: 0.0, y: 0.0, width: 800.0, height: 600.0, scale: 1.0 } }, hub: None, body: Body::Seated { motion: crate::motion::NONE, framed: false }, open: true, gone_at: None, measured: false, typing: Default::default(), tip: None }, None, (800.0, 600.0), 1.0);
+        let mut s = Stage::with(Held::new(Shared::new(()), Rc::new(|_: &(), _: &mut crate::Ui<()>| Node::new(rune::el().w(100.0).h(40.0))), Spot { name: "stage", screen: Screen { name: "stage".into(), x: 0.0, y: 0.0, width: 800.0, height: 600.0, scale: 1.0 } }, None, Body::Seated { motion: crate::motion::NONE, framed: false }, true), None, (800.0, 600.0), 1.0);
         let [x, y, ..] = s.rect("surface-frame").unwrap();
         s.lift(true);
         s.hold(x + 30.0, y + 10.0);

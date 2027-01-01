@@ -1,4 +1,5 @@
 const std = @import("std");
+const proc = @import("proc.zig");
 
 pub const Io = std.Io;
 pub const Allocator = std.mem.Allocator;
@@ -23,8 +24,8 @@ fn reap(io: Io, child: std.process.Child) void {
 }
 
 fn start(io: Io, options: std.process.SpawnOptions) std.process.SpawnError!std.process.Child {
-	const search = if (options.environ_map) |map| map.get("PATH") else null;
-	if (options.argv.len == 0 or !runnable(options.argv[0], search orelse std.mem.span(std.c.getenv("PATH") orelse "/usr/bin"))) return error.FileNotFound;
+	const search = if (options.environ_map) |map| map.get("PATH") else proc.envFrom(proc.environ(io, std.heap.smp_allocator) orelse "", "PATH");
+	if (options.argv.len == 0 or !runnable(options.argv[0], search orelse "/usr/bin")) return error.FileNotFound;
 
 	return std.process.spawn(io, options);
 }
@@ -35,7 +36,7 @@ pub fn runnable(name: []const u8, search: []const u8) bool {
 }
 
 pub fn which(buffer: *[std.fs.max_path_bytes]u8, name: []const u8, search: []const u8) ?[]const u8 {
-	if (std.mem.indexOfScalar(u8, name, '/') != null) return if (executable(buffer, name)) buffer[0..name.len] else null;
+	if (std.mem.findScalar(u8, name, '/') != null) return if (executable(buffer, name)) buffer[0..name.len] else null;
 
 	var dirs = std.mem.tokenizeScalar(u8, search, ':');
 	while (dirs.next()) |dir| {
@@ -56,7 +57,7 @@ fn executable(buffer: *[std.fs.max_path_bytes]u8, path: []const u8) bool {
 test "runnable finds binaries on the search path and rejects missing ones" {
 	try std.testing.expect(runnable("sh", "/nonexistent:/usr/bin:/bin"));
 	try std.testing.expect(runnable("/bin/sh", ""));
-	try std.testing.expect(!runnable("yudae-no-such-binary", "/usr/bin:/bin"));
+	try std.testing.expect(!runnable("dome-no-such-binary", "/usr/bin:/bin"));
 	try std.testing.expect(!runnable("/nonexistent/sh", "/usr/bin"));
 }
 
@@ -82,17 +83,13 @@ pub fn run(io: Io, allocator: Allocator, argv: []const []const u8) !Result {
 }
 
 pub fn runWith(io: Io, allocator: Allocator, argv: []const []const u8, options: Options) !Result {
-	return runFull(io, allocator, argv, options.env, options.limit, options.cwd);
-}
-
-fn runFull(io: Io, allocator: Allocator, argv: []const []const u8, environ_map: ?*const std.process.Environ.Map, limit: usize, cwd: ?[]const u8) !Result {
 	var child = try start(io, .{
 		.argv = argv,
-		.cwd = if (cwd) |path| .{ .path = path } else .inherit,
+		.cwd = if (options.cwd) |path| .{ .path = path } else .inherit,
 		.stdin = .ignore,
 		.stdout = .pipe,
 		.stderr = .pipe,
-		.environ_map = environ_map,
+		.environ_map = options.env,
 	});
 
 	var multi_buffer: Io.File.MultiReader.Buffer(2) = undefined;
@@ -101,7 +98,7 @@ fn runFull(io: Io, allocator: Allocator, argv: []const []const u8, environ_map: 
 	defer multi.deinit();
 
 	while (multi.fill(64, .none)) |_| {
-		if (multi.reader(0).buffered().len > limit) {
+		if (multi.reader(0).buffered().len > options.limit) {
 			if (child.id) |pid| _ = std.posix.kill(pid, std.posix.SIG.KILL) catch {};
 			break;
 		}
@@ -113,14 +110,11 @@ fn runFull(io: Io, allocator: Allocator, argv: []const []const u8, environ_map: 
 
 	try multi.checkAnyError();
 
-	const term = child.wait(io) catch {
-		return .{ .code = 1, .out = try multi.toOwnedSlice(0), .err = try multi.toOwnedSlice(1) };
-	};
-
-	const code: u8 = switch (term) {
+	const term: ?std.process.Child.Term = child.wait(io) catch null;
+	const code: u8 = if (term) |finished| switch (finished) {
 		.exited => |status| status,
 		else => 1,
-	};
+	} else 1;
 
 	return .{ .code = code, .out = try multi.toOwnedSlice(0), .err = try multi.toOwnedSlice(1) };
 }

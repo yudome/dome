@@ -4,15 +4,15 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk
 
 
-def yudae(*args):
-    return json.loads(subprocess.run(["yudae", "--json", *args], capture_output=True, text=True, check=True).stdout)
+def dome(*args):
+    return json.loads(subprocess.run(["dome", "--json", *args], capture_output=True, text=True, check=True).stdout)
 
 
 def main(app):
-    path = sys.argv[1] if len(sys.argv) > 1 else yudae("state")["wallpaper"]["active"]
+    path = sys.argv[1] if len(sys.argv) > 1 else dome("state")["wallpaper"]["active"]
     if not path.lower().endswith((".mp4", ".webm", ".mkv", ".mov")):
-        sys.exit(f"yudae still: {path} is not a video")
-    strip = yudae("call", "wallpaper", "filmstrip", json.dumps({"path": path}))
+        sys.exit(f"dome still: {path} is not a video")
+    strip = dome("call", "wallpaper", "filmstrip", json.dumps({"path": path}))
     fps = strip["fps"] or 30
     last = max(0, strip["duration"] - 1 / fps)
     shot = os.path.join(tempfile.mkdtemp(), "frame.png")
@@ -32,7 +32,7 @@ def main(app):
         return lambda _: scale.set_value(min(last, max(0, round(scale.get_value() * fps + frames) / fps)))
 
     def save(_):
-        yudae("call", "wallpaper", "frame", json.dumps({"path": path, "t": scale.get_value()}))
+        dome("call", "wallpaper", "frame", json.dumps({"path": path, "t": scale.get_value()}))
         window.close()
 
     row = Gtk.Box(spacing=6)

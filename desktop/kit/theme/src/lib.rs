@@ -79,20 +79,14 @@ struct Fields<'a> { at: String, table: &'a Table }
 impl<'a> Fields<'a> {
     fn new(at: String, v: &'a Value, known: &[&str]) -> Result<Self, String> {
         let table = v.as_table().ok_or_else(|| format!("{at} must be a table of {}", known.join(", ")))?;
-        match table.keys().find(|k| !known.contains(&k.as_str())) {
-            Some(k) => Err(unknown(&at, k, known.iter().copied())),
-            None => Ok(Fields { at, table }),
-        }
+        if let Some(k) = table.keys().find(|k| !known.contains(&k.as_str())) { return Err(unknown(&at, k, known.iter().copied())) }
+        Ok(Fields { at, table })
     }
     fn number(&self, key: &str, or: Option<f32>) -> Result<f32, String> {
-        match (self.table.get(key), or) {
-            (Some(v), _) => number(&format!("{}.{key}", self.at), v),
-            (None, Some(n)) => Ok(n),
-            (None, None) => Err(format!("{} needs `{key}`", self.at)),
-        }
+        match self.table.get(key) { Some(v) => number(&format!("{}.{key}", self.at), v), None => or.ok_or_else(|| format!("{} needs `{key}`", self.at)) }
     }
     fn length(&self, key: &str, or: Option<f32>) -> Result<f32, String> {
-        self.number(key, or).and_then(|n| length(&format!("{}.{key}", self.at), &Value::Float(n.into())))
+        self.number(key, or).and_then(|n| if n >= 0.0 { Ok(n) } else { Err(format!("{}.{key} must not be negative", self.at)) })
     }
     fn curve(&self, key: &str) -> Result<Option<[f32; 4]>, String> {
         let Some(v) = self.table.get(key) else { return Ok(None) };
@@ -144,12 +138,11 @@ impl Theme {
 
     pub fn read(base: Option<&Theme>, text: &str, files: Files) -> Result<Theme, String> {
         let table: Table = text.parse().map_err(|e| format!("{e}"))?;
-        let empty = Table::new();
         let sub = |t: &'_ Table, k: &str| t.get(k).map_or(Ok(None), |v| v.as_table().cloned().map(Some).ok_or_else(|| format!("`{k}` must be a section")));
         if let Some(k) = table.keys().find(|k| !SECTIONS.contains(&k.as_str()) && !["name", "new"].contains(&k.as_str())) {
             return Err(unknown("the theme", k, SECTIONS.into_iter().chain(["name", "new"])));
         }
-        let new = sub(&table, "new")?.unwrap_or_else(|| empty.clone());
+        let new = sub(&table, "new")?.unwrap_or_default();
         if let Some(k) = new.keys().find(|k| !SECTIONS.contains(&k.as_str())) { return Err(unknown("[new]", k, SECTIONS)) }
         let mut raw: Vec<Entries> = vec![];
         for (i, section) in SECTIONS.into_iter().enumerate() {

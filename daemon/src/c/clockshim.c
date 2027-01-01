@@ -18,18 +18,13 @@ static const volatile unsigned char *page;
 static pthread_once_t once = PTHREAD_ONCE_INIT;
 
 static void open_page(void) {
-	const char *path = getenv("YUDAE_CLOCK");
+	const char *path = getenv("DOME_CLOCK");
 	if (!path) return;
 	int fd = open(path, O_RDONLY | O_CLOEXEC);
 	if (fd < 0) return;
 	void *map = mmap(NULL, CLOCK_LEN, PROT_READ, MAP_SHARED, fd, 0);
 	close(fd);
 	if (map != MAP_FAILED) page = map;
-}
-
-static int errno_of(long result) {
-	(void)result;
-	return errno;
 }
 
 static int real_gettime(clockid_t id, struct timespec *ts) {
@@ -126,7 +121,7 @@ int clock_nanosleep(clockid_t id, int flags, const struct timespec *req, struct 
 	struct timespec wait = *req;
 	if (page && warped(id) && (flags & TIMER_ABSTIME)) {
 		struct timespec now;
-		if (clock_gettime(id, &now) != 0) return errno_of(-1);
+		if (clock_gettime(id, &now) != 0) return errno;
 		double delta = seconds(req) - seconds(&now);
 		if (delta <= 0) return 0;
 		to_timespec(delta, &wait);
@@ -134,7 +129,7 @@ int clock_nanosleep(clockid_t id, int flags, const struct timespec *req, struct 
 		flags = 0;
 	}
 	long result = syscall(SYS_clock_nanosleep, id, flags, &wait, rem);
-	return result == 0 ? 0 : errno_of(result);
+	return result == 0 ? 0 : errno;
 }
 
 int gettimeofday(struct timeval *restrict tv, void *restrict tz) {

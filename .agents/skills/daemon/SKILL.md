@@ -1,5 +1,5 @@
 ---
-name: yudaemond
+name: dome
 description: Use when editing the Zig daemon, adding a provider, changing IPC, snapshots, commands or daemon performance.
 ---
 

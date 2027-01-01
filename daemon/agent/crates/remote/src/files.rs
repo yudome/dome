@@ -99,9 +99,8 @@ impl Taking {
         ensure!(tokio::fs::symlink_metadata(folder.join(&item.name)).await.is_err_and(|e| e.kind() == ErrorKind::NotFound), "{} is already there", item.name);
         let part = part(folder, &item);
         let file = tokio::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).custom_flags(NO_FOLLOW).mode(0o600).open(&part).await?;
-        let have = file.metadata().await?.len();
-        if have > item.size { file.set_len(0).await? }
-        let have = if have > item.size { 0 } else { have };
+        let mut have = file.metadata().await?.len();
+        if have > item.size { file.set_len(0).await?; have = 0 }
         Ok(Taking { folder: folder.into(), item, part, file, have })
     }
 
@@ -142,9 +141,9 @@ impl Taking {
 
 const NO_FOLLOW: i32 = if cfg!(target_os = "macos") { 0x100 } else if cfg!(target_arch = "aarch64") { 0x8000 } else { 0x20000 };
 
-async fn place(daemon: &yudae_client::Client, args: &Value) -> Result<PathBuf> { Ok(daemon.internal("files", "place", args).await?["path"].as_str().context("no such place")?.into()) }
+async fn place(daemon: &dome_client::Client, args: &Value) -> Result<PathBuf> { Ok(daemon.internal("files", "place", args).await?["path"].as_str().context("no such place")?.into()) }
 
-pub async fn answer(r: impl AsyncRead + Unpin, w: &mut (impl AsyncWrite + Unpin), may: impl Fn(bool) -> Result<()>, daemon: &yudae_client::Client) -> Result<Option<String>> {
+pub async fn answer(r: impl AsyncRead + Unpin, w: &mut (impl AsyncWrite + Unpin), may: impl Fn(bool) -> Result<()>, daemon: &dome_client::Client) -> Result<Option<String>> {
     let mut inbox = Inbox::new(r, HEAD);
     let ask = timeout(STILL, inbox.next()).await.context("nothing was said")??.unwrap_or(Value::Null);
     if let Some(g) = ask.get("get") {

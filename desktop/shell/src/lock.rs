@@ -1,4 +1,4 @@
-use crate::{Dome, alpha, clock, color, data::{Backdrop, Border, Edges, Person, Session, Settings, Shade, Strip}, greetd::{Door, Said}, leave::{Cell, cell}, look::rgb, motion, pam, size, space, text, wall};
+use crate::{Dome, alpha, clock, color, data::{Backdrop, Border, Edges, Person, Session, Settings, Shade, Strip}, greetd::{Door, Said}, leave::{Cell, cell}, look::rgb, motion, pam, paper, size, space, text, wall};
 use kit::{Act, Box, Clip, Still, Remote, Video, Layer, Overlay, Cells, Dots, Frame, Icon, Image, Key, Lock, LockNews, Node, Part, Picture, Place, Press, Stroke, Text, Ui};
 use source::json;
 use std::{path::{Path, PathBuf}, time::{Duration, Instant}};
@@ -6,7 +6,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 pub const LOCK: Lock<Dome> = Lock::new("guard", view).on_key(key).on_stir(wake);
 
-pub const GREETER: Overlay<Dome> = Overlay::new("greeter", view).full().layer(Layer::Overlay).on_every_screen().known_as("yudae-greeter").motion(motion::NONE).from_start().stays().on_key(key).on_stir(wake);
+pub const GREETER: Overlay<Dome> = Overlay::new("greeter", view).full().layer(Layer::Overlay).on_every_screen().known_as("dome-greeter").motion(motion::NONE).from_start().stays().on_key(key).on_stir(wake);
 
 const LONGEST: usize = 256;
 const ROOM: usize = LONGEST * 4;
@@ -141,7 +141,7 @@ pub fn marker() -> Option<PathBuf> { named("locked") }
 
 fn named(what: &str) -> Option<PathBuf> {
     let session = std::env::var("HYPRLAND_INSTANCE_SIGNATURE").unwrap_or_else(|_| "session".into());
-    Some(PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?).join(format!("yudae-{what}-{session}")))
+    Some(PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?).join(format!("dome-{what}-{session}")))
 }
 
 fn mark(on: bool) {
@@ -151,14 +151,14 @@ fn mark(on: bool) {
 }
 
 pub fn folder() -> PathBuf {
-    let all = Path::new("/var/tmp/yudae-lockscreen");
+    let all = Path::new("/var/tmp/dome-lockscreen");
     let own = std::fs::read_to_string("/etc/machine-id").map(|id| all.join(id.trim())).unwrap_or_default();
     if own.join("profile.json").exists() { own } else { all.join("local") }
 }
 
 pub fn cache() -> PathBuf {
     let home = || PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".cache");
-    std::env::var_os("XDG_CACHE_HOME").map_or_else(home, PathBuf::from).join("yudae")
+    std::env::var_os("XDG_CACHE_HOME").map_or_else(home, PathBuf::from).join("dome")
 }
 
 fn kept<T: source::serde::de::DeserializeOwned>(file: &Path) -> Option<T> {
@@ -198,7 +198,7 @@ pub fn greet(s: &mut Dome, act: &mut Act) {
 fn wanted_at_start() -> bool {
     if source::pretends() { return false }
     if marker().is_some_and(|f| f.exists()) { return true }
-    if std::env::var("YUDAE_LOCK_AT_START").as_deref() != Ok("1") { return false }
+    if std::env::var("DOME_LOCK_AT_START").as_deref() != Ok("1") { return false }
     let Some(started) = named("started") else { return true };
     !started.exists() && { let _ = std::fs::write(started, "started\n"); true }
 }
@@ -206,8 +206,8 @@ fn wanted_at_start() -> bool {
 pub fn changed(s: &mut Dome, act: &mut Act) {
     let l = &s.live.data.lockscreen;
     let (locked, idle) = (l.locked, l.idle);
-    if locked && !std::mem::replace(&mut s.guard.seen, locked) { lock(s, idle, act) }
-    s.guard.seen = locked;
+    let was = std::mem::replace(&mut s.guard.seen, locked);
+    if locked && !was { lock(s, idle, act) }
     if s.guard.on { behind(s, act) }
 }
 
@@ -244,10 +244,8 @@ fn behind(s: &mut Dome, _: &mut Act) {
     s.guard.back = back.unwrap_or_else(|why| { eprintln!("lock: {why}"); Back::Plain });
 }
 
-const WIDEST: u32 = 3840;
-
 fn read(path: &str) -> Picture {
-    Picture::file(Path::new(path), WIDEST).unwrap_or_else(|why| { eprintln!("lock: {why}"); Picture::from_rgba(1, 1, vec![0, 0, 0, 255]).expect("one dot") })
+    Picture::file(Path::new(path), paper::WIDEST).unwrap_or_else(|why| { eprintln!("lock: {why}"); Picture::from_rgba(1, 1, vec![0, 0, 0, 255]).expect("one dot") })
 }
 
 fn video(of: &Backdrop, far: Remote<Dome>) -> Clip {
@@ -455,15 +453,12 @@ const SCREEN: &str = "\u{f108}";
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kit::{Room, Stage};
+    use kit::Stage;
 
     const LONG: Duration = Duration::from_secs(5);
 
     fn stage(shell: kit::Shell<Dome>) -> Stage<Dome> {
-        source::pretend();
-        source::still();
-        let mut s = Stage::shell(shell, Room::default(), 1.0);
-        assert!(s.wait(LONG, |s| s.live.data.settings.lock_card_width > 0.0));
+        let mut s = crate::ready(shell, |s| s.live.data.settings.lock_card_width > 0.0);
         at(&mut s, "09", "41");
         s
     }

@@ -38,9 +38,7 @@ pub fn answer(text: []const u8, question: []const u8) ?bool {
 	while (each.next()) |word| {
 		if (oneOf(word, &no_words)) return false;
 		if (oneOf(word, &yes_words)) agreed = true;
-		if (risk) |set| if (oneOf(word, &set)) {
-			named = true;
-		};
+		if (risk) |set| named = named or oneOf(word, &set);
 	}
 	if (!agreed) return null;
 	return if (risk == null or named) true else null;
@@ -82,7 +80,7 @@ pub fn literal(arena: Allocator, text: []const u8, punctuation: bool) ![]const u
 			continue;
 		}
 		if (!punctuation) {
-			if (std.mem.indexOfScalar(u8, ".,;:!?", slice[0]) != null or oneOf(slice, &.{ "¿", "¡", "…" })) continue;
+			if (std.mem.findScalar(u8, ".,;:!?", slice[0]) != null or oneOf(slice, &.{ "¿", "¡", "…" })) continue;
 			if (slice.len == 1) {
 				try out.append(arena, std.ascii.toLower(slice[0]));
 				continue;

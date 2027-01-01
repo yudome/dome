@@ -3,11 +3,11 @@ use dome_core::{agent::DENIED, Ctx, DynTool, Input, Out, Result, Run, Spec, Tier
 use futures::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{path::PathBuf, sync::{Arc, Mutex, atomic::{AtomicU64, Ordering}}, time::{SystemTime, UNIX_EPOCH}};
-use yudae_client::{Client, Command, Op, Reply};
+use std::{path::PathBuf, sync::{Arc, Mutex, atomic::{AtomicU64, Ordering}}};
+use dome_client::{Client, Command, Op, Reply};
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
-pub fn now_ms() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64 }
+pub fn now_ms() -> u64 { dome_memory::now_ms() as u64 }
 
 pub struct Kind { pub name: &'static str, desc: &'static str, pub actions: &'static [&'static str] }
 
@@ -20,7 +20,7 @@ pub const KINDS: &[Kind] = &[
 ];
 const READS: &[&str] = &["apps.handlers", "apps.startup", "audio.list", "disk.caches", "disk.packages", "disk.search", "disk.stat", "plugins.list", "settings.get", "speech.transcribe", "system.resources", "vms.list", "vms.state", "windows.list"];
 
-pub fn socket() -> PathBuf { dome_core::runtime_dir().parent().unwrap().join("yudaemond.sock") }
+pub fn socket() -> PathBuf { dome_core::runtime_dir().parent().unwrap().join("dome.sock") }
 
 fn doing(action: &str) -> &'static str {
     match action.split('.').next().unwrap_or("") {
@@ -258,7 +258,7 @@ async fn run(client: &Client, cx: &Ctx, a: Args) -> Result<Out> {
         Done::Reply(Reply::Value(v)) if v["closed"].is_boolean() => { let t = &v["title"]; if v["closed"] == true { Out::sure(format!("done: {t} is closed")) } else { Out::doubtful(format!("{t} was asked to close but is still open; it may be asking something, look at it")) } }
         Done::Reply(Reply::Value(mut v)) => { if windows { ids::each(&mut v, &|s| Ok(ids::short(s)))? } Out::sure(v.to_string()) }
         Done::Reply(Reply::Acknowledged) if a.action.starts_with("screenshot.") => "taken for the user; you do not get to see it. To read a window yourself use observe.".into(),
-        Done::Reply(Reply::Acknowledged) => Out::doubtful("yudaemond accepted the command. That does not show it took effect: check before saying it is done."),
+        Done::Reply(Reply::Acknowledged) => Out::doubtful("dome accepted the command. That does not show it took effect: check before saying it is done."),
     })
 }
 
@@ -284,7 +284,7 @@ async fn took(client: &Client, cx: &Ctx, action: &str, want: &Value) -> Option<S
 async fn command(client: &Client, action: &str) -> Result<Command> {
     let mut catalog = client.commands().await?;
     if let Some(why) = catalog.rejected.get(action) { anyhow::bail!("{action} is unavailable: {why}") }
-    catalog.commands.remove(action).ok_or_else(|| anyhow::anyhow!("{action} is unavailable in this yudaemond"))
+    catalog.commands.remove(action).ok_or_else(|| anyhow::anyhow!("{action} is unavailable in this dome"))
 }
 
 pub async fn back(task: &str) -> Result<()> { Ok(Client::new(socket()).back(task).await?) }

@@ -11,22 +11,9 @@ const Writer = std.Io.Writer;
 const Hub = hubmod.Hub;
 
 const Output = struct {
-	name: []u8,
-	mode: []u8,
-	scale: f64,
-};
-
-const OutputOut = struct {
 	name: []const u8,
 	mode: []const u8,
 	scale: f64,
-};
-
-const Out = struct {
-	fallbackMode: []const u8,
-	fallbackScale: f64,
-	outputs: []OutputOut,
-	record: []const u8,
 };
 
 pub const Settings = struct {
@@ -34,7 +21,6 @@ pub const Settings = struct {
 	io: Io,
 	hub: *Hub,
 	mutex: std.Io.Mutex = .init,
-	scratch: std.heap.ArenaAllocator,
 	fallback_mode: []u8 = &.{},
 	fallback_scale: f64 = 1,
 	outputs: std.ArrayListUnmanaged(Output) = .empty,
@@ -46,7 +32,6 @@ pub const Settings = struct {
 			.allocator = allocator,
 			.io = io,
 			.hub = hub,
-			.scratch = std.heap.ArenaAllocator.init(allocator),
 		};
 
 		return self;
@@ -63,7 +48,7 @@ pub const Settings = struct {
 	}
 
 	fn path(self: *Settings, allocator: Allocator) []const u8 {
-		return @constCast(paths.stateFile(self.io, allocator, "hypr/display.lua"));
+		return paths.stateFile(self.io, allocator, "hypr/display.lua");
 	}
 
 	fn watchLoop(self: *Settings) void {
@@ -88,17 +73,13 @@ pub const Settings = struct {
 
 		self.mutex.lockUncancelable(self.io);
 		setStr(self.allocator, &self.record, body) catch {};
-		self.parse(body);
+		self.parse(self.record);
 		self.mutex.unlock(self.io);
 
 		self.hub.publish();
 	}
 
 	fn parse(self: *Settings, body: []const u8) void {
-		for (self.outputs.items) |entry| {
-			self.allocator.free(entry.name);
-			self.allocator.free(entry.mode);
-		}
 		self.outputs.clearRetainingCapacity();
 
 		var lines = std.mem.splitScalar(u8, body, '\n');
@@ -106,28 +87,19 @@ pub const Settings = struct {
 		while (lines.next()) |raw| {
 			const line = std.mem.trim(u8, raw, " \t\r");
 
-			if (startsWithKey(line, "fallback")) {
-				const mode_at = std.mem.indexOf(u8, line, "mode") orelse 0;
-				const mode = quoted(line[mode_at..]) orelse "";
-				const scale = scaleAfter(line);
-
-				setStr(self.allocator, &self.fallback_mode, mode) catch {};
-				self.fallback_scale = scale;
+			if (std.mem.startsWith(u8, line, "fallback")) {
+				const mode_at = std.mem.find(u8, line, "mode") orelse 0;
+				setStr(self.allocator, &self.fallback_mode, quoted(line[mode_at..]) orelse "") catch {};
+				self.fallback_scale = scaleAfter(line);
 				continue;
 			}
 
-			if (std.mem.indexOf(u8, line, "[\"")) |at| {
-				const close = std.mem.indexOfScalarPos(u8, line, at + 2, '"') orelse continue;
+			if (std.mem.find(u8, line, "[\"")) |at| {
+				const close = std.mem.findScalarPos(u8, line, at + 2, '"') orelse continue;
 				const name = line[at + 2 .. close];
-				const mode_at = std.mem.indexOf(u8, line[close..], "mode") orelse continue;
+				const mode_at = std.mem.find(u8, line[close..], "mode") orelse continue;
 				const mode = quoted(line[close + mode_at ..]) orelse "";
-				const scale = scaleAfter(line);
-
-				self.outputs.append(self.allocator, .{
-					.name = self.allocator.dupe(u8, name) catch continue,
-					.mode = self.allocator.dupe(u8, mode) catch continue,
-					.scale = scale,
-				}) catch continue;
+				self.outputs.append(self.allocator, .{ .name = name, .mode = mode, .scale = scaleAfter(line) }) catch continue;
 			}
 		}
 	}
@@ -136,40 +108,26 @@ pub const Settings = struct {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
 
-		_ = self.scratch.reset(.retain_capacity);
-		const arena = self.scratch.allocator();
-
-		var outputs: std.ArrayListUnmanaged(OutputOut) = .empty;
-		for (self.outputs.items) |entry| {
-			try outputs.append(arena, .{ .name = entry.name, .mode = entry.mode, .scale = entry.scale });
-		}
-
-		const out = Out{
+		try writer.print("{f}", .{std.json.fmt(.{
 			.fallbackMode = self.fallback_mode,
 			.fallbackScale = self.fallback_scale,
-			.outputs = outputs.items,
+			.outputs = self.outputs.items,
 			.record = self.record,
-		};
-
-		try writer.print("{f}", .{std.json.fmt(out, .{})});
+		}, .{})});
 	}
 };
 
-fn startsWithKey(line: []const u8, key: []const u8) bool {
-	return std.mem.startsWith(u8, line, key);
-}
-
 fn quoted(text: []const u8) ?[]const u8 {
-	const open = std.mem.indexOfScalar(u8, text, '"') orelse return null;
-	const close = std.mem.indexOfScalarPos(u8, text, open + 1, '"') orelse return null;
+	const open = std.mem.findScalar(u8, text, '"') orelse return null;
+	const close = std.mem.findScalarPos(u8, text, open + 1, '"') orelse return null;
 
 	return text[open + 1 .. close];
 }
 
 fn scaleAfter(line: []const u8) f64 {
-	const at = std.mem.indexOf(u8, line, "scale") orelse return 1;
+	const at = std.mem.find(u8, line, "scale") orelse return 1;
 	const rest = line[at + "scale".len ..];
-	const eq = std.mem.indexOfScalar(u8, rest, '=') orelse return 1;
+	const eq = std.mem.findScalar(u8, rest, '=') orelse return 1;
 	const value = std.mem.trim(u8, rest[eq + 1 ..], " \t,}");
 
 	var end: usize = 0;
@@ -184,10 +142,6 @@ test "lua display state parses" {
 	var hub: hubmod.Hub = .{ .allocator = std.testing.allocator, .io = std.Io.Threaded.global_single_threaded.io() };
 	const self = try Settings.create(std.testing.allocator, hub.io, &hub);
 	defer {
-		for (self.outputs.items) |entry| {
-			std.testing.allocator.free(entry.name);
-			std.testing.allocator.free(entry.mode);
-		}
 		self.outputs.deinit(std.testing.allocator);
 		std.testing.allocator.free(self.fallback_mode);
 		std.testing.allocator.destroy(self);

@@ -1,12 +1,12 @@
-# yudaemond
+# dome
 
 The shell backend. One Zig process, no dependencies.
 
-- `nix run .#build -- daemon` builds `target/bin/daemon/yudaemond`
+- `nix run .#build -- daemon` builds `target/bin/daemon/dome`
 - the build prints its time and binary size, records `.bench/build.jsonl`, and prunes the cache over 300MB
-- `yudaemond restart`, `state`, `doctor`, `bench`, `parity`
+- `dome restart`, `state`, `doctor`, `bench`, `parity`
 - Every command prints plain text; `--json` prints the raw JSON
-- `nix/modules/desktop.nix` defines the `yudaemond.service` user unit
+- `nix/modules/desktop.nix` defines the `dome.service` user unit
 - The shell talks to it through `desktop/source`
 
 Everything not on screen belongs here. The folders under `src/providers/` each

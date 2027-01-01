@@ -82,10 +82,17 @@ test "the package stamp is the system in the image's manifest" {
 }
 
 pub fn encode(w: *std.Io.Writer, record: Record) !void {
-	try w.writeAll("{\"name\":");
-	try std.json.Stringify.encodeJsonString(record.name, .{}, w);
-	try w.print(",\"cid\":{d},\"cores\":{d},\"memMb\":{d},\"gl\":{s},\"backend\":\"{s}\",\"pid\":{d},\"audioPid\":{d}", .{ record.cid, record.cores, record.mem_mb, if (record.gl) "true" else "false", record.backend, record.pid, record.audio_pid });
-	const fields = [_]struct { []const u8, []const u8 }{
+	try w.print("{{\"name\":{f},\"cid\":{d},\"cores\":{d},\"memMb\":{d},\"gl\":{},\"backend\":{f},\"pid\":{d},\"audioPid\":{d}", .{
+		std.json.fmt(record.name, .{}),
+		record.cid,
+		record.cores,
+		record.mem_mb,
+		record.gl,
+		std.json.fmt(record.backend, .{}),
+		record.pid,
+		record.audio_pid,
+	});
+	const fields = [_][2][]const u8{
 		.{ "agent", record.agent },
 		.{ "harness", record.harness },
 		.{ "session", record.session },
@@ -93,15 +100,10 @@ pub fn encode(w: *std.Io.Writer, record: Record) !void {
 		.{ "repo", record.repo },
 		.{ "base", record.base },
 	};
-	for (fields) |f| {
-		try w.print(",\"{s}\":", .{f[0]});
-		try std.json.Stringify.encodeJsonString(f[1], .{}, w);
-	}
+	for (fields) |field| try w.print(",\"{s}\":{f}", .{ field[0], std.json.fmt(field[1], .{}) });
 	try w.writeByte(',');
 	try access.encode(w, .{ .net = record.net, .repo = record.repo_share, .shares = record.shares });
-	try w.print(",\"dirty\":{s},\"packages\":", .{if (record.dirty) "true" else "false"});
-	try std.json.Stringify.encodeJsonString(record.packages, .{}, w);
-	try w.print(",\"usedMs\":{d},\"destroyMs\":{d}}}", .{ record.used_ms, record.destroy_ms });
+	try w.print(",\"dirty\":{},\"packages\":{f},\"usedMs\":{d},\"destroyMs\":{d}}}", .{ record.dirty, std.json.fmt(record.packages, .{}), record.used_ms, record.destroy_ms });
 }
 
 pub fn write(io: std.Io, allocator: std.mem.Allocator, dir: []const u8, record: Record) void {

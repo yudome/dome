@@ -28,6 +28,8 @@ const max_rows = 200;
 const shown = 12;
 const settle_ms = 300;
 
+const Row = struct { name: []const u8, kind: []const u8 };
+
 pub const Files = struct {
 	io: Io,
 	service: service.Files,
@@ -86,6 +88,12 @@ pub const Files = struct {
 		return if (result.done == 1) file else error.NotTrashed;
 	}
 
+	fn realPath(self: *Files, arena: Allocator, args: json.Value) ![:0]const u8 {
+		const path = try Io.Dir.cwd().realPathFileAlloc(self.io, try self.service.resolve(arena, json.textAt(args, "path")), arena);
+		if (self.service.hidden(path)) return error.Protected;
+		return path;
+	}
+
 	fn landing(change: anytype) []const u8 {
 		return if (change.op == .edited) change.from else change.to;
 	}
@@ -96,8 +104,10 @@ pub const Files = struct {
 		const a = arena.allocator();
 		var rules: std.ArrayList(service.Rule) = .empty;
 		for (json.listAt(args, "rules")) |rule| {
-			if (json.textAt(rule, "match").len == 0 or json.textAt(rule, "to").len == 0) return error.BadRule;
-			try rules.append(a, .{ .match = json.textAt(rule, "match"), .to = json.textAt(rule, "to") });
+			const match = json.textAt(rule, "match");
+			const to = json.textAt(rule, "to");
+			if (match.len == 0 or to.len == 0) return error.BadRule;
+			try rules.append(a, .{ .match = match, .to = to });
 		}
 		const by = json.textAt(args, "by");
 		const plan = try self.service.plan(.{
@@ -192,7 +202,6 @@ pub const Files = struct {
 		if (self.service.hidden(Io.Dir.cwd().realPathFileAlloc(self.io, path, a) catch path)) return error.Protected;
 		var dir = try Io.Dir.cwd().openDir(self.io, path, .{ .iterate = true });
 		defer dir.close(self.io);
-		const Row = struct { name: []const u8, kind: []const u8 };
 		var rows: std.ArrayList(Row) = .empty;
 		var total: usize = 0;
 		var names = dir.iterate();
@@ -206,11 +215,7 @@ pub const Files = struct {
 				else => "other",
 			} });
 		}
-		sortmod.stable(Row, rows.items, {}, struct {
-			fn less(_: void, x: Row, y: Row) bool {
-				return std.ascii.lessThanIgnoreCase(x.name, y.name);
-			}
-		}.less);
+		sortmod.stable(Row, rows.items, {}, lessRowName);
 		return std.fmt.allocPrint(allocator, "{{\"path\":{f},\"total\":{d},\"items\":{f}}}", .{ std.json.fmt(path, .{}), total, std.json.fmt(rows.items[0..@min(max_rows, rows.items.len)], .{}) });
 	}
 
@@ -230,10 +235,9 @@ pub const Files = struct {
 		var arena: std.heap.ArenaAllocator = .init(allocator);
 		defer arena.deinit();
 		const a = arena.allocator();
-		const real = try Io.Dir.cwd().realPathFileAlloc(self.io, try self.service.resolve(a, json.textAt(args, "path")), a);
+		const real = try self.realPath(a, args);
 		const name = json.textAt(args, "name");
-		const whole = if (name.len == 0) real else try std.fs.path.join(a, &.{ real, name });
-		if (self.service.hidden(real) or self.service.hidden(whole)) return error.Protected;
+		if (name.len > 0 and self.service.hidden(try std.fs.path.join(a, &.{ real, name }))) return error.Protected;
 		return std.fmt.allocPrint(allocator, "{{\"path\":{f}}}", .{std.json.fmt(real, .{})});
 	}
 
@@ -241,8 +245,7 @@ pub const Files = struct {
 		var arena: std.heap.ArenaAllocator = .init(allocator);
 		defer arena.deinit();
 		const a = arena.allocator();
-		const path = try Io.Dir.cwd().realPathFileAlloc(self.io, try self.service.resolve(a, json.textAt(args, "path")), a);
-		if (self.service.hidden(path)) return error.Protected;
+		const path = try self.realPath(a, args);
 		return std.fmt.allocPrint(allocator, "{{\"found\":{}}}", .{try holds(try proc.readFileLimit(self.io, a, path, max_text), json.textAt(args, "text"))});
 	}
 
@@ -286,8 +289,8 @@ pub const Files = struct {
 		var arena: std.heap.ArenaAllocator = .init(allocator);
 		defer arena.deinit();
 		const a = arena.allocator();
-		const path = try Io.Dir.cwd().realPathFileAlloc(self.io, try self.service.resolve(a, json.textAt(args, "path")), a);
-		if (self.service.hidden(path) or !service.everyday(self.service.home, path)) return error.Protected;
+		const path = try self.realPath(a, args);
+		if (!service.everyday(self.service.home, path)) return error.Protected;
 		const body = try proc.readFileLimit(self.io, a, path, max_text);
 		const find = json.textAt(args, "find");
 		if (find.len == 0) return std.fmt.allocPrint(allocator, "{f}", .{std.json.fmt(try start(body, max_shown), .{})});
@@ -341,8 +344,7 @@ pub const Files = struct {
 		var arena: std.heap.ArenaAllocator = .init(allocator);
 		defer arena.deinit();
 		const a = arena.allocator();
-		const path = try Io.Dir.cwd().realPathFileAlloc(self.io, try self.service.resolve(a, json.textAt(args, "path")), a);
-		if (self.service.hidden(path)) return error.Protected;
+		const path = try self.realPath(a, args);
 		const body = try proc.readFileLimit(self.io, a, path, max_kept);
 		if (!service.isText(body)) return error.NotText;
 		self.copies_mutex.lockUncancelable(self.io);
@@ -361,11 +363,10 @@ pub const Files = struct {
 		const name = try gpa.dupe(u8, path);
 		errdefer gpa.free(name);
 		const text = try gpa.dupe(u8, body);
-		for (self.copies.items, 0..) |copy, i| {
-			if (!std.mem.eql(u8, copy.path, path)) continue;
+		for (self.copies.items, 0..) |copy, i| if (std.mem.eql(u8, copy.path, path)) {
 			self.drop(i);
 			break;
-		}
+		};
 		if (self.copies.items.len == max_copies) self.drop(0);
 		self.copies.appendAssumeCapacity(.{ .path = name, .body = text });
 	}
@@ -419,8 +420,7 @@ pub const Files = struct {
 		var arena: std.heap.ArenaAllocator = .init(allocator);
 		defer arena.deinit();
 		const a = arena.allocator();
-		const path = try Io.Dir.cwd().realPathFileAlloc(self.io, try self.service.resolve(a, json.textAt(args, "path")), a);
-		if (self.service.hidden(path)) return error.Protected;
+		const path = try self.realPath(a, args);
 		const folder = (try Io.Dir.cwd().statFile(self.io, path, .{})).kind == .directory;
 		var watcher = try watchmod.Watcher.init();
 		defer watcher.close();
@@ -442,8 +442,7 @@ pub const Files = struct {
 		var arena: std.heap.ArenaAllocator = .init(allocator);
 		defer arena.deinit();
 		const a = arena.allocator();
-		const path = try Io.Dir.cwd().realPathFileAlloc(self.io, try self.service.resolve(a, json.textAt(args, "path")), a);
-		if (self.service.hidden(path)) return error.Protected;
+		const path = try self.realPath(a, args);
 		const stat = try Io.Dir.cwd().statFile(self.io, path, .{});
 		if (stat.kind != .file) return error.NoThumbnail;
 		const cache = try std.fmt.allocPrint(a, "{s}/thumbnails", .{proc.cacheHome(self.io, a)});
@@ -457,14 +456,18 @@ pub const Files = struct {
 		var mounts = try guardmod.Guard.init(a, self.io, &.{});
 		var items: std.ArrayList(trashmod.Item) = .empty;
 		try service.allTrash(self.io, a, &mounts, self.service.trash, &items);
-		sortmod.stable(trashmod.Item, items.items, {}, struct {
-			fn later(_: void, x: trashmod.Item, y: trashmod.Item) bool {
-				return std.mem.lessThan(u8, y.deleted, x.deleted);
-			}
-		}.later);
+		sortmod.stable(trashmod.Item, items.items, {}, laterDeleted);
 		return std.fmt.allocPrint(allocator, "{{\"total\":{d},\"items\":{f}}}", .{ items.items.len, std.json.fmt(items.items[0..@min(max_rows, items.items.len)], .{}) });
 	}
 };
+
+fn lessRowName(_: void, x: Row, y: Row) bool {
+	return std.ascii.lessThanIgnoreCase(x.name, y.name);
+}
+
+fn laterDeleted(_: void, x: trashmod.Item, y: trashmod.Item) bool {
+	return std.mem.lessThan(u8, y.deleted, x.deleted);
+}
 
 fn limitOf(args: json.Value, fallback: usize) usize {
 	const limit = json.integer(json.field(args, "limit"));

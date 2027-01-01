@@ -26,7 +26,7 @@ pkgs.testers.runNixOSTest {
     machine.succeed("su - user -c 'mt --version'")
     machine.fail("systemctl cat greetd.service")
     machine.fail("test -e /run/current-system/sw/bin/dome-shell")
-    machine.fail("test -e /etc/systemd/user/yudaemond.service")
+    machine.fail("test -e /etc/systemd/user/dome.service")
     machine.succeed("systemctl is-active home-helper.mount && findmnt -M /home/helper -t ext4 -O nodev,nosuid")
     machine.succeed("test -e /etc/dome/source/config/hypr/hyprland.lua")
     machine.wait_for_unit("sshd.service")

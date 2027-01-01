@@ -1,4 +1,4 @@
-function _yudae_complete_tab {
+function _dome_complete_tab {
 	if (( $#POSTDISPLAY )); then
 		zle autosuggest-accept
 	elif (( ${+widgets[fzf-completion]} )); then
@@ -9,6 +9,6 @@ function _yudae_complete_tab {
 }
 
 if [[ -o interactive ]]; then
-	zle -N _yudae_complete_tab
-	bindkey '^I' _yudae_complete_tab
+	zle -N _dome_complete_tab
+	bindkey '^I' _dome_complete_tab
 fi

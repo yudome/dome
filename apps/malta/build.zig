@@ -2,7 +2,7 @@ const std = @import("std");
 
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
-    const optimize: std.builtin.Optimize = b.option(std.builtin.Optimize, "optimize", "Prioritize performance, safety, or binary size") orelse
+    const optimize: std.lang.Optimize = b.option(std.lang.Optimize, "optimize", "Prioritize performance, safety, or binary size") orelse
         if (b.option(bool, "release", "Optimize for end users") orelse (b.graph.release_mode != .off))
             switch (b.graph.release_mode) {
                 .small => .ReleaseSmall,

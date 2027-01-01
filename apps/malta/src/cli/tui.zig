@@ -21,7 +21,7 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
         tabs[0].items = try show.items(ctx);
         for (tabs[1].items) |*it| it.on = false;
 
-        var s: screen.Session = undefined;
+        var s: screen.Screen = undefined;
         try s.open(ctx);
         const act = while (true) switch (s.browse(&b) catch |e| {
             s.close();
@@ -50,7 +50,7 @@ fn find(ctx: *const Ctx, idx: index.Index, b: *screen.Browser, q: []const u8) !v
     if (q.len < 2) return;
     var terms: std.ArrayList([]const u8) = .empty;
     var it = std.mem.tokenizeScalar(u8, q, ' ');
-    while (it.next()) |term| try terms.append(ctx.arena, try ctx.arena.dupe(u8, term));
+    while (it.next()) |term| try terms.append(ctx.arena, term);
     t.items = try show.toItems(ctx, try show.find(ctx, idx, terms.items, null));
     b.status = if (t.items.len == 0) try ctx.path("nothing found for \"{s}\"", .{q}) else try ctx.path("{d} found", .{t.items.len});
 }

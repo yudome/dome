@@ -231,7 +231,7 @@ pub const Tray = struct {
 		const bytes = png.encodeRgba(self.allocator, width, height, width * 4, 4, rgba) catch return null;
 		defer self.allocator.free(bytes);
 
-		const path = std.fmt.allocPrint(arena, "{s}/yudaemond-tray-{x}.png", .{ self.runtime, std.hash.Wyhash.hash(0, key) }) catch return null;
+		const path = std.fmt.allocPrint(arena, "{s}/dome-tray-{x}.png", .{ self.runtime, std.hash.Wyhash.hash(0, key) }) catch return null;
 
 		proc.writeFile(self.io, path, bytes) catch return null;
 

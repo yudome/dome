@@ -19,19 +19,17 @@ pub const Tool = enum { qemu, virtiofsd, passt, dnsmasq, virgl, kwin };
 
 const Place = struct { env: []const u8, name: []const u8, legacy: []const u8 = "" };
 
-fn placeOf(wanted: Tool) Place {
-	return switch (wanted) {
-		.qemu => .{ .env = "YUDAE_QEMU", .name = "qemu-system-x86_64" },
-		.virtiofsd => .{ .env = "YUDAE_VIRTIOFSD", .name = "virtiofsd", .legacy = "/usr/lib/virtiofsd" },
-		.passt => .{ .env = "YUDAE_PASST", .name = "passt" },
-		.dnsmasq => .{ .env = "YUDAE_DNSMASQ", .name = "dnsmasq" },
-		.virgl => .{ .env = "YUDAE_VIRGL", .name = "virgl_render_server", .legacy = "/usr/lib/virgl_render_server" },
-		.kwin => .{ .env = "YUDAE_KWIN", .name = "kwin_wayland" },
-	};
-}
+const places: std.enums.EnumArray(Tool, Place) = .init(.{
+	.qemu = .{ .env = "DOME_QEMU", .name = "qemu-system-x86_64" },
+	.virtiofsd = .{ .env = "DOME_VIRTIOFSD", .name = "virtiofsd", .legacy = "/usr/lib/virtiofsd" },
+	.passt = .{ .env = "DOME_PASST", .name = "passt" },
+	.dnsmasq = .{ .env = "DOME_DNSMASQ", .name = "dnsmasq" },
+	.virgl = .{ .env = "DOME_VIRGL", .name = "virgl_render_server", .legacy = "/usr/lib/virgl_render_server" },
+	.kwin = .{ .env = "DOME_KWIN", .name = "kwin_wayland" },
+});
 
 pub fn tool(io: Io, a: Allocator, wanted: Tool) ?[]const u8 {
-	const place = placeOf(wanted);
+	const place = places.get(wanted);
 	return resolve(a, place, proc.env(io, a, place.env) orelse "", proc.env(io, a, "PATH") orelse "/usr/bin");
 }
 
@@ -51,12 +49,12 @@ pub fn report(io: Io, a: Allocator) ![]u8 {
 		.{ "kvm", "/dev/kvm", .fail, "load the kvm module" },
 		.{ "vsock", "/dev/vhost-vsock", .fail, "load the vhost_vsock module" },
 		.{ "gpu", "/dev/dri/renderD128", .fail, "load the GPU driver" },
-		.{ "qemu", tool(io, a, .qemu) orelse "", .fail, "install qemu or set YUDAE_QEMU" },
-		.{ "vulkan", tool(io, a, .virgl) orelse "", .warn, "install virglrenderer or set YUDAE_VIRGL; without it guests draw Vulkan on the CPU" },
-		.{ "virtiofsd", tool(io, a, .virtiofsd) orelse "", .fail, "install virtiofsd or set YUDAE_VIRTIOFSD" },
-		.{ "passt", tool(io, a, .passt) orelse "", .fail, "install passt or set YUDAE_PASST" },
-		.{ "dnsmasq", tool(io, a, .dnsmasq) orelse "", .warn, "install dnsmasq or set YUDAE_DNSMASQ; restricted VM networks need it" },
-		.{ "kwin", tool(io, a, .kwin) orelse "", .warn, "install kwin or set YUDAE_KWIN; without it a sandbox needs a running desktop" },
+		.{ "qemu", tool(io, a, .qemu) orelse "", .fail, "install qemu or set DOME_QEMU" },
+		.{ "vulkan", tool(io, a, .virgl) orelse "", .warn, "install virglrenderer or set DOME_VIRGL; without it guests draw Vulkan on the CPU" },
+		.{ "virtiofsd", tool(io, a, .virtiofsd) orelse "", .fail, "install virtiofsd or set DOME_VIRTIOFSD" },
+		.{ "passt", tool(io, a, .passt) orelse "", .fail, "install passt or set DOME_PASST" },
+		.{ "dnsmasq", tool(io, a, .dnsmasq) orelse "", .warn, "install dnsmasq or set DOME_DNSMASQ; restricted VM networks need it" },
+		.{ "kwin", tool(io, a, .kwin) orelse "", .warn, "install kwin or set DOME_KWIN; without it a sandbox needs a running desktop" },
 		.{ "golden", golden, .fail, "run nix run .#vm -- build" },
 	};
 	var list: [needs.len]Check = undefined;
@@ -110,5 +108,5 @@ test "a tool comes from its variable, then PATH, then the old path" {
 	try std.testing.expectEqualStrings(try std.fs.path.join(a, &.{ search, "helper" }), resolve(a, place, "", search).?);
 	try std.testing.expectEqualStrings(place.legacy, resolve(a, place, "", "/nonexistent").?);
 	try std.testing.expect(resolve(a, place, "/nonexistent/helper", search) == null);
-	try std.testing.expect(resolve(a, .{ .env = "", .name = "yudae-no-such-tool" }, "", search) == null);
+	try std.testing.expect(resolve(a, .{ .env = "", .name = "dome-no-such-tool" }, "", search) == null);
 }

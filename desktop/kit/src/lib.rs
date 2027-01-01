@@ -90,7 +90,7 @@ pub use slider::{Progress, Slider};
 pub use switch::Switch;
 pub use tabs::{Item, Menu, Tabs};
 pub use shader::Shader;
-pub use sim::{Room, simulate};
+pub use sim::Room;
 pub use stage::{Shot, Stage};
 pub use surface::{Stand, At, Calls, Edges, Bar, Layer, Lock, LockNews, Overlay, Popup, Remote, Screen, Screens, Seat, Shell, Side, Stroke, Surface};
 pub use walk::Walk;

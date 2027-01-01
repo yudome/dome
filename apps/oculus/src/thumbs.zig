@@ -64,19 +64,10 @@ pub const Thumbs = struct {
         self.cond.signal(self.io);
     }
 
-    pub fn bucketOf(self: *Thumbs, t: f64) i64 {
-        if (self.step <= 0) return 0;
-        return @intFromFloat(@floor(@max(0, t) / self.step));
-    }
-
-    pub fn ready(self: *Thumbs) bool {
-        return self.available;
-    }
-
     pub fn with(self: *Thumbs, t: f64, ctx: anytype, comptime use: fn (@TypeOf(ctx), i64, u32, u32, []const u8) void) bool {
         self.mutex.lockUncancelable(self.io);
         defer self.mutex.unlock(self.io);
-        const b = self.bucketOf(t);
+        const b: i64 = if (self.step <= 0) 0 else @intFromFloat(@floor(@max(0, t) / self.step));
         var near: ?*Slot = null;
         for (&self.cache) |*s| {
             if (s.gen != self.gen or s.bucket < 0) continue;
@@ -102,13 +93,8 @@ pub const Thumbs = struct {
     fn next(self: *Thumbs) ?i64 {
         if (self.want) |b| {
             self.want = null;
-            const offsets = [_]i64{ 1, -1, 2, -2, 3, 4, 5, 6 };
-            self.ahead_n = 0;
-            for (offsets) |o| {
-                self.ahead[self.ahead_n] = b + o;
-                self.ahead_n += 1;
-            }
-            std.mem.reverse(i64, self.ahead[0..self.ahead_n]);
+            for ([_]i64{ 1, -1, 2, -2, 3, 4, 5, 6 }, 0..) |o, i| self.ahead[self.ahead.len - 1 - i] = b + o;
+            self.ahead_n = self.ahead.len;
             return b;
         }
         while (self.ahead_n > 0) {

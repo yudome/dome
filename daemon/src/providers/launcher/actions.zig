@@ -1,7 +1,5 @@
 const std = @import("std");
 const exec = @import("../../lib/sys/exec.zig");
-const proc = @import("../../lib/sys/proc.zig");
-const environ = @import("../../lib/sys/environ.zig");
 const Settings = @import("../../services/settings.zig").Settings;
 
 const Allocator = std.mem.Allocator;

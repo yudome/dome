@@ -4,7 +4,6 @@ const Out = @import("../ctx.zig").Out;
 const writeJson = @import("../ctx.zig").writeJson;
 const mf = @import("../core/manifest.zig");
 const catalog = @import("../core/catalog.zig");
-const apply = @import("../core/apply.zig");
 const system = @import("../core/system.zig");
 const ui = @import("../ui/mod.zig");
 const packages = @import("packages.zig");
@@ -39,14 +38,10 @@ fn loadCatalog(ctx: *const Ctx) !catalog.Catalog {
     };
 }
 
-fn desired(ctx: *const Ctx) !mf.Manifest {
-    return try system.staged(ctx) orelse apply.load(ctx, try system.manifestPath(ctx));
-}
-
 fn list(ctx: *const Ctx, prefix: []const u8) !void {
     const cat = try loadCatalog(ctx);
     const active = try system.active(ctx);
-    const wanted = try desired(ctx);
+    const wanted = try system.desired(ctx);
     const changed = try mf.diff(ctx.arena, active, wanted);
     var rows: std.ArrayList(Row) = .empty;
     for (cat.features) |e| if (std.mem.startsWith(u8, e.key, prefix)) try rows.append(ctx.arena, .{
@@ -83,7 +78,7 @@ fn list(ctx: *const Ctx, prefix: []const u8) !void {
 }
 
 fn isList(verb: []const u8) bool {
-    return std.mem.eql(u8, verb, "list") or std.mem.eql(u8, verb, "ls");
+    return mf.contains(&.{ "list", "ls" }, verb);
 }
 
 pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
@@ -100,7 +95,7 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
 
 pub fn change(ctx: *const Ctx, names: []const []const u8, mode: Mode, text: []const u8) !void {
     const cat = try loadCatalog(ctx);
-    const old = try desired(ctx);
+    const old = try system.desired(ctx);
     var next = old;
     for (names) |name| {
         const e = cat.named(name) orelse return bad("there is no feature called '{s}'; see: mt feature list", .{name});

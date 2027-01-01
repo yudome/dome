@@ -40,13 +40,17 @@ pub fn skipped(path: []const u8, root: []const u8, home: []const u8) bool {
 		const end = std.mem.indexOfScalarPos(u8, path, at, '/') orelse path.len;
 		const part = path[at..end];
 		if (skipName(part)) return true;
-		if (part[0] == '.' and !(std.mem.eql(u8, part, ".config") and std.mem.eql(u8, prefix, home))) return true;
+		if (hiddenPart(part, prefix, home)) return true;
 		const full = path[0..end];
 		if (skipPath(full)) return true;
 		prefix = full;
 		at = end;
 	}
 	return false;
+}
+
+fn hiddenPart(name: []const u8, parent: []const u8, home: []const u8) bool {
+	return name[0] == '.' and !(std.mem.eql(u8, name, ".config") and std.mem.eql(u8, parent, home));
 }
 
 pub const Entries = struct {
@@ -367,12 +371,10 @@ const Lister = struct {
 	old: ?*const index.Index,
 	children: std.ArrayList(Child) = .empty,
 	names: std.ArrayList(u8) = .empty,
-	path: std.ArrayList(u8) = .empty,
 
 	fn deinit(self: *Lister) void {
 		self.children.deinit(self.allocator);
 		self.names.deinit(self.allocator);
-		self.path.deinit(self.allocator);
 	}
 
 	fn run(self: *Lister, dirs: []const Dir, results: []Listing, cursor: *std.atomic.Value(usize)) !void {
@@ -383,20 +385,16 @@ const Lister = struct {
 		}
 	}
 
-	fn setPath(self: *Lister, parts: []const []const u8) ![]const u8 {
-		self.path.clearRetainingCapacity();
-		for (parts) |part| try self.path.appendSlice(self.allocator, part);
-		return self.path.items;
-	}
-
 	fn list(self: *Lister, dir: Dir) !Listing {
 		const from: u32 = @intCast(self.children.items.len);
 		var listing: Listing = .{ .lister = self.index, .from = from, .to = from };
-		const z: [*:0]const u8 = @ptrCast((try self.setPath(&.{ if (dir.path.len == 0) "/" else dir.path, "\x00" })).ptr);
+		var path_buf: [std.fs.max_path_bytes + 1]u8 = undefined;
+		const z = std.fmt.bufPrintSentinel(&path_buf, "{s}", .{if (dir.path.len == 0) "/" else dir.path}, 0) catch return listing;
 		const record = if (self.old != null and dir.old != none) self.old.?.dirOf(dir.old) else null;
 		listing.mtime = if (record != null) mtimeOf(z) else 0;
 		if (listing.mtime < 0) return listing;
-		if (record != null and record.?.partial == 0 and record.?.mtime == listing.mtime) {
+		const reused = record != null and record.?.partial == 0 and record.?.mtime == listing.mtime;
+		if (reused) {
 			try self.reuse(record.?);
 		} else {
 			var entries = Entries.open(z) orelse return listing;
@@ -407,7 +405,7 @@ const Lister = struct {
 		listing.to = @intCast(self.children.items.len);
 		listing.ok = true;
 		const fresh = self.children.items[from..listing.to];
-		if (record == null or (record.?.partial == 0 and record.?.mtime == listing.mtime)) return listing;
+		if (record == null or reused) return listing;
 		var range = self.old.?.children(record.?.first);
 		var buf: [256]u8 = undefined;
 		var at: usize = 0;
@@ -430,11 +428,12 @@ const Lister = struct {
 
 	fn read(self: *Lister, dir: Dir, entries: *Entries) !void {
 		const from = self.children.items.len;
+		var path_buf: [std.fs.max_path_bytes + 256]u8 = undefined;
 		while (entries.next()) |entry| {
 			const name = nameOf(entry);
 			if (name.len == 0 or name.len > 255 or skipName(name)) continue;
-			if (name[0] == '.' and !(std.mem.eql(u8, name, ".config") and std.mem.eql(u8, dir.path, self.home))) continue;
-			if (dir.depth <= 2 and skipPath(try self.setPath(&.{ dir.path, "/", name }))) continue;
+			if (hiddenPart(name, dir.path, self.home)) continue;
+			if (dir.depth <= 2 and skipPath(std.fmt.bufPrint(&path_buf, "{s}/{s}", .{ dir.path, name }) catch continue)) continue;
 			var is_dir = entry.type == linux.DT.DIR;
 			if (entry.type == linux.DT.UNKNOWN) {
 				var st: linux.Statx = undefined;
@@ -689,16 +688,13 @@ pub fn build(io: Io, allocator: Allocator, root: []const u8, home: []const u8, o
 		}
 	}.less);
 	const end = header.keys_at + keys.items.len * @sizeOf(index.Key);
-	try w.splatByteAll(0, (8 - end % 8) % 8);
-	header.dirs_at = end + (8 - end % 8) % 8;
+	const dir_pad = (8 - end % 8) % 8;
+	try w.splatByteAll(0, dir_pad);
+	header.dirs_at = end + dir_pad;
 	header.dirs = records.items.len;
 	for (records.items) |*record| {
 		if (record.up == none) continue;
-		record.up = @intCast(std.sort.lowerBound(index.DirRecord, records.items, record.up, struct {
-			fn order(target: u32, item: index.DirRecord) std.math.Order {
-				return std.math.order(target, item.id);
-			}
-		}.order));
+		record.up = @intCast(std.sort.lowerBound(index.DirRecord, records.items, record.up, index.dirOrder));
 	}
 	try w.writeAll(std.mem.sliceAsBytes(records.items));
 	header.dir_names_at = header.dirs_at + records.items.len * @sizeOf(index.DirRecord);
@@ -833,7 +829,7 @@ fn added(path: [:0]const u8, known: ?*const std.StringHashMapUnmanaged(void), ho
 	while (entries.next()) |entry| {
 		const name = nameOf(entry);
 		if (name.len == 0 or name.len > 255 or skipName(name)) continue;
-		if (name[0] == '.' and !(std.mem.eql(u8, name, ".config") and std.mem.eql(u8, path, home))) continue;
+		if (hiddenPart(name, path, home)) continue;
 		if (known) |names| if (names.contains(name)) continue;
 		const full = std.fmt.bufPrintSentinel(&buf, "{s}/{s}", .{ if (std.mem.eql(u8, path, "/")) "" else path, name }, 0) catch continue;
 		if (skipPath(full) or (guard.hasPrefix(home, full) and full.len < home.len)) continue;
@@ -938,6 +934,47 @@ fn touch(io: Io, root: []const u8, sub: []const u8, dir: bool) !void {
 	file.close(io);
 }
 
+const Fixture = struct {
+	tmp: std.testing.TmpDir,
+	root: [:0]u8,
+	index_path: []u8,
+
+	fn init() !Fixture {
+		const io = std.testing.io;
+		const allocator = std.testing.allocator;
+		var tmp = std.testing.tmpDir(.{});
+		errdefer tmp.cleanup();
+		const base = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+		defer allocator.free(base);
+		const root = try std.Io.Dir.cwd().realPathFileAlloc(io, base, allocator);
+		errdefer allocator.free(root);
+		const index_path = try std.fmt.allocPrint(allocator, "{s}.idx", .{root});
+		errdefer allocator.free(index_path);
+		return .{ .tmp = tmp, .root = root, .index_path = index_path };
+	}
+
+	fn deinit(self: *Fixture) void {
+		const io = std.testing.io;
+		const allocator = std.testing.allocator;
+		std.Io.Dir.cwd().deleteFile(io, self.index_path) catch {};
+		allocator.free(self.index_path);
+		allocator.free(self.root);
+		self.tmp.cleanup();
+	}
+
+	fn add(self: *Fixture, sub: []const u8, dir: bool) !void {
+		try touch(std.testing.io, self.root, sub, dir);
+	}
+
+	fn rebuild(self: *Fixture, home: []const u8, ms: i64) !void {
+		try build(std.testing.io, std.testing.allocator, self.root, home, self.index_path, ms);
+	}
+
+	fn load(self: *Fixture) !index.Index {
+		return index.load(std.testing.io, self.index_path);
+	}
+};
+
 test "skip rules cover build and cache folders below the root" {
 	const home = "/home/user";
 	for ([_][]const u8{
@@ -955,25 +992,17 @@ test "skip rules cover build and cache folders below the root" {
 }
 
 test "file index finds names by substring, ranks shallow first, skips hidden, keeps dirs and paths" {
-	const io = std.testing.io;
 	const allocator = std.testing.allocator;
-	var tmp = std.testing.tmpDir(.{});
-	defer tmp.cleanup();
-	const base = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
-	defer allocator.free(base);
-	const root = try std.Io.Dir.cwd().realPathFileAlloc(io, base, allocator);
-	defer allocator.free(root);
+	var fx = try Fixture.init();
+	defer fx.deinit();
 
-	for ([_][]const u8{ "Docs/deep/more", "node_modules/pkg", "Photos", ".secret", "many" }) |sub| try touch(io, root, sub, true);
-	for ([_][]const u8{ "Report.pdf", "Docs/deep/more/old-report.txt", "node_modules/pkg/report.js", "Photos/cat.png", ".secret/report.key", ".hidden-report" }) |sub| try touch(io, root, sub, false);
+	for ([_][]const u8{ "Docs/deep/more", "node_modules/pkg", "Photos", ".secret", "many" }) |sub| try fx.add(sub, true);
+	for ([_][]const u8{ "Report.pdf", "Docs/deep/more/old-report.txt", "node_modules/pkg/report.js", "Photos/cat.png", ".secret/report.key", ".hidden-report" }) |sub| try fx.add(sub, false);
 	var name_buf: [32]u8 = undefined;
-	for (0..300) |i| try touch(io, root, try std.fmt.bufPrint(&name_buf, "many/file-{d}.txt", .{i}), false);
+	for (0..300) |i| try fx.add(try std.fmt.bufPrint(&name_buf, "many/file-{d}.txt", .{i}), false);
 
-	const index_path = try std.fmt.allocPrint(allocator, "{s}.idx", .{root});
-	defer allocator.free(index_path);
-	defer std.Io.Dir.cwd().deleteFile(io, index_path) catch {};
-	try build(io, allocator, root, root, index_path, 42);
-	var built = try index.load(io, index_path);
+	try fx.rebuild(fx.root, 42);
+	var built = try fx.load();
 	defer built.deinit();
 	try std.testing.expectEqual(@as(i64, 42), built.built_ms);
 
@@ -983,7 +1012,7 @@ test "file index finds names by substring, ranks shallow first, skips hidden, ke
 	try std.testing.expectEqual(@as(usize, 2), built.search("report", &hits));
 	try std.testing.expectEqualStrings("Report.pdf", built.item(hits[0], &buf).name);
 	try std.testing.expectEqualStrings("old-report.txt", built.item(hits[1], &buf).name);
-	const full = try std.fmt.allocPrint(allocator, "{s}/Docs/deep/more/old-report.txt", .{root});
+	const full = try std.fmt.allocPrint(allocator, "{s}/Docs/deep/more/old-report.txt", .{fx.root});
 	defer allocator.free(full);
 	try std.testing.expectEqualStrings(full, built.path(&buffer, hits[1]));
 
@@ -999,10 +1028,10 @@ test "file index finds names by substring, ranks shallow first, skips hidden, ke
 	try std.testing.expectEqual(@as(usize, 1), built.search("file-277.t", &hits));
 	try std.testing.expectEqualStrings("file-277.txt", built.item(hits[0], &buf).name);
 
-	const docs = try std.fmt.allocPrint(allocator, "{s}/Docs", .{root});
+	const docs = try std.fmt.allocPrint(allocator, "{s}/Docs", .{fx.root});
 	defer allocator.free(docs);
-	try build(io, allocator, root, docs, index_path, 43);
-	var homed = try index.load(io, index_path);
+	try fx.rebuild(docs, 43);
+	var homed = try fx.load();
 	defer homed.deinit();
 	try std.testing.expectEqual(built.count, homed.count);
 	try std.testing.expectEqual(@as(usize, 1), homed.search("docs", &hits));
@@ -1025,40 +1054,32 @@ test "mounts on another device are blocked, the root and home devices are kept" 
 }
 
 test "a rebuild reuses unchanged folders and picks up changed ones" {
-	const io = std.testing.io;
 	const allocator = std.testing.allocator;
-	var tmp = std.testing.tmpDir(.{});
-	defer tmp.cleanup();
-	const base = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
-	defer allocator.free(base);
-	const root = try std.Io.Dir.cwd().realPathFileAlloc(io, base, allocator);
-	defer allocator.free(root);
-	const index_path = try std.fmt.allocPrint(allocator, "{s}.idx", .{root});
-	defer allocator.free(index_path);
-	defer std.Io.Dir.cwd().deleteFile(io, index_path) catch {};
+	var fx = try Fixture.init();
+	defer fx.deinit();
 
-	for ([_][]const u8{ "a/b/c", "z" }) |sub| try touch(io, root, sub, true);
-	for ([_][]const u8{ "a/old.txt", "a/b/keep.txt", "a/b/c/deep.txt", "z/zed.txt" }) |sub| try touch(io, root, sub, false);
-	try build(io, allocator, root, root, index_path, 1);
-	try build(io, allocator, root, root, index_path, 2);
+	for ([_][]const u8{ "a/b/c", "z" }) |sub| try fx.add(sub, true);
+	for ([_][]const u8{ "a/old.txt", "a/b/keep.txt", "a/b/c/deep.txt", "z/zed.txt" }) |sub| try fx.add(sub, false);
+	try fx.rebuild(fx.root, 1);
+	try fx.rebuild(fx.root, 2);
 	var hits: [8]u32 = undefined;
 	var buffer: [4096]u8 = undefined;
 	{
-		var same = try index.load(io, index_path);
+		var same = try fx.load();
 		defer same.deinit();
 		try std.testing.expectEqual(@as(usize, 1), same.search("deep", &hits));
 		try std.testing.expect(std.mem.endsWith(u8, same.path(&buffer, hits[0]), "/a/b/c/deep.txt"));
 		try std.testing.expect(same.dirs.len >= 4);
 	}
 
-	try touch(io, root, "a/b/new-file.txt", false);
-	try touch(io, root, "z/fresh-dir", true);
-	const gone = try std.fmt.allocPrint(allocator, "{s}/a/old.txt", .{root});
+	try fx.add("a/b/new-file.txt", false);
+	try fx.add("z/fresh-dir", true);
+	const gone = try std.fmt.allocPrint(allocator, "{s}/a/old.txt", .{fx.root});
 	defer allocator.free(gone);
-	try std.Io.Dir.cwd().deleteFile(io, gone);
-	try build(io, allocator, root, root, index_path, 3);
+	try std.Io.Dir.cwd().deleteFile(std.testing.io, gone);
+	try fx.rebuild(fx.root, 3);
 
-	var changed = try index.load(io, index_path);
+	var changed = try fx.load();
 	defer changed.deinit();
 	try std.testing.expectEqual(@as(usize, 1), changed.search("new-file", &hits));
 	try std.testing.expect(std.mem.endsWith(u8, changed.path(&buffer, hits[0]), "/a/b/new-file.txt"));
@@ -1070,32 +1091,24 @@ test "a rebuild reuses unchanged folders and picks up changed ones" {
 }
 
 test "reusing an empty folder after the last index entry stays in bounds" {
-	const io = std.testing.io;
 	const allocator = std.testing.allocator;
-	var tmp = std.testing.tmpDir(.{});
-	defer tmp.cleanup();
-	const base = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
-	defer allocator.free(base);
-	const root = try std.Io.Dir.cwd().realPathFileAlloc(io, base, allocator);
-	defer allocator.free(root);
-	const index_path = try std.fmt.allocPrint(allocator, "{s}.idx", .{root});
-	defer allocator.free(index_path);
-	defer std.Io.Dir.cwd().deleteFile(io, index_path) catch {};
+	var fx = try Fixture.init();
+	defer fx.deinit();
 
 	for (0..62) |i| {
 		const name = try std.fmt.allocPrint(allocator, "f{d:0>2}.txt", .{i});
 		defer allocator.free(name);
-		try touch(io, root, name, false);
+		try fx.add(name, false);
 	}
-	try touch(io, root, "z", true);
-	try build(io, allocator, root, root, index_path, 1);
-	var first = try index.load(io, index_path);
+	try fx.add("z", true);
+	try fx.rebuild(fx.root, 1);
+	var first = try fx.load();
 	defer first.deinit();
 	try std.testing.expectEqual(@as(u32, 64), first.count);
 
-	try touch(io, root, "new.txt", false);
-	try build(io, allocator, root, root, index_path, 2);
-	var second = try index.load(io, index_path);
+	try fx.add("new.txt", false);
+	try fx.rebuild(fx.root, 2);
+	var second = try fx.load();
 	defer second.deinit();
 	var hits: [8]u32 = undefined;
 	var buffer: [4096]u8 = undefined;
@@ -1116,65 +1129,51 @@ const Collect = struct {
 		for (self.paths.items) |path| if (std.mem.endsWith(u8, path, suffix)) return true;
 		return false;
 	}
+
+	fn deinit(self: *Collect) void {
+		for (self.paths.items) |path| self.allocator.free(path);
+		self.paths.deinit(self.allocator);
+	}
 };
 
 test "the change scan reports only what the index does not have" {
-	const io = std.testing.io;
 	const allocator = std.testing.allocator;
-	var tmp = std.testing.tmpDir(.{});
-	defer tmp.cleanup();
-	const base = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
-	defer allocator.free(base);
-	const root = try std.Io.Dir.cwd().realPathFileAlloc(io, base, allocator);
-	defer allocator.free(root);
-	const index_path = try std.fmt.allocPrint(allocator, "{s}.idx", .{root});
-	defer allocator.free(index_path);
-	defer std.Io.Dir.cwd().deleteFile(io, index_path) catch {};
+	var fx = try Fixture.init();
+	defer fx.deinit();
 
-	for ([_][]const u8{ "a/b", "z" }) |sub| try touch(io, root, sub, true);
-	for ([_][]const u8{ "a/one.txt", "a/b/two.txt" }) |sub| try touch(io, root, sub, false);
-	try build(io, allocator, root, root, index_path, 1);
-	var built = try index.load(io, index_path);
+	for ([_][]const u8{ "a/b", "z" }) |sub| try fx.add(sub, true);
+	for ([_][]const u8{ "a/one.txt", "a/b/two.txt" }) |sub| try fx.add(sub, false);
+	try fx.rebuild(fx.root, 1);
+	var built = try fx.load();
 	defer built.deinit();
 
 	var none_yet: Collect = .{ .allocator = allocator };
-	defer none_yet.paths.deinit(allocator);
-	try std.testing.expectEqual(@as(usize, 0), try changes(allocator, &built, root, &none_yet));
+	defer none_yet.deinit();
+	try std.testing.expectEqual(@as(usize, 0), try changes(allocator, &built, fx.root, &none_yet));
 	try std.testing.expectEqual(@as(usize, 0), none_yet.paths.items.len);
 
-	try touch(io, root, "a/b/three.txt", false);
-	try touch(io, root, "z/fresh/inner", true);
-	try touch(io, root, "z/fresh/inner/leaf.txt", false);
-	try touch(io, root, "z/.hidden-file", false);
+	try fx.add("a/b/three.txt", false);
+	try fx.add("z/fresh/inner", true);
+	try fx.add("z/fresh/inner/leaf.txt", false);
+	try fx.add("z/.hidden-file", false);
 	var seen: Collect = .{ .allocator = allocator };
-	defer {
-		for (seen.paths.items) |path| allocator.free(path);
-		seen.paths.deinit(allocator);
-	}
-	try std.testing.expectEqual(@as(usize, 2), try changes(allocator, &built, root, &seen));
+	defer seen.deinit();
+	try std.testing.expectEqual(@as(usize, 2), try changes(allocator, &built, fx.root, &seen));
 	try std.testing.expectEqual(@as(usize, 4), seen.paths.items.len);
 	for ([_][]const u8{ "/a/b/three.txt", "/z/fresh", "/z/fresh/inner", "/z/fresh/inner/leaf.txt" }) |suffix| try std.testing.expect(seen.has(suffix));
 }
 
 test "find walks the prewalked home path" {
-	const io = std.testing.io;
 	const allocator = std.testing.allocator;
-	var tmp = std.testing.tmpDir(.{});
-	defer tmp.cleanup();
-	const base = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
-	defer allocator.free(base);
-	const root = try std.Io.Dir.cwd().realPathFileAlloc(io, base, allocator);
-	defer allocator.free(root);
-	const index_path = try std.fmt.allocPrint(allocator, "{s}.idx", .{root});
-	defer allocator.free(index_path);
-	defer std.Io.Dir.cwd().deleteFile(io, index_path) catch {};
+	var fx = try Fixture.init();
+	defer fx.deinit();
 
-	try touch(io, root, "home/user/notes", true);
-	try touch(io, root, "home/user/notes/hello.txt", false);
-	const home = try std.fmt.allocPrint(allocator, "{s}/home/user", .{root});
+	try fx.add("home/user/notes", true);
+	try fx.add("home/user/notes/hello.txt", false);
+	const home = try std.fmt.allocPrint(allocator, "{s}/home/user", .{fx.root});
 	defer allocator.free(home);
-	try build(io, allocator, root, home, index_path, 1);
-	var built = try index.load(io, index_path);
+	try fx.rebuild(home, 1);
+	var built = try fx.load();
 	defer built.deinit();
 
 	try std.testing.expect(built.find("/home") != index.none);
@@ -1183,40 +1182,29 @@ test "find walks the prewalked home path" {
 }
 
 test "applying a reported folder adds what the index does not have" {
-	const io = std.testing.io;
 	const allocator = std.testing.allocator;
-	var tmp = std.testing.tmpDir(.{});
-	defer tmp.cleanup();
-	const base = try std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}", .{tmp.sub_path});
-	defer allocator.free(base);
-	const root = try std.Io.Dir.cwd().realPathFileAlloc(io, base, allocator);
-	defer allocator.free(root);
-	const index_path = try std.fmt.allocPrint(allocator, "{s}.idx", .{root});
-	defer allocator.free(index_path);
-	defer std.Io.Dir.cwd().deleteFile(io, index_path) catch {};
+	var fx = try Fixture.init();
+	defer fx.deinit();
 
-	try touch(io, root, "a/b", true);
-	try touch(io, root, "a/b/old.txt", false);
-	try build(io, allocator, root, root, index_path, 1);
-	var built = try index.load(io, index_path);
+	try fx.add("a/b", true);
+	try fx.add("a/b/old.txt", false);
+	try fx.rebuild(fx.root, 1);
+	var built = try fx.load();
 	defer built.deinit();
 
-	try touch(io, root, "a/b/new.txt", false);
-	try touch(io, root, ".hidden/secret.txt", true);
+	try fx.add("a/b/new.txt", false);
+	try fx.add(".hidden/secret.txt", true);
 	var seen: Collect = .{ .allocator = allocator };
-	defer {
-		for (seen.paths.items) |path| allocator.free(path);
-		seen.paths.deinit(allocator);
-	}
+	defer seen.deinit();
 	var buf: [std.fs.max_path_bytes]u8 = undefined;
-	try apply(allocator, &built, try std.fmt.bufPrint(&buf, "{s}/a/b", .{root}), root, &seen);
-	try apply(allocator, &built, try std.fmt.bufPrint(&buf, "{s}/.hidden", .{root}), root, &seen);
+	try apply(allocator, &built, try std.fmt.bufPrint(&buf, "{s}/a/b", .{fx.root}), fx.root, &seen);
+	try apply(allocator, &built, try std.fmt.bufPrint(&buf, "{s}/.hidden", .{fx.root}), fx.root, &seen);
 	try std.testing.expectEqual(@as(usize, 1), seen.paths.items.len);
 	try std.testing.expect(seen.has("/a/b/new.txt"));
 
-	try touch(io, root, "a/b/newdir", true);
-	try touch(io, root, "a/b/newdir/deep.txt", false);
-	try apply(allocator, &built, try std.fmt.bufPrint(&buf, "{s}/a/b/newdir", .{root}), root, &seen);
+	try fx.add("a/b/newdir", true);
+	try fx.add("a/b/newdir/deep.txt", false);
+	try apply(allocator, &built, try std.fmt.bufPrint(&buf, "{s}/a/b/newdir", .{fx.root}), fx.root, &seen);
 	try std.testing.expect(seen.has("/a/b/newdir"));
 	try std.testing.expect(seen.has("/a/b/newdir/deep.txt"));
 }

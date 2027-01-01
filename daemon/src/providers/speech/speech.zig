@@ -193,8 +193,7 @@ pub const Speech = struct {
 			.final => |text| self.tellRemote(id, .done, text),
 			.failed => |why| self.tellRemote(id, .failed, why),
 			.ended => self.tellRemote(id, .off, ""),
-			.heard => {},
-			.changed => {},
+			.heard, .changed => {},
 		}
 	}
 
@@ -281,8 +280,7 @@ pub const Speech = struct {
 				self.set(&self.captions, "");
 				self.set(&self.failure, why);
 			},
-			.heard => {},
-			.changed => {},
+			.heard, .changed => {},
 		}
 		self.hub.publishOne("speech");
 	}
@@ -294,14 +292,13 @@ pub const Speech = struct {
 
 fn tail(text: []const u8, limit: usize) []const u8 {
 	if (text.len <= limit) return text;
-	const from = std.mem.indexOfScalarPos(u8, text, text.len - limit, ' ') orelse return text[text.len - limit ..];
+	const from = std.mem.findScalarPos(u8, text, text.len - limit, ' ') orelse return text[text.len - limit ..];
 	return text[from + 1 ..];
 }
 
 const Wait = struct {
 	allocator: Allocator,
 	io: Io,
-	mutex: Io.Mutex = .init,
 	done: std.atomic.Value(bool) = .init(false),
 	words: []const u8 = "",
 	failure: ?anyerror = null,
@@ -312,7 +309,7 @@ const Wait = struct {
 			.partial, .changed => return,
 			.final => |words| self.words = self.allocator.dupe(u8, words) catch "",
 			.ended => self.failure = error.Cancelled,
-			.failed => |why| self.failure = if (std.mem.indexOf(u8, why, "exist") != null) error.NoFile else if (std.mem.indexOf(u8, why, "ffmpeg") != null) error.NoDecoder else if (std.mem.indexOf(u8, why, "microphone") != null) error.NoMicrophone else error.SpeechFailed,
+			.failed => |why| self.failure = if (std.mem.find(u8, why, "exist") != null) error.NoFile else if (std.mem.find(u8, why, "ffmpeg") != null) error.NoDecoder else if (std.mem.find(u8, why, "microphone") != null) error.NoMicrophone else error.SpeechFailed,
 			.heard => {},
 		}
 		self.done.store(true, .release);

@@ -22,9 +22,8 @@ pub const OpenHow = extern struct {
 };
 
 pub fn openat2(dirfd: i32, path: []const u8, flags: u32, mode: u32, resolve: u64) !i32 {
-	const z = try std.heap.smp_allocator.allocSentinel(u8, path.len, 0);
+	const z = try std.heap.smp_allocator.dupeSentinel(u8, path, 0);
 	defer std.heap.smp_allocator.free(z);
-	@memcpy(z, path);
 
 	var how: OpenHow = .{ .flags = flags, .mode = mode, .resolve = resolve };
 	const result = linux.syscall4(.openat2, @as(u32, @bitCast(dirfd)), @intFromPtr(z.ptr), @intFromPtr(&how), @sizeOf(OpenHow));
@@ -85,9 +84,14 @@ pub const Guard = struct {
 		allocator.free(self.mounts);
 	}
 
-	pub fn isProtected(self: *const Guard, path: []const u8, root: []const u8) bool {
+	fn blocked(self: *const Guard, path: []const u8) bool {
 		if (isSystem(path)) return true;
 		for (self.extra) |entry| if (hasPrefix(path, entry)) return true;
+		return false;
+	}
+
+	pub fn isProtected(self: *const Guard, path: []const u8, root: []const u8) bool {
+		if (self.blocked(path)) return true;
 
 		for (self.mounts) |mount| {
 			if (std.mem.eql(u8, mount, root)) continue;
@@ -108,9 +112,7 @@ pub const Guard = struct {
 	}
 
 	pub fn isRemoveProtected(self: *const Guard, path: []const u8) bool {
-		if (isSystem(path)) return true;
-		for (self.extra) |entry| if (hasPrefix(path, entry)) return true;
-		return false;
+		return self.blocked(path);
 	}
 
 	pub fn mountRoot(self: *const Guard, path: []const u8) []const u8 {
@@ -139,17 +141,8 @@ pub fn mountPoints(allocator: Allocator, io: Io) ![][]u8 {
 		if (line.len == 0) continue;
 
 		var fields = std.mem.tokenizeAny(u8, line, " \t");
-		var index: usize = 0;
-		var raw: []const u8 = "";
-
-		while (fields.next()) |field| : (index += 1) {
-			if (index == 4) {
-				raw = field;
-				break;
-			}
-		}
-
-		if (raw.len == 0) continue;
+		for (0..4) |_| _ = fields.next();
+		const raw = fields.next() orelse continue;
 		try out.append(allocator, try unescape(allocator, raw));
 	}
 
@@ -181,11 +174,11 @@ pub fn unescape(allocator: Allocator, raw: []const u8) ![]u8 {
 }
 
 pub fn fsdSocket() []const u8 {
-	if (std.c.getenv("YUDAE_FSD_SOCKET")) |value| {
+	if (std.c.getenv("DOME_FSD_SOCKET")) |value| {
 		const text = std.mem.span(value);
 		if (text.len > 0) return text;
 	}
-	return "/run/yudae/fsd.sock";
+	return "/run/dome/fsd.sock";
 }
 
 pub fn openRoot(path: []const u8) !i32 {
@@ -219,9 +212,8 @@ pub fn removeTree(path: []const u8, guard: *const Guard, root: []const u8) !void
 }
 
 fn removeEntry(parent_fd: i32, name: []const u8) !void {
-	const z = try std.heap.smp_allocator.allocSentinel(u8, name.len, 0);
+	const z = try std.heap.smp_allocator.dupeSentinel(u8, name, 0);
 	defer std.heap.smp_allocator.free(z);
-	@memcpy(z, name);
 
 	var st: linux.Statx = undefined;
 	const checked = linux.statx(parent_fd, z.ptr, linux.AT.SYMLINK_NOFOLLOW, linux.STATX.BASIC_STATS, &st);
@@ -335,14 +327,9 @@ test "protected paths and symlink escapes refuse removal" {
 
 	try std.testing.expectError(error.Protected, removeTree(secret, &guard, root));
 	try std.testing.expectError(error.Denied, removeTree(escape, &guard, root));
-	try std.testing.expect(testExists(io, secret_file));
-	try std.testing.expect(testExists(io, outside_file));
+	try std.testing.expect(proc.exists(io, secret_file));
+	try std.testing.expect(proc.exists(io, outside_file));
 
 	try removeTree(link, &guard, root);
-	try std.testing.expect(testExists(io, outside_file));
-}
-
-fn testExists(io: Io, path: []const u8) bool {
-	_ = std.Io.Dir.cwd().statFile(io, path, .{}) catch return false;
-	return true;
+	try std.testing.expect(proc.exists(io, outside_file));
 }

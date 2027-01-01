@@ -78,7 +78,7 @@ impl Stroke {
 pub enum Seat { Middle, Down(f32), At(f32, f32) }
 
 pub(crate) mod grip {
-    use crate::{act::{Held, Spot}, glide, part::el, theme};
+    use crate::{act::{Held, Spot}, glide, part::el, theme::whole};
     use rune::{Drag, El, Phase, Tx};
     use std::{cell::Cell, rc::Rc};
 
@@ -92,8 +92,7 @@ pub(crate) mod grip {
     impl Grip {
         pub(crate) fn of(open: bool) -> Rc<Self> {
             let grip = glide::kept("grip", Self::default);
-            if open && !grip.open.replace(open) { grip.at.set(None) }
-            grip.open.set(open);
+            if grip.open.replace(open) != open && open { grip.at.set(None) }
             grip
         }
         pub(crate) fn cover<S: 'static>(self: &Rc<Self>, spot: &Spot, now: (f32, f32), size: (f32, f32)) -> Option<El> {
@@ -112,7 +111,7 @@ pub(crate) mod grip {
         }
     }
 
-    pub(crate) fn inside(v: f32, room: f32) -> f32 { let s = theme::scale(); (v.min(room).max(0.0) * s).round() / s }
+    pub(crate) fn inside(v: f32, room: f32) -> f32 { whole(v.min(room).max(0.0)) }
 }
 
 impl<S> Popup<S> {
@@ -243,12 +242,12 @@ impl<S> Set<S> {
     }
     pub(crate) fn popup(&self, name: &str) -> Option<&'static Popup<S>> { self.popups.iter().find(|p| p.name == name).copied() }
     pub(crate) fn overlay(&self, name: &str) -> Option<&'static Overlay<S>> { self.overlays.iter().find(|o| o.name == name).copied() }
-    pub(crate) fn keys(&self, name: &str) -> Option<Keys<S>> { self.popup(name).map(|p| p.keys).or_else(|| self.overlay(name).map(|o| o.keys)).or_else(|| self.locks(name).map(|l| l.keys)).flatten() }
+    pub(crate) fn keys(&self, name: &str) -> Option<Keys<S>> { self.popup(name).and_then(|p| p.keys).or_else(|| self.overlay(name).and_then(|o| o.keys)).or_else(|| self.locks(name).and_then(|l| l.keys)) }
     pub(crate) fn locks(&self, name: &str) -> Option<&'static Lock<S>> { self.lock.filter(|l| l.name == name) }
     pub(crate) fn stays(&self, name: &str) -> bool { self.locks(name).is_some() || self.overlay(name).is_some_and(|o| o.stays) }
-    pub(crate) fn stir(&self, name: &str) -> Option<Stirred<S>> { self.locks(name).map(|l| l.stir).or_else(|| self.overlay(name).map(|o| o.stir)).flatten() }
-    pub(crate) fn shown(&self, name: &str) -> Option<Turned<S>> { self.popup(name).map(|p| p.shown).or_else(|| self.overlay(name).map(|o| o.shown)).flatten() }
-    pub(crate) fn shift(&self, name: &str) -> Option<Turned<S>> { self.popup(name).map(|p| p.shift).or_else(|| self.overlay(name).map(|o| o.shift)).flatten() }
+    pub(crate) fn stir(&self, name: &str) -> Option<Stirred<S>> { self.locks(name).and_then(|l| l.stir).or_else(|| self.overlay(name).and_then(|o| o.stir)) }
+    pub(crate) fn shown(&self, name: &str) -> Option<Turned<S>> { self.popup(name).and_then(|p| p.shown).or_else(|| self.overlay(name).and_then(|o| o.shown)) }
+    pub(crate) fn shift(&self, name: &str) -> Option<Turned<S>> { self.popup(name).and_then(|p| p.shift).or_else(|| self.overlay(name).and_then(|o| o.shift)) }
     pub(crate) fn lifted(&self, name: &str) -> Option<Turned<S>> { self.overlay(name)?.lifted }
     pub(crate) fn seat(&self, name: &str, s: &S) -> Seat { self.overlay(name).and_then(|o| o.seat).map_or(Seat::Middle, |f| f(s)) }
     pub(crate) fn holds(&self, name: &str, s: &S, at: &Screen) -> bool { self.overlay(name).and_then(|o| o.holds).is_some_and(|f| f(s, at)) }
@@ -261,10 +260,7 @@ impl<S> Set<S> {
     pub(crate) fn side(&self, b: &Bar<S>) -> Side { self.sides.borrow().get(b.name).copied().unwrap_or(b.side) }
     pub(crate) fn turn(&self, s: &S) { for b in &self.bars { if let Some(f) = b.side_by { self.sides.borrow_mut().insert(b.name, f(s)); } } }
     pub(crate) fn names(&self) -> Vec<&'static str> { self.popups.iter().map(|p| p.name).chain(self.overlays.iter().map(|o| o.name)).chain(self.lock.map(|l| l.name)).collect() }
-    pub(crate) fn known(&self, name: &str) -> Option<Ask> {
-        let floats = self.popups.iter().map(|p| p.name).chain(self.overlays.iter().map(|o| o.name)).find(|n| *n == name);
-        floats.map(Ask::Toggle).or_else(|| self.lock.filter(|l| l.name == name).map(|_| Ask::Lock))
-    }
+    pub(crate) fn known(&self, name: &str) -> Option<Ask> { self.popup(name).map(|p| Ask::Toggle(p.name)).or_else(|| self.overlay(name).map(|o| Ask::Toggle(o.name))).or_else(|| self.locks(name).map(|_| Ask::Lock)) }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -278,18 +274,15 @@ impl Away { pub(crate) fn at_once(self) -> Self { Self { jumps: true, ..self } }
 pub(crate) type Spare = [f32; 4];
 
 pub(crate) fn spare(framed: bool, under: Option<(Side, Space)>) -> Spare {
-    let mut all = [bleed(framed); 4];
+    let mut all = [if framed { let (y, blur, _) = shadow::POPUP.drop(); (y.abs() + 1.5 * blur).ceil() } else { 0.0 }; 4];
     if let Some((side, gap)) = under { let i = match side { Side::Left => 0, Side::Top => 1, Side::Right => 2, Side::Bottom => 3 }; all[i] = all[i].min(gap.px()) }
     all
 }
 
-fn bleed(framed: bool) -> f32 { if framed { let (y, blur, _) = shadow::POPUP.drop(); (y.abs() + 1.5 * blur).ceil() } else { 0.0 } }
-
 impl Body {
     pub(crate) fn lasts(self) -> f32 {
         match self {
-            Body::Float { motion, .. } => motion.spring().duration,
-            Body::Seated { motion, .. } => motion.spring().duration,
+            Body::Float { motion, .. } | Body::Seated { motion, .. } => motion.spring().duration,
             Body::Full { motion, veil, .. } => motion.spring().duration.max(veil.map_or(0.0, |(_, m)| m.spring().duration)),
             Body::Plain | Body::Lock => 0.0,
         }

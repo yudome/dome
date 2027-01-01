@@ -11,6 +11,16 @@ const put = codec.put;
 
 const Mapped = []align(std.heap.page_size_min) const u8;
 
+fn lowerBound(count: usize, target: u64, context: anytype, comptime at: fn (@TypeOf(context), usize) u64) usize {
+	var low: usize = 0;
+	var high = count;
+	while (low < high) {
+		const middle = low + (high - low) / 2;
+		if (at(context, middle) < target) low = middle + 1 else high = middle;
+	}
+	return low;
+}
+
 pub fn map(io: Io, dir: Io.Dir, name: []const u8) !Mapped {
 	var file = try dir.openFile(io, name, .{});
 	defer file.close(io);
@@ -137,13 +147,8 @@ pub const Segment = struct {
 	}
 
 	pub fn find(self: Segment, id: u64) ?usize {
-		var low: usize = 0;
-		var high: usize = self.count;
-		while (low < high) {
-			const middle = low + (high - low) / 2;
-			if (self.idAt(middle) < id) low = middle + 1 else high = middle;
-		}
-		return if (low < self.count and self.idAt(low) == id) low else null;
+		const index = lowerBound(self.count, id, self, Segment.idAt);
+		return if (index < self.count and self.idAt(index) == id) index else null;
 	}
 };
 
@@ -275,16 +280,15 @@ pub const Index = struct {
 		}
 	};
 
+	fn keyAt(self: Index, ordinal: usize) u64 {
+		return get(u64, self.mapped, header_len + @as(usize, self.count) * 8 + ordinal * row);
+	}
+
 	pub fn find(self: Index, key: u64) Postings {
-		const start = header_len + @as(usize, self.count) * 8;
-		var low: usize = 0;
-		var high: usize = self.keys;
-		while (low < high) {
-			const middle = low + (high - low) / 2;
-			if (get(u64, self.mapped, start + middle * row) < key) low = middle + 1 else high = middle;
-		}
-		if (low == self.keys or get(u64, self.mapped, start + low * row) != key) return .{ .bytes = &.{} };
-		const from = self.postings + @as(usize, get(u32, self.mapped, start + low * row + 8)) * 4;
-		return .{ .bytes = self.mapped[from..][0 .. @as(usize, get(u32, self.mapped, start + low * row + 12)) * 4] };
+		const at = lowerBound(self.keys, key, self, Index.keyAt);
+		if (at == self.keys or self.keyAt(at) != key) return .{ .bytes = &.{} };
+		const entry = header_len + @as(usize, self.count) * 8 + at * row;
+		const from = self.postings + @as(usize, get(u32, self.mapped, entry + 8)) * 4;
+		return .{ .bytes = self.mapped[from..][0 .. @as(usize, get(u32, self.mapped, entry + 12)) * 4] };
 	}
 };

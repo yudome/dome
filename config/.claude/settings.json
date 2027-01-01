@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "d=\"${XDG_RUNTIME_DIR:-/tmp}/yudae-claude\"; mkdir -p \"$d\"; echo working > \"$d/$(jq -r .session_id)\""
+            "command": "d=\"${XDG_RUNTIME_DIR:-/tmp}/dome-claude\"; mkdir -p \"$d\"; echo working > \"$d/$(jq -r .session_id)\""
           }
         ]
       }
@@ -15,7 +15,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "d=\"${XDG_RUNTIME_DIR:-/tmp}/yudae-claude\"; mkdir -p \"$d\"; echo working > \"$d/$(jq -r .session_id)\""
+            "command": "d=\"${XDG_RUNTIME_DIR:-/tmp}/dome-claude\"; mkdir -p \"$d\"; echo working > \"$d/$(jq -r .session_id)\""
           }
         ]
       }
@@ -25,7 +25,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "d=\"${XDG_RUNTIME_DIR:-/tmp}/yudae-claude\"; mkdir -p \"$d\"; echo blocked > \"$d/$(jq -r .session_id)\""
+            "command": "d=\"${XDG_RUNTIME_DIR:-/tmp}/dome-claude\"; mkdir -p \"$d\"; echo blocked > \"$d/$(jq -r .session_id)\""
           }
         ],
         "matcher": "permission_prompt"
@@ -36,7 +36,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "d=\"${XDG_RUNTIME_DIR:-/tmp}/yudae-claude\"; mkdir -p \"$d\"; echo idle > \"$d/$(jq -r .session_id)\""
+            "command": "d=\"${XDG_RUNTIME_DIR:-/tmp}/dome-claude\"; mkdir -p \"$d\"; echo idle > \"$d/$(jq -r .session_id)\""
           }
         ]
       }

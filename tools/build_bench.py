@@ -23,7 +23,7 @@ EDITS = {
     "rust-agent": ("daemon/agent/crates/client/src/lib.rs", "const _PROBE_{}: u8 = 1;", "//daemon/agent/crates/client:client"),
     "c-file": ("daemon/src/c/loud.c", "static int probe_{} __attribute__((unused));", "//:daemon"),
     "c-header": ("daemon/src/c/loud.h", "struct probe_{};", "//:daemon"),
-    "generated": ("daemon/src/c/clockshim.c", "static int probe_{} __attribute__((unused));", "//tools:yudae-clock.so"),
+    "generated": ("daemon/src/c/clockshim.c", "static int probe_{} __attribute__((unused));", "//tools:dome-clock.so"),
 }
 INFRA = ("buck2d", "(buck2-forkserver)", "/usr/bin/nativelink", "/bin/sh")
 
@@ -217,9 +217,7 @@ class Bench:
                 tool.build(1, FULL)
                 self.measure(tool, "no-change", rep, [(1, FULL)])
                 for name in EDITS:
-                    if name == "generated":
-                        tool.build(1, [EDITS[name][2]])
-                    if name == "rust-agent":
+                    if name in ("generated", "rust-agent"):
                         tool.build(1, [EDITS[name][2]])
                     self.measure(tool, f"edit {name}", rep, [(1, self.edit(tool, 1, name))])
                 time.sleep(5)

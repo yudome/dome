@@ -14,7 +14,7 @@ tokio.workspace = true
 zbus.workspace = true
 dome-core.workspace = true
 dome-eyes.workspace = true
-yudae-client.workspace = true
+dome-client.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

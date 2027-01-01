@@ -12,27 +12,27 @@
     },
     {
       "do": "wait",
-      "until":"exec:pgrep -x yudaemond >/dev/null && sleep 4 && /home/user/dotfiles/target/bin/daemon/yudaemond state >/dev/null",
+      "until":"exec:pgrep -x dome >/dev/null && sleep 4 && /home/user/dotfiles/target/bin/daemon/dome state >/dev/null",
       "timeout": 180000
     },
     {
       "do": "exec",
-      "cmd": "export XDG_RUNTIME_DIR=/run/user/1000; test ! -S /run/yudae/fsd.sock",
+      "cmd": "export XDG_RUNTIME_DIR=/run/user/1000; test ! -S /run/dome/fsd.sock",
       "code": 0
     },
     {
       "do": "exec",
-      "cmd": "export XDG_RUNTIME_DIR=/run/user/1000; /home/user/dotfiles/target/bin/daemon/yudaemond disk scan / >/dev/null || true",
+      "cmd": "export XDG_RUNTIME_DIR=/run/user/1000; /home/user/dotfiles/target/bin/daemon/dome disk scan / >/dev/null || true",
       "code": 0
     },
     {
       "do": "wait",
-      "until": "exec:sh -c 'export XDG_RUNTIME_DIR=/run/user/1000; /home/user/dotfiles/target/bin/daemon/yudaemond disk view --json > /tmp/disk-view.json; grep -q \"\\\"status\\\":\\\"failed\\\"\" /tmp/disk-view.json'",
+      "until": "exec:sh -c 'export XDG_RUNTIME_DIR=/run/user/1000; /home/user/dotfiles/target/bin/daemon/dome disk view --json > /tmp/disk-view.json; grep -q \"\\\"status\\\":\\\"failed\\\"\" /tmp/disk-view.json'",
       "timeout": 60000
     },
     {
       "do": "screenshot"
     }
   ],
-  "proof": "without yudae-fsd and without an agent a whole-disk scan fails and says so"
+  "proof": "without dome-fsd and without an agent a whole-disk scan fails and says so"
 }

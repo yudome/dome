@@ -25,8 +25,25 @@ const Hub = hubmod.Hub;
 const preview_px = 2560;
 const preview_quality = 90;
 
+const EntryOut = struct {
+	source: []const u8,
+	video: bool,
+	loop: ?bool = null,
+	still: ?f64 = null,
+	settleMs: ?i64 = null,
+	curve: ?f64 = null,
+	first: ?[]const u8 = null,
+	rest: ?[]const u8 = null,
+	grid: ?[]const u8 = null,
+	live: ?bool = null,
+};
+
+const UserOut = struct { name: []const u8, home: []const u8 };
+const SessionOut = struct { name: []const u8, exec: []const []const u8 };
+const ProfileOut = struct { lock: EntryOut, greeter: EntryOut, users: []const UserOut, sessions: []const SessionOut };
+
 /// Locks the shell on logind `Lock` and before sleep, and writes the wallpaper profile the lock
-/// screen and the greeter both read from `/var/tmp/yudae-lockscreen/<machine-id>/profile.json`.
+/// screen and the greeter both read from `/var/tmp/dome-lockscreen/<machine-id>/profile.json`.
 const verbs = [_][]const u8{ "suspend", "reboot", "poweroff" };
 
 pub const Lockscreen = struct {
@@ -193,7 +210,7 @@ pub const Lockscreen = struct {
 	fn marker(_: *Lockscreen, buffer: []u8, what: []const u8) ?[]const u8 {
 		const runtime = std.mem.span(std.c.getenv("XDG_RUNTIME_DIR") orelse "/tmp");
 		const instance = std.mem.span(std.c.getenv("HYPRLAND_INSTANCE_SIGNATURE") orelse "session");
-		return std.fmt.bufPrint(buffer, "{s}/yudae-{s}-{s}", .{ runtime, what, instance }) catch null;
+		return std.fmt.bufPrint(buffer, "{s}/dome-{s}-{s}", .{ runtime, what, instance }) catch null;
 	}
 
 	/// Only these verbs run, so a client cannot pass systemctl anything else.
@@ -284,7 +301,7 @@ pub const Lockscreen = struct {
 	}
 
 	fn cursorPosition(text: []const u8) ?[2][]const u8 {
-		const comma = std.mem.indexOfScalar(u8, text, ',') orelse return null;
+		const comma = std.mem.findScalar(u8, text, ',') orelse return null;
 		const x = std.mem.trim(u8, text[0..comma], " \r\n\t");
 		const y = std.mem.trim(u8, text[comma + 1 ..], " \r\n\t");
 		_ = std.fmt.parseInt(i32, x, 10) catch return null;
@@ -312,36 +329,28 @@ pub const Lockscreen = struct {
 
 		const dir = paths.profileDir(self.io, a);
 		if (!writable(self.io, a, dir)) {
-			std.debug.print("yudaemond: lockscreen profile has no writable folder\n", .{});
+			std.debug.print("dome: lockscreen profile has no writable folder\n", .{});
 			return;
 		}
 
 		var keep: std.ArrayListUnmanaged([]const u8) = .empty;
-		var out: Writer.Allocating = .init(a);
-		out.writer.writeAll("{\"lock\":") catch return;
-		self.describe(a, &out.writer, dir, lock_src, false, loop, &keep) catch |err| return report(err);
-		out.writer.writeAll(",\"greeter\":") catch return;
-		self.describe(a, &out.writer, dir, greeter_src, true, false, &keep) catch |err| return report(err);
-		out.writer.writeAll(",\"users\":") catch return;
-		writeUsers(&out.writer, proc.readFileOr(self.io, a, "/etc/passwd")) catch return;
-		out.writer.writeAll(",\"sessions\":") catch return;
-		self.writeSessions(a, &out.writer) catch return;
-		out.writer.writeAll("}") catch return;
+		const lock_out = self.describe(a, dir, lock_src, false, loop, &keep) catch |err| return report(err);
+		const greeter = self.describe(a, dir, greeter_src, true, false, &keep) catch |err| return report(err);
+		const users = writeUsers(a, proc.readFileOr(self.io, a, "/etc/passwd")) catch return;
+		const sessions = self.writeSessions(a) catch return;
+		const body = encode(a, ProfileOut{ .lock = lock_out, .greeter = greeter, .users = users, .sessions = sessions }) catch return;
 
 		if (self.generation.load(.monotonic) != generation) return;
 		const file = std.fmt.allocPrint(a, "{s}/profile.json", .{dir}) catch return;
-		proc.writeFileAtomic(self.io, self.allocator, file, out.written()) catch return;
+		proc.writeFileAtomic(self.io, self.allocator, file, body) catch return;
 		self.prune(a, dir, keep.items);
-		self.publishProfile(out.written());
-		std.debug.print("yudaemond: lockscreen profile {s}\n", .{file});
+		self.publishProfile(body);
+		std.debug.print("dome: lockscreen profile {s}\n", .{file});
 	}
 
-	fn describe(self: *Lockscreen, a: Allocator, w: *Writer, dir: []const u8, src: []const u8, copy: bool, loop: bool, keep: *std.ArrayListUnmanaged([]const u8)) !void {
-		if (std.mem.eql(u8, src, grid_source)) return self.describeGrid(a, w, dir, !copy, keep);
-		const stat = std.Io.Dir.cwd().statFile(self.io, src, .{}) catch {
-			try w.writeAll("{\"source\":\"\",\"video\":false}");
-			return;
-		};
+	fn describe(self: *Lockscreen, a: Allocator, dir: []const u8, src: []const u8, copy: bool, loop: bool, keep: *std.ArrayListUnmanaged([]const u8)) !EntryOut {
+		if (std.mem.eql(u8, src, grid_source)) return self.describeGrid(a, dir, !copy, keep);
+		const stat = std.Io.Dir.cwd().statFile(self.io, src, .{}) catch return .{ .source = "", .video = false };
 		const video = image.isVideo(src);
 		var entry: stills.Entry = .{};
 		if (video) {
@@ -379,26 +388,18 @@ pub const Lockscreen = struct {
 			rest = try self.frame(a, dir, key, "still", src, still, keep);
 		}
 
-		try w.writeAll("{\"source\":");
-		try json.write(w, media);
-		try w.print(",\"video\":{},\"loop\":{},\"still\":{d},\"settleMs\":{d},\"curve\":{d},\"first\":", .{ video, video and loop, still, entry.settle_ms, entry.curve });
-		try json.write(w, first);
-		try w.writeAll(",\"rest\":");
-		try json.write(w, rest);
-		try w.writeAll("}");
+		return .{ .source = media, .video = video, .loop = video and loop, .still = still, .settleMs = entry.settle_ms, .curve = entry.curve, .first = first, .rest = rest };
 	}
 
 	/// The terminal wallpaper's latest grid, copied next to the profile: the lock streams it live
 	/// and uses the file until the stream connects; the greeter has no daemon and shows the file.
-	fn describeGrid(self: *Lockscreen, a: Allocator, w: *Writer, dir: []const u8, live: bool, keep: *std.ArrayListUnmanaged([]const u8)) !void {
-		const engine = self.terminal orelse return w.writeAll("{\"source\":\"\",\"video\":false}");
+	fn describeGrid(self: *Lockscreen, a: Allocator, dir: []const u8, live: bool, keep: *std.ArrayListUnmanaged([]const u8)) !EntryOut {
+		const engine = self.terminal orelse return .{ .source = "", .video = false };
 		const name = "grid.bin";
 		const path = try std.fmt.allocPrint(a, "{s}/{s}", .{ dir, name });
 		try keep.append(a, name);
 		if (engine.latest(a)) |bytes| proc.writeFileAtomic(self.io, a, path, bytes) catch {};
-		try w.writeAll("{\"source\":\"\",\"video\":false,\"grid\":");
-		try json.write(w, if (proc.exists(self.io, path)) path else "");
-		try w.print(",\"live\":{}}}", .{live});
+		return .{ .source = "", .video = false, .grid = if (proc.exists(self.io, path)) path else "", .live = live };
 	}
 
 	fn frame(self: *Lockscreen, a: Allocator, dir: []const u8, key: u64, what: []const u8, src: []const u8, t: f64, keep: *std.ArrayListUnmanaged([]const u8)) ![]const u8 {
@@ -412,9 +413,7 @@ pub const Lockscreen = struct {
 	}
 
 	/// Every wayland session entry in name order; the greeter puts its own Hyprland entry first.
-	fn writeSessions(self: *Lockscreen, a: Allocator, w: *Writer) !void {
-		try w.writeAll("[");
-		defer w.writeAll("]") catch {};
+	fn writeSessions(self: *Lockscreen, a: Allocator) ![]const SessionOut {
 		var dirs = std.mem.tokenizeScalar(u8, paths.dataDirs(self.io, a), ':');
 		var seen: std.StringHashMapUnmanaged([]const u8) = .empty;
 		var names: std.ArrayListUnmanaged([]const u8) = .empty;
@@ -431,18 +430,14 @@ pub const Lockscreen = struct {
 			}
 		}
 		sortmod.stable([]const u8, names.items, {}, lessText);
-		var first = true;
+		var out: std.ArrayListUnmanaged(SessionOut) = .empty;
 		for (names.items) |name| {
 			const body = proc.readFile(self.io, a, try std.fs.path.join(a, &.{ seen.get(name).?, name })) catch continue;
 			const session = desktopSession(body) orelse continue;
-			if (!first) try w.writeAll(",");
-			first = false;
-			try w.writeAll("{\"name\":");
-			try json.write(w, if (session.name.len > 0) session.name else name[0 .. name.len - ".desktop".len]);
-			try w.writeAll(",\"exec\":");
-			try writeExec(w, session.exec);
-			try w.writeAll("}");
+			const label = if (session.name.len > 0) session.name else name[0 .. name.len - ".desktop".len];
+			try out.append(a, .{ .name = label, .exec = try execArgs(a, session.exec) });
 		}
+		return out.toOwnedSlice(a);
 	}
 
 	fn prune(self: *Lockscreen, a: Allocator, dir: []const u8, keep: []const []const u8) void {
@@ -460,33 +455,30 @@ pub const Lockscreen = struct {
 
 const grid_source = "grid:";
 
+fn encode(a: Allocator, value: anytype) ![]u8 {
+	return std.fmt.allocPrint(a, "{f}", .{std.json.fmt(value, .{ .emit_null_optional_fields = false })});
+}
+
 const Session = struct { name: []const u8, exec: []const u8 };
 
 /// The greeter lists people who can log in: a regular uid and a shell that is not a refusal.
-fn writeUsers(w: *Writer, passwd: []const u8) !void {
-	try w.writeAll("[");
-	var first = true;
+fn writeUsers(a: Allocator, passwd: []const u8) ![]const UserOut {
+	var users: std.ArrayListUnmanaged(UserOut) = .empty;
 	var lines = std.mem.splitScalar(u8, passwd, '\n');
 	while (lines.next()) |line| {
-		var fields: [7][]const u8 = undefined;
 		var it = std.mem.splitScalar(u8, line, ':');
-		var count: usize = 0;
-		while (it.next()) |part| : (count += 1) {
-			if (count < 7) fields[count] = part;
-		}
-		if (count < 7) continue;
-		const uid = std.fmt.parseInt(u32, fields[2], 10) catch continue;
+		const name = it.next() orelse continue;
+		_ = it.next() orelse continue;
+		const uid = std.fmt.parseInt(u32, it.next() orelse continue, 10) catch continue;
+		_ = it.next() orelse continue;
+		_ = it.next() orelse continue;
+		const home = it.next() orelse continue;
+		const shell = it.next() orelse continue;
 		if (uid < 1000 or uid >= 65534) continue;
-		if (std.mem.indexOf(u8, fields[6], "nologin") != null or std.mem.endsWith(u8, fields[6], "false")) continue;
-		if (!first) try w.writeAll(",");
-		first = false;
-		try w.writeAll("{\"name\":");
-		try json.write(w, fields[0]);
-		try w.writeAll(",\"home\":");
-		try json.write(w, fields[5]);
-		try w.writeAll("}");
+		if (std.mem.find(u8, shell, "nologin") != null or std.mem.endsWith(u8, shell, "false")) continue;
+		try users.append(a, .{ .name = name, .home = home });
 	}
-	try w.writeAll("]");
+	return users.toOwnedSlice(a);
 }
 
 /// The first `Name=` and `Exec=` of a desktop entry; `%f`-style field codes are dropped later.
@@ -503,21 +495,18 @@ fn desktopSession(body: []const u8) ?Session {
 	return .{ .name = name, .exec = command };
 }
 
-fn writeExec(w: *Writer, command: []const u8) !void {
-	try w.writeAll("[");
-	var first = true;
+fn execArgs(a: Allocator, command: []const u8) ![]const []const u8 {
+	var out: std.ArrayListUnmanaged([]const u8) = .empty;
 	var parts = std.mem.tokenizeAny(u8, command, " \t");
 	while (parts.next()) |part| {
 		if (part[0] == '%') continue;
-		if (!first) try w.writeAll(",");
-		first = false;
-		try json.write(w, part);
+		try out.append(a, part);
 	}
-	try w.writeAll("]");
+	return out.toOwnedSlice(a);
 }
 
 fn report(err: anyerror) void {
-	std.debug.print("yudaemond: lockscreen profile failed: {s}\n", .{@errorName(err)});
+	std.debug.print("dome: lockscreen profile failed: {s}\n", .{@errorName(err)});
 }
 
 /// A read-only repo (a VM's share) sends the profile to `fallback_dir`, which the greeter reads too.
@@ -562,15 +551,13 @@ test "a terminal wallpaper gives the lock a live grid and the greeter its snapsh
 	var lock: Lockscreen = .{ .allocator = allocator, .io = io, .hub = &hub, .terminal = engine };
 	var keep: std.ArrayListUnmanaged([]const u8) = .empty;
 
-	var live: Writer.Allocating = .init(a);
-	try lock.describe(a, &live.writer, dir, grid_source, false, true, &keep);
+	const entry = try lock.describe(a, dir, grid_source, false, true, &keep);
 	const file = try std.fmt.allocPrint(a, "{s}/grid.bin", .{dir});
-	try std.testing.expectEqualStrings(try std.fmt.allocPrint(a, "{{\"source\":\"\",\"video\":false,\"grid\":\"{s}\",\"live\":true}}", .{file}), live.written());
+	try std.testing.expectEqualStrings(try std.fmt.allocPrint(a, "{{\"source\":\"\",\"video\":false,\"grid\":\"{s}\",\"live\":true}}", .{file}), try encode(a, entry));
 	try std.testing.expectEqualStrings("YGRD frame", try proc.readFile(io, a, file));
 
-	var still: Writer.Allocating = .init(a);
-	try lock.describe(a, &still.writer, dir, grid_source, true, false, &keep);
-	try std.testing.expect(std.mem.endsWith(u8, still.written(), "\"live\":false}"));
+	const greeter = try lock.describe(a, dir, grid_source, true, false, &keep);
+	try std.testing.expect(std.mem.endsWith(u8, try encode(a, greeter), "\"live\":false}"));
 	try std.testing.expectEqualStrings("grid.bin", keep.items[0]);
 }
 
@@ -620,18 +607,21 @@ test "the greeter lists regular users with a login shell" {
 		\\bo:x:1003:1003::/home/bo:/bin/bash
 		\\broken:x
 	;
-	var out: Writer.Allocating = .init(std.testing.allocator);
-	defer out.deinit();
-	try writeUsers(&out.writer, passwd);
-	try std.testing.expectEqualStrings("[{\"name\":\"ana\",\"home\":\"/home/ana\"},{\"name\":\"bo\",\"home\":\"/home/bo\"}]", out.written());
+	const users = try writeUsers(std.testing.allocator, passwd);
+	defer std.testing.allocator.free(users);
+	const out = try encode(std.testing.allocator, users);
+	defer std.testing.allocator.free(out);
+	try std.testing.expectEqualStrings("[{\"name\":\"ana\",\"home\":\"/home/ana\"},{\"name\":\"bo\",\"home\":\"/home/bo\"}]", out);
 }
 
 test "a wayland session entry gives its name and argv without field codes" {
 	const session = desktopSession("[Desktop Entry]\nName=Sway\nExec=sway --unsupported-gpu %U\nName=Other\n").?;
 	try std.testing.expectEqualStrings("Sway", session.name);
+	const argv = try execArgs(std.testing.allocator, session.exec);
+	defer std.testing.allocator.free(argv);
 	var out: Writer.Allocating = .init(std.testing.allocator);
 	defer out.deinit();
-	try writeExec(&out.writer, session.exec);
+	try out.writer.print("{f}", .{std.json.fmt(argv, .{})});
 	try std.testing.expectEqualStrings("[\"sway\",\"--unsupported-gpu\"]", out.written());
 	try std.testing.expect(desktopSession("Name=x\n") == null);
 }

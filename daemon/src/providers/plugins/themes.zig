@@ -2,7 +2,6 @@ const std = @import("std");
 const sortmod = @import("../../lib/sort.zig");
 const configmod = @import("../../lib/config/config.zig");
 const proc = @import("../../lib/sys/proc.zig");
-const manifest_mod = @import("../../lib/text/manifest.zig");
 const registry = @import("registry.zig");
 
 const Allocator = std.mem.Allocator;
@@ -35,33 +34,12 @@ fn themeBefore(_: void, a: ThemeRow, b: ThemeRow) bool {
 
 
 fn themeColor(cfg: configmod.Config, key: []const u8) []const u8 {
-	for (cfg.root.entries.items) |entry| {
-		const table = switch (entry.value) {
-			.table => |inner| inner,
-			else => continue,
-		};
-
-		for (table.entries.items) |item| {
-			if (!std.mem.eql(u8, item.key, key)) continue;
-			switch (item.value) {
-				.string => |value| return value,
-				else => {},
-			}
-		}
-	}
-
-	return "";
+	return switch (cfg.get(key) orelse return "") {
+		.string => |value| value,
+		else => "",
+	};
 }
 
-
-fn isTheme(io: Io, allocator: Allocator, arena: Allocator, repo: []const u8, data: []const u8, id: []const u8) bool {
-	const dir = registry.findDir(io, arena, repo, data, id) orelse return false;
-	const path = std.fmt.allocPrint(arena, "{s}/plugin.toml", .{dir}) catch return false;
-	const body = proc.readFile(io, allocator, path) catch return false;
-	defer allocator.free(body);
-	const manifest = manifest_mod.parseManifest(arena, id, body) catch return false;
-	return manifest.kind == .theme;
-}
 
 pub fn scan(io: Io, allocator: Allocator, arena: Allocator, repo: []const u8, data: []const u8, loaded: []const []const u8) []const ThemeRow {
 	var found: std.ArrayListUnmanaged(ThemeRow) = .empty;
@@ -78,9 +56,9 @@ pub fn scan(io: Io, allocator: Allocator, arena: Allocator, repo: []const u8, da
 			}
 
 			const id = arena.dupe(u8, entry.name) catch continue;
-			if (!isTheme(io, allocator, arena, repo, data, id)) continue;
-
-			const dir = registry.findDir(io, arena, repo, data, id) orelse continue;
+			const plugin = registry.readManifest(io, allocator, arena, repo, data, id) catch continue;
+			if (plugin.manifest.kind != .theme) continue;
+			const dir = plugin.dir;
 			const path = std.fmt.allocPrint(arena, "{s}/theme.toml", .{dir}) catch continue;
 			const body = proc.readFile(io, allocator, path) catch continue;
 			defer allocator.free(body);
@@ -92,10 +70,9 @@ pub fn scan(io: Io, allocator: Allocator, arena: Allocator, repo: []const u8, da
 				if (value.len > 0) accents.append(arena, value) catch {};
 			}
 
-			var active = false;
-			for (loaded) |other| {
-				if (std.mem.eql(u8, other, id)) active = true;
-			}
+			const active = for (loaded) |other| {
+				if (std.mem.eql(u8, other, id)) break true;
+			} else false;
 
 			found.append(arena, .{
 				.id = id,
@@ -111,10 +88,9 @@ pub fn scan(io: Io, allocator: Allocator, arena: Allocator, repo: []const u8, da
 
 	sortmod.stable(ThemeRow, found.items, {}, themeBefore);
 
-	var any = false;
-	for (found.items) |row| {
-		if (row.active) any = true;
-	}
+	const any = for (found.items) |row| {
+		if (row.active) break true;
+	} else false;
 	if (!any) {
 		for (found.items) |*row| {
 			if (std.mem.eql(u8, row.id, "gray")) row.active = true;
@@ -126,8 +102,7 @@ pub fn scan(io: Io, allocator: Allocator, arena: Allocator, repo: []const u8, da
 
 fn themeFile(io: Io, arena: Allocator, dir: []const u8, stem: []const u8) []const u8 {
 	for ([_][]const u8{ ".webp", ".jpg", ".jpeg", ".png" }) |suffix| {
-		const name = std.fmt.allocPrint(arena, "{s}{s}", .{ stem, suffix }) catch continue;
-		const path = std.fmt.allocPrint(arena, "{s}/{s}", .{ dir, name }) catch continue;
+		const path = std.fmt.allocPrint(arena, "{s}/{s}{s}", .{ dir, stem, suffix }) catch continue;
 		if (proc.exists(io, path)) return path;
 	}
 

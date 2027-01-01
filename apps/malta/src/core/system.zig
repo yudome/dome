@@ -53,6 +53,10 @@ pub fn staged(ctx: *const Ctx) !?mf.Manifest {
     return try apply.load(ctx, path);
 }
 
+pub fn desired(ctx: *const Ctx) !mf.Manifest {
+    return try staged(ctx) orelse apply.load(ctx, try manifestPath(ctx));
+}
+
 pub fn setStage(ctx: *const Ctx, m: ?mf.Manifest) !void {
     const path = try stagePath(ctx);
     const base = apply.load(ctx, try manifestPath(ctx)) catch mf.Manifest{};
@@ -134,28 +138,25 @@ pub fn parseRequest(arena: std.mem.Allocator, text: []const u8) !Request {
         .object => |o| o,
         else => return error.BadRequest,
     };
-    var req: Request = .{ .action = undefined };
-    var got: u8 = 0;
+    const Field = enum { action, base, candidate, plan };
+    var req: Request = .{ .action = .apply };
+    var action: ?Action = null;
     var it = obj.iterator();
     while (it.next()) |entry| {
         const key = entry.key_ptr.*;
         const value = entry.value_ptr.*;
-        if (std.mem.eql(u8, key, "action")) {
-            const name = switch (value) {
-                .string => |s| s,
+        switch (std.meta.stringToEnum(Field, key) orelse return error.BadRequest) {
+            .action => action = switch (value) {
+                .string => |s| std.meta.stringToEnum(Action, s) orelse return error.BadRequest,
                 else => return error.BadRequest,
-            };
-            req.action = std.meta.stringToEnum(Action, name) orelse return error.BadRequest;
-            got |= 1;
-        } else if (std.mem.eql(u8, key, "base")) {
-            req.base = mf.fromValue(arena, value) catch return error.BadRequest;
-        } else if (std.mem.eql(u8, key, "candidate")) {
-            req.candidate = mf.fromValue(arena, value) catch return error.BadRequest;
-        } else if (std.mem.eql(u8, key, "plan")) {
-            req.plan = std.json.parseFromValueLeaky(?Plan, arena, value, .{}) catch return error.BadRequest;
-        } else return error.BadRequest;
+            },
+            .base => req.base = mf.fromValue(arena, value) catch return error.BadRequest,
+            .candidate => req.candidate = mf.fromValue(arena, value) catch return error.BadRequest,
+            .plan => req.plan = std.json.parseFromValueLeaky(?Plan, arena, value, .{}) catch return error.BadRequest,
+        }
     }
-    if (got != 1 or req.plan != null and req.action != .apply) return error.BadRequest;
+    req.action = action orelse return error.BadRequest;
+    if (req.plan != null and req.action != .apply) return error.BadRequest;
     return req;
 }
 
@@ -182,8 +183,7 @@ const Pair = struct {
 };
 
 fn same(a: ?[]const u8, b: ?[]const u8) bool {
-    if (a == null or b == null) return a == null and b == null;
-    return std.mem.eql(u8, a.?, b.?);
+    return if (a) |x| if (b) |y| std.mem.eql(u8, x, y) else false else b == null;
 }
 
 fn switchTo(ctx: *const Ctx, dir: []const u8, old: Pair, manifest: ?[]const u8, plan: ?Plan) !u8 {

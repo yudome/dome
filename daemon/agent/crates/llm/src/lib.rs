@@ -27,21 +27,21 @@ pub enum Provider { OpenAI, Responses, ChatGpt, Anthropic, Gemini, OpenRouter, C
 pub enum Calls { Native, Json }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Profile { pub name: &'static str, pub adapter: AdapterKind, pub calls: Calls, pub reasoning: bool, pub parallel: bool, pub needs_key: bool, pub context: u32 }
+pub struct Profile { pub name: &'static str, pub adapter: AdapterKind, pub calls: Calls, pub reasoning: bool, pub needs_key: bool, pub context: u32 }
 
 impl Provider {
     pub fn profile(self) -> Profile {
-        let p = |name, adapter, reasoning, parallel, needs_key, context| Profile { name, adapter, calls: Calls::Native, reasoning, parallel, needs_key, context };
+        let p = |name, adapter, reasoning, needs_key, context| Profile { name, adapter, calls: Calls::Native, reasoning, needs_key, context };
         match self {
-            Provider::OpenAI => p("openai", AdapterKind::OpenAI, true, true, true, 128_000),
-            Provider::Responses => p("openai", AdapterKind::OpenAIResp, true, true, true, 128_000),
-            Provider::ChatGpt => p("chatgpt", AdapterKind::OpenAIResp, true, true, false, 272_000),
-            Provider::Anthropic => p("anthropic", AdapterKind::Anthropic, true, true, true, 200_000),
-            Provider::Gemini => p("gemini", AdapterKind::Gemini, true, true, true, 1_000_000),
-            Provider::OpenRouter => p("openrouter", AdapterKind::OpenRouter, true, true, true, 128_000),
-            Provider::Compatible => p("compatible", AdapterKind::OpenAI, true, true, false, 32_000),
-            Provider::OpenCode => Profile { calls: Calls::Json, ..p("opencode", AdapterKind::OpenAI, false, false, false, 128_000) },
-            Provider::Llama => p("llama", AdapterKind::OpenAI, false, false, false, 8_192),
+            Provider::OpenAI => p("openai", AdapterKind::OpenAI, true, true, 128_000),
+            Provider::Responses => p("openai", AdapterKind::OpenAIResp, true, true, 128_000),
+            Provider::ChatGpt => p("chatgpt", AdapterKind::OpenAIResp, true, false, 272_000),
+            Provider::Anthropic => p("anthropic", AdapterKind::Anthropic, true, true, 200_000),
+            Provider::Gemini => p("gemini", AdapterKind::Gemini, true, true, 1_000_000),
+            Provider::OpenRouter => p("openrouter", AdapterKind::OpenRouter, true, true, 128_000),
+            Provider::Compatible => p("compatible", AdapterKind::OpenAI, true, false, 32_000),
+            Provider::OpenCode => Profile { calls: Calls::Json, ..p("opencode", AdapterKind::OpenAI, false, false, 128_000) },
+            Provider::Llama => p("llama", AdapterKind::OpenAI, false, false, 8_192),
         }
     }
 }
@@ -84,6 +84,7 @@ impl Config {
             None => false,
         })
     }
+    pub fn ready(&self) -> bool { self.provider != Some(Provider::ChatGpt) || self.endpoint.is_some() || chatgpt::signed() }
 }
 
 pub struct Llm {
@@ -296,7 +297,7 @@ pub fn to_genai(sys: &str, hist: &[Msg], tools: &[Spec], by: &str) -> ChatReques
 impl Model for Llm {
     fn id(&self) -> String { self.id.clone() }
     fn local(&self) -> bool { self.local }
-    fn ready(&self) -> bool { self.cfg.provider != Some(Provider::ChatGpt) || self.cfg.endpoint.is_some() || chatgpt::signed() }
+    fn ready(&self) -> bool { self.cfg.ready() }
     fn context(&self) -> u32 { self.profile.context }
     fn loaded(&self) -> bool { self.client.try_lock().is_ok_and(|mut s| s.as_mut().and_then(|(_, s)| s.as_mut()).is_some_and(|s| s.alive())) }
     fn load(&self) -> BoxFuture<'_, Result<()>> { Box::pin(async move { if self.cfg.local.is_some() { self.client().await?; } Ok(()) }) }

@@ -63,14 +63,13 @@ pub const Access = struct {
 	}
 };
 
+fn fdPath(fd: i32, buf: *[32]u8) ?[:0]const u8 {
+	return std.fmt.bufPrintSentinel(buf, "/proc/self/fd/{d}", .{fd}, 0) catch null;
+}
+
 pub fn serve(allocator: Allocator, client: i32, access: Access, roots: []const []const u8, mounts: []const []const u8) !void {
-	const init_flags: linux.fanotify.InitFlags = .{ .CLOEXEC = true, .NONBLOCK = true, .CLASS = .NOTIF, .REPORT_DIR_FID = true, .REPORT_NAME = true };
-	var fan: i32 = undefined;
-	{
-		const fd = linux.fanotify_init(init_flags, @bitCast(std.posix.O{ .ACCMODE = .RDONLY }));
-		if (linux.errno(fd) != .SUCCESS) return error.FanotifyUnavailable;
-		fan = @intCast(fd);
-	}
+	const base_flags: linux.fanotify.InitFlags = .{ .CLOEXEC = true, .NONBLOCK = true, .CLASS = .NOTIF };
+	var fan = try fanotify.initFan(.{ .CLOEXEC = true, .NONBLOCK = true, .CLASS = .NOTIF, .REPORT_DIR_FID = true, .REPORT_NAME = true });
 	defer _ = linux.close(fan);
 
 	var mount_fds: [16]i32 = undefined;
@@ -81,9 +80,7 @@ pub fn serve(allocator: Allocator, client: i32, access: Access, roots: []const [
 	var partial = false;
 	if (marked == 0) {
 		_ = linux.close(fan);
-		const retry = linux.fanotify_init(.{ .CLOEXEC = true, .NONBLOCK = true, .CLASS = .NOTIF }, @bitCast(std.posix.O{ .ACCMODE = .RDONLY }));
-		if (linux.errno(retry) != .SUCCESS) return error.FanotifyUnavailable;
-		fan = @intCast(retry);
+		fan = try fanotify.initFan(base_flags);
 		marked = markMounts(fan, .{ .CLOSE_WRITE = true }, mounts, &mount_fds);
 		if (marked == 0) return error.MarkFailed;
 		partial = true;
@@ -178,7 +175,7 @@ fn collectFd(allocator: Allocator, bytes: []const u8, access: Access, roots: []c
 		if (meta.fd < 0) continue;
 		defer _ = linux.close(meta.fd);
 		var link: [32]u8 = undefined;
-		const proc_path = std.fmt.bufPrintSentinel(&link, "/proc/self/fd/{d}", .{meta.fd}, 0) catch continue;
+		const proc_path = fdPath(meta.fd, &link) orelse continue;
 		var path_buf: [std.fs.max_path_bytes]u8 = undefined;
 		const len = linux.readlink(proc_path, &path_buf, path_buf.len);
 		if (linux.errno(len) != .SUCCESS) continue;
@@ -195,7 +192,7 @@ fn resolve(mount_fds: []const i32, handle: *const u8, buf: []u8) ?[]const u8 {
 		if (linux.errno(fd) != .SUCCESS) continue;
 		defer _ = linux.close(@intCast(fd));
 		var link: [32]u8 = undefined;
-		const proc_path = std.fmt.bufPrintSentinel(&link, "/proc/self/fd/{d}", .{fd}, 0) catch return null;
+		const proc_path = fdPath(@intCast(fd), &link) orelse return null;
 		const len = linux.readlink(proc_path, buf.ptr, buf.len);
 		if (linux.errno(len) != .SUCCESS) return null;
 		const path = buf[0..len];
@@ -321,9 +318,8 @@ test "access follows the permission bits of every folder on the path" {
 
 test "serve reports the folder a new file appears in" {
 	if (linux.geteuid() != 0) return error.SkipZigTest;
-	const probe = linux.fanotify_init(.{ .CLOEXEC = true, .NONBLOCK = true, .CLASS = .NOTIF }, @bitCast(std.posix.O{ .ACCMODE = .RDONLY }));
-	if (linux.errno(probe) != .SUCCESS) return error.SkipZigTest;
-	_ = linux.close(@intCast(probe));
+	const probe = fanotify.initFan(.{ .CLOEXEC = true, .NONBLOCK = true, .CLASS = .NOTIF }) catch return error.SkipZigTest;
+	_ = linux.close(probe);
 	const io = std.testing.io;
 	const allocator = std.testing.allocator;
 	var tmp = std.testing.tmpDir(.{});

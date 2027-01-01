@@ -6,16 +6,9 @@ mono = "GoogleSansCode Nerd Font"
 icon = "GoogleSansCode Nerd Font"
 
 [color]
-background = "#101010"
-surface = "#101010"
-raised = "#1f1f1f"
 frame-top = "#ffffff 93%"
 frame-bottom = "#ffffff 93%"
 frame-edge = "#000000"
-hover = "#2f2f2f"
-rule = "#2b2b2b"
-text = "#ffffff"
-dim = "#3f3f3f"
 muted = "#ffffff"
 clear = "surface 0%"
 selection = "#ffffff"
@@ -31,7 +24,6 @@ panel = 2
 [line]
 caret = 1
 frame = 2
-frame-edge = 0
 
 [radius]
 frame = 0

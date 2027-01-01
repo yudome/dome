@@ -1,0 +1,49 @@
+[package]
+name = "third-party"
+version = "0.0.0"
+edition = "2024"
+
+[lib]
+path = "none.rs"
+
+[workspace]
+resolver = "2"
+
+[dependencies]
+anyhow = { version = "1", features = [], default-features = true }
+aws-lc-rs = { version = "1.20", features = ["aws-lc-sys"], default-features = false }
+base64 = { version = "0.23", features = [], default-features = true }
+cc = { version = "1", features = [], default-features = true }
+futures = { version = "0.3", features = [], default-features = true }
+genai = { version = "0.7.7", features = [], default-features = true }
+image = { version = "0.25", features = ["png"], default-features = false }
+inventory = { version = "0.3", features = [], default-features = true }
+iroh = { version = "1.7", features = [], default-features = true }
+libc = { version = "0.2", features = [], default-features = true }
+ndarray = { version = "0.17", features = [], default-features = true }
+ort = { version = "=2.0.0-rc.15", features = ["cuda", "load-dynamic", "ndarray", "std"], default-features = false }
+proc-macro2 = { version = "1", features = ["span-locations"], default-features = true }
+psychoscript = { version = "=0.10.3", features = ["compiler"], default-features = false }
+quote = { version = "1", features = [], default-features = true }
+ratatui = { version = "0.30", features = ["crossterm"], default-features = false }
+reqwest = { version = "0.13", features = [], default-features = false }
+ring = { version = "0.17", features = [], default-features = true }
+rune = { git = "https://github.com/yudome/rune", rev = "d2539dd6f08b4a934e83493ae3f476f2b1373bf7", features = ["aat", "accessibility", "animated", "autohint", "bmp", "cpu-boot", "dbus", "desktop-shell", "embedded-fonts", "gif", "headless", "hunspell", "icc", "ico", "jpeg", "json", "kde-blur", "layer-effects", "macos-media", "macos-standard-menus", "media", "partial-damage", "pdf-preview", "png", "retained-paint", "spellcheck", "svg-raster", "text-edit", "tt-hinting", "virtual-list", "wayland-csd-frame", "wayland-csd-title", "webp", "wgsl-compiler", "x11"], default-features = false }
+rune-audio = { git = "https://github.com/yudome/rune", rev = "d2539dd6f08b4a934e83493ae3f476f2b1373bf7", features = [], default-features = true }
+rune-fs-watch = { git = "https://github.com/yudome/rune", rev = "d2539dd6f08b4a934e83493ae3f476f2b1373bf7", features = [], default-features = true }
+rune-notify = { git = "https://github.com/yudome/rune", rev = "d2539dd6f08b4a934e83493ae3f476f2b1373bf7", features = [], default-features = true }
+rune-wgsl = { git = "https://github.com/yudome/rune", rev = "d2539dd6f08b4a934e83493ae3f476f2b1373bf7", features = [], default-features = true }
+schemars = { version = "1", features = [], default-features = true }
+serde = { version = "1", features = ["derive"], default-features = true }
+serde_json = { version = "1", features = [], default-features = true }
+syn = { version = "2", features = ["full", "visit"], default-features = true }
+tempfile = { version = "3", features = [], default-features = true }
+tokio = { version = "1", features = ["fs", "io-std", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "test-util", "time"], default-features = true }
+toml = { version = "1", features = [], default-features = true }
+zbus = { version = "5", features = ["tokio"], default-features = false }
+zeroize = { version = "1", features = [], default-features = true }
+zune-core = { version = "0.5.6", features = [], default-features = true }
+zune-png = { version = "0.5.4", features = [], default-features = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+rune = { git = "https://github.com/yudome/rune", rev = "d2539dd6f08b4a934e83493ae3f476f2b1373bf7", features = ["aat", "accessibility", "autohint", "bmp", "cpu-boot", "dbus", "desktop-shell", "embedded-fonts", "gif", "headless", "icc", "ico", "jpeg", "json", "layer-effects", "media", "metal-backend", "metal-wgsl-compiler", "partial-damage", "png", "retained-paint", "svg-raster", "text-edit", "tt-hinting", "virtual-list", "webp", "wgsl-compiler"], default-features = false }

@@ -1,12 +1,9 @@
 {
   pkgs,
-  lib,
   platform,
   edition,
+  stubPackages,
 }:
-let
-  stub = pkgs.writeShellScriptBin "yudaemond" "exec sleep infinity";
-in
 pkgs.testers.runNixOSTest {
   name = "dome-home";
   node.pkgsReadOnly = false;
@@ -16,13 +13,7 @@ pkgs.testers.runNixOSTest {
       edition
     ];
     dome = {
-      packages = lib.genAttrs [ "dome" "oculus" "nativelink" ] (_: stub) // {
-        source = pkgs.runCommand "dome-source" { passthru.runtime = [ ]; } ''
-          mkdir -p $out/share/dome
-          cp -r ${../../config} $out/share/dome/config
-          cp -r ${../../settings} $out/share/dome/settings
-        '';
-      };
+      packages = stubPackages;
       malta.enable = false;
       maintenance.enable = false;
       features.flatpak.enable = false;

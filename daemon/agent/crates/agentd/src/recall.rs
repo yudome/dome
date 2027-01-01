@@ -24,7 +24,7 @@ pub fn when(text: &str) -> &'static str {
     else { "" }
 }
 
-fn usual(text: &str) -> bool { ["usual", "normal", "always", "siempre", "habitual", "de costumbre", "last time", "la última vez", "before", "antes"].iter().any(|w| text.to_lowercase().contains(w)) }
+fn usual(text: &str) -> bool { let t = text.to_lowercase(); ["usual", "normal", "always", "siempre", "habitual", "de costumbre", "last time", "la última vez", "before", "antes"].iter().any(|w| t.contains(w)) }
 
 fn wrong(text: &str) -> bool {
     let t = text.trim().to_lowercase();
@@ -111,9 +111,9 @@ impl Daemon {
         v.sort_by_key(|r| (r.at, r.id));
         let (mut msgs, mut turns) = (vec![], vec![]);
         for r in &mut v {
-            let id = r.source.rsplit('/').next().and_then(|i| i.parse().ok()).unwrap_or(0);
+            let (id, from) = (r.source.rsplit('/').next().and_then(|i| i.parse().ok()).unwrap_or(0), serde_json::from_value(r.body["from"].clone()).unwrap_or(Front::Shell));
             if parked.is_some_and(|t| r.source == format!("turn:{t}")) {
-                turns.push(TurnLog { id, from: serde_json::from_value(r.body["from"].clone()).unwrap_or(Front::Shell), text: r.text.clone(), reply: String::new(), end: None });
+                turns.push(TurnLog { id, from, text: r.text.clone(), reply: String::new(), end: None });
                 continue
             }
             let open = r.body["end"].as_str().unwrap_or("").is_empty();
@@ -125,7 +125,7 @@ impl Daemon {
             }
             let reply = r.body["reply"].as_str().unwrap_or("").to_string();
             msgs.extend([Msg::User(r.text.clone()), Msg::Assistant(Turn { text: if reply.is_empty() { "(no answer)".into() } else { reply.clone() }, ..Default::default() })]);
-            turns.push(TurnLog { id, from: serde_json::from_value(r.body["from"].clone()).unwrap_or(Front::Shell), text: r.text.clone(), reply, end: serde_json::from_value(r.body["end"].clone()).ok() });
+            turns.push(TurnLog { id, from, text: r.text.clone(), reply, end: serde_json::from_value(r.body["end"].clone()).ok() });
         }
         *h = Hist { open: msgs.clone(), all: msgs };
         *self.prev.lock().unwrap() = Default::default();

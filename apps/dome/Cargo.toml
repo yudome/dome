@@ -3,7 +3,6 @@ name = "dome-app"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-workspace = "../../desktop"
 
 [features]
 devtools = ["rune/devtools"]
@@ -26,5 +25,5 @@ tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "proce
 cc = "1"
 
 [dev-dependencies]
-yudae-client = { path = "../../daemon/agent/crates/client" }
+dome-client = { path = "../../daemon/agent/crates/client" }
 tempfile = "3"

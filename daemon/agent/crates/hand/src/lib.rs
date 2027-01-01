@@ -6,7 +6,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{collections::HashMap, path::PathBuf, sync::{Arc, Mutex, MutexGuard}, time::{Duration, Instant}};
 use tokio::io::AsyncBufReadExt;
-use yudae_client::Client;
+use dome_client::Client;
 
 mod tree;
 
@@ -35,8 +35,7 @@ fn load(f: &Frame) -> Result<RgbImage> {
     let _ = std::fs::remove_file(&f.path);
     let raw = raw?;
     anyhow::ensure!(raw.len() == f.width as usize * f.height as usize * 4, "the frame has a wrong size");
-    let mut rgb = vec![0; raw.len() / 4 * 3];
-    for (to, from) in rgb.chunks_exact_mut(3).zip(raw.chunks_exact(4)) { to.copy_from_slice(&from[..3]) }
+    let rgb: Vec<u8> = raw.chunks_exact(4).flat_map(|p| p[..3].iter().copied()).collect();
     RgbImage::from_raw(f.width, f.height, rgb).ok_or_else(|| anyhow::anyhow!("the frame has a wrong size"))
 }
 
@@ -70,12 +69,10 @@ pub struct Desk { engine: Arc<Mutex<Engine>>, client: Client, last: Mutex<HashMa
 impl Desk {
     pub fn new(engine: Engine, sock: PathBuf) -> Self { Desk { engine: Arc::new(Mutex::new(engine)), client: Client::new(sock), last: Mutex::default(), tree: Default::default() } }
 
-    async fn read(&self, action: &str, args: Value) -> Result<Value> { ask(&self.client, action, args).await }
-
     async fn frame(&self, win: Option<&str>, wait: u64) -> Result<Frame> {
         let since = win.and_then(|w| self.last().get(w).map(|l| l.mark.clone())).filter(|_| wait > 0);
         let args = match (win, since) { (Some(w), Some(s)) => json!({"window": w, "since": s, "wait": wait}), (Some(w), None) => json!({"window": w}), _ => json!({}) };
-        Ok(serde_json::from_value(self.read("screenshot.frame", args).await?)?)
+        Ok(serde_json::from_value(ask(&self.client, "screenshot.frame", args).await?)?)
     }
 
     async fn see(&self, win: Option<&str>, wait: u64, settled: bool) -> Result<View> {
@@ -136,8 +133,8 @@ impl Desk {
 }
 
 impl Screen for Desk {
-    fn windows(&self) -> BoxFuture<'_, Result<Vec<Window>>> { Box::pin(async { Ok(serde_json::from_value(self.read("windows.list", json!({})).await?)?) }) }
-    fn find<'a>(&'a self, name: &'a str) -> BoxFuture<'a, Result<Window>> { Box::pin(async move { Ok(serde_json::from_value(self.read("windows.find", json!({"name": name})).await?)?) }) }
+    fn windows(&self) -> BoxFuture<'_, Result<Vec<Window>>> { Box::pin(async { Ok(serde_json::from_value(ask(&self.client, "windows.list", json!({})).await?)?) }) }
+    fn find<'a>(&'a self, name: &'a str) -> BoxFuture<'a, Result<Window>> { Box::pin(async move { Ok(serde_json::from_value(ask(&self.client, "windows.find", json!({"name": name})).await?)?) }) }
     fn look<'a>(&'a self, win: Option<&'a str>) -> BoxFuture<'a, Result<View>> { Box::pin(self.see(win, 0, false)) }
     fn next<'a>(&'a self, win: &'a str, wait: u64, settled: bool) -> BoxFuture<'a, Result<View>> { Box::pin(self.see(Some(win), wait, settled)) }
     fn appears(&self, wait: u64) -> BoxFuture<'_, ()> {

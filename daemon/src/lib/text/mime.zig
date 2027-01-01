@@ -84,7 +84,7 @@ pub const Mime = struct {
 		std.mem.replaceScalar(u8, exact, '/', '-');
 		try out.append(arena, exact);
 		if (self.generic.get(mime)) |name| try out.append(arena, name);
-		const slash = std.mem.indexOfScalar(u8, mime, '/') orelse mime.len;
+		const slash = std.mem.findScalar(u8, mime, '/') orelse mime.len;
 		try out.append(arena, try std.fmt.allocPrint(arena, "{s}-x-generic", .{mime[0..slash]}));
 		try out.append(arena, "unknown");
 	}
@@ -159,7 +159,7 @@ pub const Mime = struct {
 			const mime = fields.next() orelse continue;
 			const pattern = try std.ascii.allocLowerString(a, fields.next() orelse continue);
 
-			if (std.mem.indexOfAny(u8, pattern, "*?[") == null) {
+			if (std.mem.findAny(u8, pattern, "*?[") == null) {
 				const entry = try self.literals.getOrPut(a, pattern);
 				if (!entry.found_existing) entry.value_ptr.* = mime;
 				continue;
@@ -167,7 +167,7 @@ pub const Mime = struct {
 
 			const glob: Glob = .{ .mime = mime, .weight = weight, .pattern = try a.dupeSentinel(u8, pattern, 0) };
 
-			if (std.mem.startsWith(u8, pattern, "*.") and std.mem.indexOfAny(u8, pattern[1..], "*?[") == null) {
+			if (std.mem.startsWith(u8, pattern, "*.") and std.mem.findAny(u8, pattern[1..], "*?[") == null) {
 				const entry = try self.suffixes.getOrPut(a, pattern[1..]);
 				if (!entry.found_existing) entry.value_ptr.* = glob;
 				continue;
@@ -180,14 +180,14 @@ pub const Mime = struct {
 
 fn textOrBinary(head: []const u8) []const u8 {
 	if (head.len == 0) return "application/x-zerosize";
-	return if (std.mem.indexOfScalar(u8, head, 0) == null) "text/plain" else "application/octet-stream";
+	return if (std.mem.findScalar(u8, head, 0) == null) "text/plain" else "application/octet-stream";
 }
 
 fn parsePairs(a: Allocator, body: []const u8, map: *Map) !void {
 	var lines = std.mem.splitScalar(u8, body, '\n');
 
 	while (lines.next()) |line| {
-		const split = std.mem.indexOfScalar(u8, line, ':') orelse continue;
+		const split = std.mem.findScalar(u8, line, ':') orelse continue;
 		try map.put(a, line[0..split], line[split + 1 ..]);
 	}
 }

@@ -14,8 +14,7 @@ const DRIFT: f64 = 0.0002;
 const FIRST: f64 = 8_000_000.0;
 
 pub fn program() -> PathBuf {
-    let beside = std::env::current_exe().ok().map(|p| p.with_file_name("yudaemond")).filter(|p| p.exists());
-    beside.unwrap_or_else(|| "yudaemond".into())
+    std::env::current_exe().ok().map(|p| p.with_file_name("dome")).filter(|p| p.exists()).unwrap_or_else(|| "dome".into())
 }
 
 pub struct Pace { pub rate: f64, top: f64, steady: Instant, full: f64, trip: Duration, path: u64 }
@@ -99,7 +98,8 @@ async fn stream(line: &Connection, program: &Path, ask: &Value, say: &UnboundedS
     let top = ask["rate"].as_f64().unwrap_or(40e6).clamp(LEAST, 100e6);
     let look = || line.paths().iter().find(|p| p.is_selected()).map_or((Duration::from_millis(50), 0), |p| { let mut h = DefaultHasher::new(); p.remote_addr().hash(&mut h); (p.rtt(), h.finish()) });
     let mut pace = Pace::new(top, Instant::now());
-    let mut trip = pace.trip(look().0, look().1);
+    let (rtt, path) = look();
+    let mut trip = pace.trip(rtt, path);
     (wish["rate"], wish["most"]) = (json!(pace.rate as u64), json!(most(trip, fps)));
     let mut child = Command::new(program).args(["screen", &wish.to_string()]).stdin(Stdio::piped()).stdout(Stdio::piped()).kill_on_drop(true).spawn().context("the screen can't be read here")?;
     let mut tell = child.stdin.take().context("no stdin")?;

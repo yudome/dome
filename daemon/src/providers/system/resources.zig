@@ -123,11 +123,12 @@ pub const Resources = struct {
 		var next: Sample = .{ .at = at };
 
 		const stat = try proc.readFile(io, a, "/proc/stat");
+		const net = netBytes(io, a, proc.readFileOr(io, a, "/proc/net/dev"));
 		const totals: Totals = .{
 			.cpu = cpuLine(stat),
 			.disk = diskBytes(io, a, proc.readFileOr(io, a, "/proc/diskstats")),
-			.down = netBytes(io, a, true),
-			.up = netBytes(io, a, false),
+			.down = net.down,
+			.up = net.up,
 		};
 		next.cores = @intCast(@max(1, std.mem.count(u8, stat, "\ncpu")));
 		next.celsius = gpu.heatOf(io, a, "/sys/class/hwmon", &.{ "coretemp", "k10temp", "zenpower" });
@@ -209,9 +210,7 @@ pub const Resources = struct {
 			for (s.tasks) |task| if (s.tasks[task.root].row.pid == wish.open) try inside.append(a, task.row);
 			sortmod.stable(Row, inside.items, wish.sort, Row.before);
 		}
-		var out: Io.Writer.Allocating = .init(allocator);
-		errdefer out.deinit();
-		try out.writer.print("{f}", .{std.json.fmt(.{
+		return std.fmt.allocPrint(allocator, "{f}", .{std.json.fmt(.{
 			.top = top,
 			.cores = s.cores,
 			.now = rounded(s.now),
@@ -225,7 +224,6 @@ pub const Resources = struct {
 			.apps = rows[0..@min(rows.len, most)],
 			.inside = inside.items[0..@min(inside.items.len, most)],
 		}, .{})});
-		return out.toOwnedSlice();
 	}
 };
 
@@ -279,16 +277,19 @@ fn diskBytes(io: Io, a: Allocator, body: []const u8) u64 {
 	return total;
 }
 
-fn netBytes(io: Io, a: Allocator, download: bool) u64 {
-	const body = proc.readFileOr(io, a, "/proc/net/dev");
-	var total: u64 = 0;
+const Net = struct { down: u64 = 0, up: u64 = 0 };
+
+fn netBytes(io: Io, a: Allocator, body: []const u8) Net {
+	var net: Net = .{};
 	var lines = std.mem.tokenizeScalar(u8, body, '\n');
 	while (lines.next()) |line| {
 		const name = std.mem.trim(u8, line[0 .. std.mem.findScalar(u8, line, ':') orelse continue], " ");
 		const path = std.fmt.allocPrint(a, "/sys/class/net/{s}/device", .{name}) catch continue;
-		if (proc.exists(io, path)) total += proc.devBytes(body, name, download);
+		if (!proc.exists(io, path)) continue;
+		net.down += proc.devBytes(body, name, true);
+		net.up += proc.devBytes(body, name, false);
 	}
-	return total;
+	return net;
 }
 
 fn processDisk(io: Io, a: Allocator, pid: i32) u64 {
@@ -439,7 +440,7 @@ test "failed services are read by name" {
 }
 
 /// The sign, the lock and the remote connection run in these.
-const ours = [_][]const u8{ "dome-shell", "yudaemond", "dome-remote", "dome-seat", "Hyprland" };
+const ours = [_][]const u8{ "dome-shell", "dome", "dome-remote", "dome-seat", "Hyprland" };
 
 pub fn end(allocator: Allocator, pid: i32, started: i64, force: bool) ![]u8 {
 	if (pid <= 1) return error.NoSuchProcess;

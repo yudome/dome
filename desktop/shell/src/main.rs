@@ -5,6 +5,7 @@ mod clips;
 mod clock;
 mod corner;
 mod data;
+mod defaults;
 mod github;
 mod greetd;
 mod launcher;
@@ -50,8 +51,7 @@ const PHOTO_PIXELS: u32 = 192;
 
 impl Dome {
     fn new(remote: Remote<Dome>) -> Self {
-        let from = Source::pick(Source::<Data>::runtime_socket("yudaemond.sock"), data::fake);
-        let from = if source::pretends() { from.fill(data::session, data::SESSION) } else { from };
+        let from = Source::pick(Source::<Data>::runtime_socket("dome.sock"), data::fake);
         remote.change(lock::start);
         let link = run::follow(remote.clone(), from, |s: &mut Dome| &mut s.live, Dome::changed);
         Self::with(remote, link)
@@ -147,7 +147,7 @@ fn shell() -> Shell<Dome> {
         "windows" => { switcher::call(s, act); Ok(()) }
         "windowsLeft" | "windowsRight" | "windowsUp" | "windowsDown" => { switcher::walk(s, &name["windows".len()..]); Ok(()) }
         "closeLauncher" => { act.close(&launcher::LAUNCH); act.close(&switcher::SWITCH); Ok(()) }
-        "speedtest" => { act.open(&net::NETWORK); if self::running(s) { return Ok(()) } net::test(s); Ok(()) }
+        "speedtest" => { act.open(&net::NETWORK); if s.live.data.network.speed.stage.is_empty() { net::test(s) } Ok(()) }
         "powerMenu" => { act.open(&leave::LEAVE); Ok(()) }
         "lupa" => { lupa::toggle(s, act); Ok(()) }
         "tray" => { tray::turn(s, act); Ok(()) }
@@ -158,8 +158,6 @@ fn shell() -> Shell<Dome> {
         _ => Err(format!("nothing here is called {name}")),
     })
 }
-
-fn running(s: &Dome) -> bool { !s.live.data.network.speed.stage.is_empty() }
 
 fn greeter() -> Shell<Dome> { Shell::new("dome-greeter", Dome::greeter).theme(&THEMES[0]).text_edges(Edges::Colored).overlay(&lock::GREETER).overlay(&sign::SIGN) }
 
@@ -174,21 +172,31 @@ fn main() {
 }
 
 #[cfg(test)]
+pub(crate) fn stage(app: Shell<Dome>) -> kit::Stage<Dome> { kit::Stage::shell(app, kit::Room::default(), 1.0) }
+
+#[cfg(test)]
+pub(crate) fn ready(app: Shell<Dome>, ok: impl Fn(&Dome) -> bool) -> kit::Stage<Dome> {
+    source::pretend();
+    source::still();
+    let mut made = stage(app);
+    assert!(made.wait(Duration::from_secs(5), ok));
+    made
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn the_settings_make_a_whole_theme() {
-        kit::Stage::shell(shell(), kit::Room::default(), 1.0).act(|s, act| act.dress(&look::theme(&data::sample())).map(|()| s.tray.open = true).expect("the theme is whole"));
+        stage(shell()).act(|s, act| act.dress(&look::theme(&data::sample())).map(|()| s.tray.open = true).expect("the theme is whole"));
     }
 
     #[test]
     fn a_right_click_on_a_tray_icon_opens_its_menu() {
-        let mut stage = kit::Stage::shell(shell(), kit::Room::default(), 1.0);
+        let mut stage = stage(shell());
         stage.act(|s, act| {
-            data::SESSION.iter().for_each(|part| source::Parts::copy(&mut s.live.data, part, &data::session_data()));
-            s.live.data.settings = data::sample().settings;
-            s.live.data.bar = data::sample().bar;
+            s.live.data = data::session_data();
             act.dress(&look::theme(&s.live.data)).expect("the theme is whole");
         });
         assert!(stage.middle("tray chat").is_none());
@@ -203,12 +211,13 @@ mod tests {
 
     #[test]
     fn a_missing_setting_leaves_the_theme_whole() {
-        let all = data::whole();
-        let names: Vec<String> = all["settings"].as_object().unwrap().keys().cloned().collect();
+        let all = source::serde_json::to_value(data::sample().settings).unwrap();
+        let names: Vec<String> = all.as_object().unwrap().keys().cloned().collect();
         let (tell, told) = std::sync::mpsc::channel();
-        kit::Stage::shell(shell(), kit::Room::default(), 1.0).act(move |_, act| for name in names {
+        stage(shell()).act(move |_, act| for name in names {
             let mut less = all.clone();
-            less["settings"].as_object_mut().unwrap().remove(&name);
+            less.as_object_mut().unwrap().remove(&name);
+            let less = source::json!({ "settings": less });
             if let Err(why) = act.dress(&look::theme(&data::read(&less))) { tell.send(format!("{name}: {why}")).unwrap() }
         });
         let broken: Vec<String> = told.into_iter().collect();

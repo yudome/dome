@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use std::{path::Path, sync::{Arc, atomic::{AtomicUsize, Ordering}}, time::Duration};
 use tokio::{io::{AsyncBufReadExt, AsyncWriteExt, BufReader}, net::{UnixListener, unix::OwnedWriteHalf}};
-use yudae_client::{Catalog, Client, Error, Op, Prepared, Reply};
+use dome_client::{Catalog, Client, Error, Op, Prepared, Reply};
 
 const WIRE: &str = include_str!("../../../../../daemon/src/core/fixtures/catalog.json");
 
@@ -159,9 +159,9 @@ async fn watch_applies_deltas_and_resyncs_on_a_gap() {
 }
 
 #[tokio::test]
-#[ignore = "needs a running yudaemond in a VM or sandbox"]
+#[ignore = "needs a running dome in a VM or sandbox"]
 async fn live_daemon_answers_discovery_and_a_read() {
-    let c = Client::new(Path::new(&std::env::var("XDG_RUNTIME_DIR").unwrap()).join("yudaemond.sock"));
+    let c = Client::new(Path::new(&std::env::var("XDG_RUNTIME_DIR").unwrap()).join("dome.sock"));
     let cat = c.commands().await.unwrap();
     assert!(cat.rejected.is_empty(), "{:?}", cat.rejected);
     assert!(matches!(c.call(&cat.commands["disk.caches"], &json!({})).await, Ok(Reply::Value(_))));

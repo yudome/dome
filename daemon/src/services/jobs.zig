@@ -46,9 +46,7 @@ pub const Job = struct {
 	pub fn write(self: *Job, io: Io, writer: *std.Io.Writer) !void {
 		self.mutex.lockUncancelable(io);
 		defer self.mutex.unlock(io);
-		try writer.print("{{\"running\":{},\"total\":{d},\"done\":{d},\"failed\":{d},\"label\":", .{ self.running, self.total, self.done, self.failed });
-		try json.encodeText(writer, self.label);
-		try writer.writeAll("}");
+		try json.write(writer, .{ .running = self.running, .total = self.total, .done = self.done, .failed = self.failed, .label = self.label });
 	}
 };
 

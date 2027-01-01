@@ -1,5 +1,6 @@
 use crate::{Dome, color, data::{Line, Process}, motion, size, space, text};
-use kit::{At, Box, Color, Icon, Image, Node, Part, Place, Popup, Press, Screen, Size, Stand, Text, Ui};
+use kit::{At, Box, Color, Icon, Image, Node, Part, Place, Popup, Press, Remote, Screen, Size, Stand, Text, Ui};
+use std::time::{Duration, Instant};
 
 pub const fn popup(name: &'static str, view: fn(&Dome, &mut Ui<Dome>) -> Node<Dome>, width: Size) -> Popup<Dome> {
     loose(name, view).width(width)
@@ -7,6 +8,17 @@ pub const fn popup(name: &'static str, view: fn(&Dome, &mut Ui<Dome>) -> Node<Do
 
 pub const fn loose(name: &'static str, view: fn(&Dome, &mut Ui<Dome>) -> Node<Dome>) -> Popup<Dome> {
     Popup::new(name, view).layer("tooltip").gap(space::HANG).edges(space::SIDE_START, space::SIDE_END).motion(motion::POPUP).still().stands(|s, screen, name| if covered(s, screen) { Stand::Screen(None, free(s).1) } else { seat(s, name) })
+}
+
+const HOLD: Duration = Duration::from_millis(1800);
+
+#[derive(Default)]
+pub struct Brief { pub over: bool, seen: String, until: Option<Instant> }
+
+impl Brief {
+    pub fn notice(&mut self, far: &Remote<Dome>, what: &str) { if self.seen != what { self.seen = what.into(); self.wake(far) } }
+    pub fn wake(&mut self, far: &Remote<Dome>) { self.until = Some(Instant::now() + HOLD); far.after(HOLD, |_, _| {}); }
+    pub fn shown(&self) -> bool { self.over || self.until.is_some_and(|t| Instant::now() < t) }
 }
 
 pub fn covered(s: &Dome, screen: &Screen) -> bool { s.live.data.workspaces.fullscreen.contains(&screen.name) }

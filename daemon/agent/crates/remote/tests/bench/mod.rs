@@ -52,7 +52,7 @@ impl Bench {
         let end = net::bind(SecretKey::generate(), &Reach::Near).await.unwrap();
         let pc = end.addr();
         let sessions = tokio::sync::watch::Sender::default();
-        let gate = Arc::new(Gate { keys: Keys::new(dir.path().join("keys")), agent: a, daemon: yudae_client::Client::new(d), name: "Home".into(), screen: dir.path().join("screen"), sessions: sessions.clone(), shells: Default::default() });
+        let gate = Arc::new(Gate { keys: Keys::new(dir.path().join("keys")), agent: a, daemon: dome_client::Client::new(d), name: "Home".into(), screen: dir.path().join("screen"), sessions: sessions.clone(), shells: Default::default() });
         tokio::spawn(serve(gate.clone(), end));
         Bench { alert, gate, dir, pc, sessions, agent, daemon }
     }

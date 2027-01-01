@@ -1,13 +1,13 @@
 #define _GNU_SOURCE
 #include "capture.h"
 #include "wl.h"
+#include "util.h"
 
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
-#include <time.h>
 #include <unistd.h>
 
 #include <wayland-client.h>
@@ -55,17 +55,6 @@ struct frame {
 	int ready, failed;
 	uint32_t transform;
 };
-
-static int fail(char *err, int len, const char *msg) {
-	if (err && len > 0) snprintf(err, len, "%s", msg);
-	return -1;
-}
-
-static int64_t now_ms(void) {
-	struct timespec ts;
-	clock_gettime(CLOCK_MONOTONIC, &ts);
-	return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
 
 static void out_geometry(void *data, struct wl_output *wl, int32_t x, int32_t y, int32_t pw, int32_t ph, int32_t sp, const char *make, const char *model, int32_t transform) {
 	(void)data; (void)wl; (void)x; (void)y; (void)pw; (void)ph; (void)sp; (void)make; (void)model; (void)transform;
@@ -286,10 +275,6 @@ static struct ext_image_copy_capture_frame_v1 *ask_frame(struct ext_image_copy_c
 	return frame;
 }
 
-static int64_t earlier(int64_t a, int64_t b) {
-	return a < b ? a : b;
-}
-
 static int capture_source(struct cap *c, struct ext_image_capture_source_v1 *source, uint64_t since, int wait_ms, cap_image *out, char *err, int errlen, int timeout_ms) {
 	struct frame f = { 0 };
 	struct ext_image_copy_capture_session_v1 *session = NULL;
@@ -328,7 +313,7 @@ static int capture_source(struct cap *c, struct ext_image_capture_source_v1 *sou
 		goto done;
 	}
 
-	fd = memfd_create("yudae-shot", MFD_CLOEXEC);
+	fd = memfd_create("dome-shot", MFD_CLOEXEC);
 	if (fd < 0) {
 		fail(err, errlen, "no shm memory");
 		goto done;
@@ -373,7 +358,8 @@ static int capture_source(struct cap *c, struct ext_image_capture_source_v1 *sou
 	uint64_t mark = mark_of(data, len);
 	int64_t start = now_ms(), changed = mark != since ? start : 0, drawn = start;
 	while (wait_ms > 0) {
-		int64_t until = changed ? earlier(drawn + CAP_QUIET_MS, changed + CAP_DRAWING_MS) : start + wait_ms;
+		int64_t quiet = drawn + CAP_QUIET_MS, drawing = changed + CAP_DRAWING_MS;
+		int64_t until = changed ? (quiet < drawing ? quiet : drawing) : start + wait_ms;
 		ext_image_copy_capture_frame_v1_destroy(frame);
 		frame = ask_frame(session, buffer, &f);
 		ext_image_copy_capture_frame_v1_capture(frame);

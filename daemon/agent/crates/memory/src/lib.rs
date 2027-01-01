@@ -13,7 +13,7 @@ use std::{path::PathBuf, sync::Arc, time::{SystemTime, UNIX_EPOCH}};
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Record {
-    pub id: u64, pub kind: String, pub at: i64, #[serde(skip_serializing)] pub zone: i32, pub session: u64,
+    pub id: u64, pub kind: String, pub at: i64, pub session: u64,
     pub app: String, pub source: String, pub title: String, pub text: String, pub body: Value,
     #[serde(skip_serializing)] pub score: f32,
 }
@@ -22,7 +22,7 @@ pub trait Backend: Send + Sync {
     fn call<'a>(&'a self, method: &'a str, args: Value) -> BoxFuture<'a, Result<Value>>;
 }
 
-pub struct Yud(pub yudae_client::Client);
+pub struct Yud(pub dome_client::Client);
 
 impl Backend for Yud {
     fn call<'a>(&'a self, method: &'a str, args: Value) -> BoxFuture<'a, Result<Value>> {
@@ -49,10 +49,9 @@ impl Find<'_> {
 
 pub fn now_ms() -> i64 { SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0) }
 
-pub fn slug(s: &str) -> String {
-    let s: String = s.to_lowercase().chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).collect();
-    s.split('-').filter(|p| !p.is_empty()).take(8).collect::<Vec<_>>().join("-")
-}
+pub(crate) fn split(s: &str) -> Vec<String> { s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(String::from).collect() }
+
+pub fn slug(s: &str) -> String { split(s).into_iter().take(8).collect::<Vec<_>>().join("-") }
 
 const HINTS: &[&str] = &["password", "passwd", "contraseña", "passphrase", "api_key", "apikey", "api key", "secret", "token", "bearer"];
 
@@ -91,7 +90,7 @@ fn redact_all(v: &mut Value) {
 impl Store {
     pub fn new(b: impl Backend + 'static) -> Self { Store(Arc::new(b)) }
     pub fn ram() -> Self { Self::new(Ram::default()) }
-    pub fn daemon(sock: PathBuf) -> Self { Self::new(Yud(yudae_client::Client { connect: std::time::Duration::from_millis(500), ..yudae_client::Client::new(sock) })) }
+    pub fn daemon(sock: PathBuf) -> Self { Self::new(Yud(dome_client::Client { connect: std::time::Duration::from_millis(500), ..dome_client::Client::new(sock) })) }
 
     pub async fn add(&self, mut r: Record) -> Result<u64> {
         r.title = redact(&r.title);

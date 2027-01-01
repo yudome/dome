@@ -77,22 +77,11 @@ let
     dontStrip = true;
     unpackPhase = ''
       mkdir -p ready
-      for archive in ${
-        lib.concatStringsSep " " [
-          "${rustSrc {
-            name = "rustc";
-            hash = rustParts.${system}.rustc;
-          }}"
-          "${rustSrc {
-            name = "rust-std";
-            hash = rustParts.${system}.std;
-          }}"
-          "${rustSrc {
-            name = "clippy";
-            hash = rustParts.${system}.clippy;
-          }}"
-        ]
-      }; do
+      for archive in ${lib.concatMapStringsSep " " (part: "${rustSrc part}") [
+        { name = "rustc"; hash = rustParts.${system}.rustc; }
+        { name = "rust-std"; hash = rustParts.${system}.std; }
+        { name = "clippy"; hash = rustParts.${system}.clippy; }
+      ]}; do
         rm -rf part
         mkdir part
         tar -xf "$archive" -C part --strip-components=1
@@ -176,5 +165,5 @@ let
 in
 {
   inherit buck2 nativelink zig rust;
-  prelude = import ./prelude.nix { inherit pkgs lib; };
+  prelude = import ./prelude.nix { inherit pkgs; };
 }

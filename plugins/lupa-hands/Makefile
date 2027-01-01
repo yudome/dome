@@ -1,4 +1,4 @@
-OUT ?= $(or $(XDG_STATE_HOME),$(HOME)/.local/state)/yudae/build/lupa-hands
+OUT ?= $(or $(XDG_STATE_HOME),$(HOME)/.local/state)/dome/build/lupa-hands
 
 CXX ?= g++
 CXXFLAGS ?= -O2

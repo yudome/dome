@@ -4,7 +4,6 @@ const http = @import("../../lib/net/http.zig");
 const exec = @import("../../lib/sys/exec.zig");
 const color = @import("../../lib/text/color.zig");
 const Settings = @import("../../services/settings.zig").Settings;
-const json = @import("../../lib/text/json.zig");
 const proc = @import("../../lib/sys/proc.zig");
 const paths = @import("../../lib/sys/paths.zig");
 const looper = @import("../../services/loop.zig");
@@ -19,15 +18,15 @@ const Writer = std.Io.Writer;
 const Hub = hubmod.Hub;
 
 const Day = struct {
-	date: []u8,
-	level: i64,
-	count: i64,
+	date: []u8 = &.{},
+	level: i64 = 0,
+	count: i64 = 0,
 };
 
-const DayOut = struct {
-	date: []const u8,
-	level: i64,
-	count: i64,
+const SavedCache = struct {
+	login: []const u8 = "",
+	total: i64 = 0,
+	days: []const Day = &.{},
 };
 
 const Out = struct {
@@ -38,8 +37,8 @@ const Out = struct {
 	fetched: i64,
 	updated: []const u8,
 	status: []const u8,
-	days: []DayOut,
-	grid: []const ?DayOut,
+	days: []const Day,
+	grid: []const ?Day,
 	todayCount: i64,
 	todayLevel: i64,
 };
@@ -81,7 +80,6 @@ pub const Github = struct {
 		return hubmod.Provider.of(Github, "github", self);
 	}
 
-
 	pub fn start(self: *Github) !void {
 		self.loadPalette();
 
@@ -117,7 +115,7 @@ pub const Github = struct {
 	}
 
 	fn cachePath(self: *Github, allocator: Allocator) []const u8 {
-		return @constCast(paths.cacheFile(self.io, allocator, "github/contrib.json"));
+		return paths.cacheFile(self.io, allocator, "github/contrib.json");
 	}
 
 	fn loadCache(self: *Github) void {
@@ -132,30 +130,25 @@ pub const Github = struct {
 		var arena = std.heap.ArenaAllocator.init(self.allocator);
 		defer arena.deinit();
 
-		const parsed = json.parse(arena.allocator(), body) catch return;
-		self.adopt(parsed.value);
+		const parsed = std.json.parseFromSliceLeaky(SavedCache, arena.allocator(), body, .{ .ignore_unknown_fields = true, .duplicate_field_behavior = .use_last, .allocate = .alloc_always }) catch return;
+		self.adopt(parsed);
 	}
 
-	fn adopt(self: *Github, root: json.Value) void {
-		const login = json.textAt(root, "login");
-		const days = json.listAt(root, "days");
-
-		if (login.len == 0 or days.len == 0) return;
+	fn adopt(self: *Github, root: SavedCache) void {
+		if (root.login.len == 0 or root.days.len == 0) return;
 
 		self.mutex.lockUncancelable(self.io);
-		setStr(self.allocator, &self.login, login) catch {};
-		self.total = json.integer(json.field(root, "total"));
+		setStr(self.allocator, &self.login, root.login) catch {};
+		self.total = root.total;
 
-		for (self.days.items) |day| {
-			self.allocator.free(day.date);
-		}
+		for (self.days.items) |day| self.allocator.free(day.date);
 		self.days.clearRetainingCapacity();
 
-		for (days) |entry| {
+		for (root.days) |entry| {
 			self.days.append(self.allocator, .{
-				.date = self.allocator.dupe(u8, json.textAt(entry, "date")) catch continue,
-				.level = json.integer(json.field(entry, "level")),
-				.count = json.integer(json.field(entry, "count")),
+				.date = self.allocator.dupe(u8, entry.date) catch continue,
+				.level = entry.level,
+				.count = entry.count,
 			}) catch continue;
 		}
 		self.mutex.unlock(self.io);
@@ -204,9 +197,6 @@ pub const Github = struct {
 
 		self.mutex.lockUncancelable(self.io);
 		setStr(self.allocator, &self.login, login) catch {};
-		self.mutex.unlock(self.io);
-
-		self.mutex.lockUncancelable(self.io);
 		for (self.days.items) |day| self.allocator.free(day.date);
 		self.days.deinit(self.allocator);
 		self.days = parsed.days;
@@ -246,44 +236,29 @@ pub const Github = struct {
 		const config_dir = std.fmt.allocPrint(self.allocator, "{s}/.config", .{proc.home(self.io, self.allocator)}) catch "";
 		defer if (config_dir.len > 0) self.allocator.free(config_dir);
 
-		const email = if (config_dir.len > 0) self.git(&.{ "-C", config_dir, "config", "--get", "user.email" }) else "";
+		const email = if (config_dir.len > 0) self.git(&.{ "git", "-C", config_dir, "config", "--get", "user.email" }) else "";
 		defer if (email.len > 0) self.allocator.free(email);
 
-		const name = self.git(&.{"config", "--global", "user.name"});
+		const name = self.git(&.{ "git", "config", "--global", "user.name" });
 		defer if (name.len > 0) self.allocator.free(name);
 
-		const remote = if (config_dir.len > 0) self.git(&.{ "-C", config_dir, "remote", "get-url", "origin" }) else "";
+		const remote = if (config_dir.len > 0) self.git(&.{ "git", "-C", config_dir, "remote", "get-url", "origin" }) else "";
 		defer if (remote.len > 0) self.allocator.free(remote);
 
 		return loginCandidates(self.allocator, email, name, remote) catch &.{};
 	}
 
-	fn git(self: *Github, args: []const []const u8) []const u8 {
-		var argv: std.ArrayList([]const u8) = .empty;
-		defer argv.deinit(self.allocator);
+	fn git(self: *Github, argv: []const []const u8) []const u8 {
+		const result = exec.run(self.io, self.allocator, argv) catch return "";
+		defer result.deinit(self.allocator);
+		if (result.code != 0) return "";
 
-		argv.append(self.allocator, "git") catch return "";
-		for (args) |arg| argv.append(self.allocator, arg) catch return "";
-
-		const result = exec.run(self.io, self.allocator, argv.items) catch return "";
-
-		if (result.code != 0) {
-			result.deinit(self.allocator);
-			return "";
-		}
-
-		const trimmed = std.mem.trim(u8, result.out, " \n\r");
-		const copy = self.allocator.dupe(u8, trimmed) catch "";
-		result.deinit(self.allocator);
-
-		return copy;
+		return self.allocator.dupe(u8, std.mem.trim(u8, result.out, " \n\r")) catch "";
 	}
 
 	fn save(self: *Github, login: []const u8) void {
 		const path = self.cachePath(self.allocator);
 		defer self.allocator.free(path);
-
-		std.Io.Dir.cwd().createDirPath(self.io, std.fs.path.dirname(path) orelse ".") catch {};
 
 		var out: std.Io.Writer.Allocating = .init(self.allocator);
 		defer out.deinit();
@@ -291,19 +266,11 @@ pub const Github = struct {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
 
-		_ = self.scratch.reset(.retain_capacity);
-		const arena = self.scratch.allocator();
-
-		var days: std.ArrayListUnmanaged(DayOut) = .empty;
-		for (self.days.items) |day| {
-			days.append(arena, .{ .date = day.date, .level = day.level, .count = day.count }) catch {};
-		}
-
 		out.writer.print("{{\"login\":\"{s}\",\"total\":{d},\"fetched\":{d},\"days\":{f}}}", .{
 			login,
 			self.total,
 			self.fetched,
-			std.json.fmt(days.items, .{}),
+			std.json.fmt(self.days.items, .{}),
 		}) catch return;
 
 		proc.writeFileAtomic(self.io, self.allocator, path, out.written()) catch {};
@@ -316,11 +283,6 @@ pub const Github = struct {
 		_ = self.scratch.reset(.retain_capacity);
 		const arena = self.scratch.allocator();
 
-		var days: std.ArrayListUnmanaged(DayOut) = .empty;
-		for (self.days.items) |day| {
-			try days.append(arena, .{ .date = day.date, .level = day.level, .count = day.count });
-		}
-
 		var level_ink: std.ArrayListUnmanaged([]const u8) = .empty;
 		for (0..5) |level| {
 			var buffer: [7]u8 = undefined;
@@ -328,14 +290,15 @@ pub const Github = struct {
 			try level_ink.append(arena, try arena.dupe(u8, color.hex(&buffer, color.mix(self.empty_ink, self.base_ink, @as(f64, @floatFromInt(level)) / 4))));
 		}
 
-		if (fmt.nowMs(self.io) - self.offset_at > localtime.refresh_ms) {
-			self.offset_at = fmt.nowMs(self.io);
+		const now = fmt.nowMs(self.io);
+		if (now - self.offset_at > localtime.refresh_ms) {
+			self.offset_at = now;
 			self.offset_ms = localtime.offsetMs(self.io, self.allocator) orelse self.offset_ms;
 		}
 
 		const today = localtime.epochDay(self.io, self.offset_ms);
-		const grid = try contribGrid(arena, days.items, self.weeks, today);
-		const here = dayOn(days.items, today);
+		const grid = try contribGrid(arena, self.days.items, self.weeks, today);
+		const here = dayOn(self.days.items, today);
 
 		var stamp: [32]u8 = undefined;
 		var updated: Writer = .fixed(&stamp);
@@ -349,7 +312,7 @@ pub const Github = struct {
 			.fetched = self.fetched,
 			.updated = updated.buffered(),
 			.status = self.status,
-			.days = days.items,
+			.days = self.days.items,
 			.grid = grid,
 			.todayCount = if (here) |day| day.count else 0,
 			.todayLevel = if (here) |day| day.level else 0,
@@ -373,7 +336,7 @@ fn weekIndex(day: i64) i64 {
 	return @divFloor(day - 3, 7);
 }
 
-fn dayOn(days: []const DayOut, today: i64) ?DayOut {
+fn dayOn(days: []const Day, today: i64) ?Day {
 	for (days) |day| {
 		if ((dayNumber(day.date) orelse continue) == today) return day;
 	}
@@ -381,8 +344,8 @@ fn dayOn(days: []const DayOut, today: i64) ?DayOut {
 	return null;
 }
 
-fn contribGrid(arena: Allocator, days: []const DayOut, weeks: usize, today: i64) ![]const ?DayOut {
-	const cells = try arena.alloc(?DayOut, weeks * 7);
+fn contribGrid(arena: Allocator, days: []const Day, weeks: usize, today: i64) ![]?Day {
+	const cells = try arena.alloc(?Day, weeks * 7);
 	@memset(cells, null);
 
 	const last_week = weekIndex(today);
@@ -407,11 +370,11 @@ test "the grid puts today in the last column on its weekday row" {
 	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
 	defer arena.deinit();
 
-	const days = [_]DayOut{
-		.{ .date = "2026-10-28", .level = 2, .count = 5 },
-		.{ .date = "2026-10-29", .level = 4, .count = 9 },
-		.{ .date = "2026-10-30", .level = 1, .count = 1 },
-		.{ .date = "2026-10-20", .level = 3, .count = 3 },
+	const days = [_]Day{
+		.{ .date = @constCast("2026-10-28"), .level = 2, .count = 5 },
+		.{ .date = @constCast("2026-10-29"), .level = 4, .count = 9 },
+		.{ .date = @constCast("2026-10-30"), .level = 1, .count = 1 },
+		.{ .date = @constCast("2026-10-20"), .level = 3, .count = 3 },
 	};
 	const today = fmt.daysFromCivil(2026, 10, 29);
 	const grid = try contribGrid(arena.allocator(), &days, 3, today);
@@ -434,28 +397,28 @@ fn parseContributions(allocator: Allocator, html: []const u8) !Contributions {
 	errdefer days.deinit(allocator);
 
 	var rest = html;
-	while (std.mem.indexOf(u8, rest, "data-date=\"")) |at| {
+	while (std.mem.find(u8, rest, "data-date=\"")) |at| {
 		rest = rest[at + "data-date=\"".len ..];
-		const end = std.mem.indexOfScalar(u8, rest, '"') orelse break;
+		const end = std.mem.findScalar(u8, rest, '"') orelse break;
 		const date = rest[0..end];
 		if (date.len != 10) continue;
 
-		const chunk_end = std.mem.indexOf(u8, rest, "</td>") orelse rest.len;
+		const chunk_end = std.mem.find(u8, rest, "</td>") orelse rest.len;
 		const chunk = rest[0..chunk_end];
 
 		var level: i64 = 0;
-		if (std.mem.indexOf(u8, chunk, "data-level=\"")) |level_at| {
+		if (std.mem.find(u8, chunk, "data-level=\"")) |level_at| {
 			const level_text = chunk[level_at + "data-level=\"".len ..];
-			const level_end = std.mem.indexOfScalar(u8, level_text, '"') orelse 0;
+			const level_end = std.mem.findScalar(u8, level_text, '"') orelse 0;
 			level = std.fmt.parseInt(i64, level_text[0..level_end], 10) catch 0;
 		}
 
 		var count: i64 = 0;
-		if (std.mem.indexOf(u8, chunk, "<tool-tip")) |tip_at| {
+		if (std.mem.find(u8, chunk, "<tool-tip")) |tip_at| {
 			const tip = chunk[tip_at..];
-			if (std.mem.indexOfScalar(u8, tip, '>')) |tip_body_at| {
+			if (std.mem.findScalar(u8, tip, '>')) |tip_body_at| {
 				const body = tip[tip_body_at + 1 ..];
-				const stop = std.mem.indexOf(u8, body, "</tool-tip>") orelse body.len;
+				const stop = std.mem.find(u8, body, "</tool-tip>") orelse body.len;
 				count = firstNumber(body[0..stop]) orelse 0;
 			}
 		}
@@ -470,30 +433,27 @@ fn parseContributions(allocator: Allocator, html: []const u8) !Contributions {
 	}
 
 	var total: i64 = 0;
-	if (std.mem.indexOf(u8, html, "in the last year")) |year_at| {
-		const at = std.mem.lastIndexOf(u8, html[0..year_at], "contribution") orelse year_at;
-		var end = at;
-		while (end > 0 and std.ascii.isWhitespace(html[end - 1])) end -= 1;
-
-		var start = end;
-		while (start > 0) : (start -= 1) {
-			const byte = html[start - 1];
-			if (!std.ascii.isDigit(byte) and byte != ',') break;
-		}
-
-		var digits: [24]u8 = undefined;
-		var used: usize = 0;
-		for (html[start..end]) |byte| {
-			if (byte == ',') continue;
-			if (used == digits.len) break;
-			digits[used] = byte;
-			used += 1;
-		}
-
-		total = std.fmt.parseInt(i64, digits[0..used], 10) catch 0;
+	if (std.mem.find(u8, html, "in the last year")) |year_at| {
+		const at = std.mem.findLast(u8, html[0..year_at], "contribution") orelse year_at;
+		const before = std.mem.trimEnd(u8, html[0..at], " \t\n\r\x0b\x0c");
+		const start = if (std.mem.findLastNone(u8, before, "0123456789,")) |none| none + 1 else 0;
+		total = numberValue(before[start..]) orelse 0;
 	}
 
 	return .{ .days = days, .total = total };
+}
+
+fn numberValue(text: []const u8) ?i64 {
+	var digits: [24]u8 = undefined;
+	var used: usize = 0;
+	for (text) |byte| {
+		if (byte == ',') continue;
+		if (used == digits.len) break;
+		digits[used] = byte;
+		used += 1;
+	}
+
+	return std.fmt.parseInt(i64, digits[0..used], 10) catch null;
 }
 
 fn firstNumber(text: []const u8) ?i64 {
@@ -503,53 +463,39 @@ fn firstNumber(text: []const u8) ?i64 {
 	while (index < text.len and (std.ascii.isDigit(text[index]) or text[index] == ',')) : (index += 1) {}
 	if (start == index) return null;
 
-	var digits: [24]u8 = undefined;
-	var used: usize = 0;
-	for (text[start..index]) |byte| {
-		if (byte == ',') continue;
-		digits[used] = byte;
-		used += 1;
-	}
+	return numberValue(text[start..index]);
+}
 
-	return std.fmt.parseInt(i64, digits[0..used], 10) catch null;
+fn addLogin(list: *std.ArrayList([]u8), allocator: Allocator, value: []const u8) void {
+	if (!usable(value)) return;
+	for (list.items) |existing| if (std.mem.eql(u8, existing, value)) return;
+
+	const copy = allocator.dupe(u8, value) catch return;
+	list.append(allocator, copy) catch allocator.free(copy);
 }
 
 fn loginCandidates(allocator: Allocator, email: []const u8, name: []const u8, remote: []const u8) ![][]u8 {
 	var out: std.ArrayList([]u8) = .empty;
 	const suffix = "@users.noreply.github.com";
 
-	const add = struct {
-		fn one(list: *std.ArrayList([]u8), allocator_: Allocator, value: []const u8) void {
-			if (!usable(value)) return;
-
-			for (list.items) |existing| {
-				if (std.mem.eql(u8, existing, value)) return;
-			}
-
-			const copy = allocator_.dupe(u8, value) catch return;
-			list.append(allocator_, copy) catch allocator_.free(copy);
-		}
-	}.one;
-
 	if (std.mem.endsWith(u8, email, suffix)) {
 		const before = email[0 .. email.len - suffix.len];
-		const login = if (std.mem.lastIndexOfScalar(u8, before, '+')) |plus| before[plus + 1 ..] else before;
-		add(&out, allocator, login);
+		addLogin(&out, allocator, if (std.mem.findScalarLast(u8, before, '+')) |plus| before[plus + 1 ..] else before);
 	}
 
 	if (remote.len > 0) {
 		var trimmed = std.mem.trimEnd(u8, remote, "/");
 		if (std.mem.endsWith(u8, trimmed, ".git")) trimmed = trimmed[0 .. trimmed.len - 4];
 
-		if (std.mem.lastIndexOfScalar(u8, trimmed, '/')) |repo| {
+		if (std.mem.findScalarLast(u8, trimmed, '/')) |repo| {
 			const head = trimmed[0..repo];
-			const owner_at = std.mem.lastIndexOfScalar(u8, head, '/') orelse std.mem.lastIndexOfScalar(u8, head, ':') orelse head.len;
+			const owner_at = std.mem.findScalarLast(u8, head, '/') orelse std.mem.findScalarLast(u8, head, ':') orelse head.len;
 			const owner = head[owner_at + 1 ..];
-			if (!std.mem.eql(u8, owner, "users")) add(&out, allocator, owner);
+			if (!std.mem.eql(u8, owner, "users")) addLogin(&out, allocator, owner);
 		}
 	}
 
-	add(&out, allocator, name);
+	addLogin(&out, allocator, name);
 
 	var lowered: [64]u8 = undefined;
 	var used: usize = 0;
@@ -559,7 +505,7 @@ fn loginCandidates(allocator: Allocator, email: []const u8, name: []const u8, re
 		lowered[used] = std.ascii.toLower(byte);
 		used += 1;
 	}
-	add(&out, allocator, lowered[0..used]);
+	addLogin(&out, allocator, lowered[0..used]);
 
 	return out.toOwnedSlice(allocator);
 }
@@ -567,10 +513,7 @@ fn loginCandidates(allocator: Allocator, email: []const u8, name: []const u8, re
 fn usable(login: []const u8) bool {
 	if (login.len == 0 or login.len > 39) return false;
 	if (!std.ascii.isAlphanumeric(login[0])) return false;
-
-	for (login) |byte| {
-		if (!std.ascii.isAlphanumeric(byte) and byte != '-') return false;
-	}
+	for (login[1..]) |byte| if (!std.ascii.isAlphanumeric(byte) and byte != '-') return false;
 
 	return true;
 }

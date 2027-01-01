@@ -1,5 +1,4 @@
 const std = @import("std");
-const json = @import("../../lib/text/json.zig");
 const exec = @import("../../lib/sys/exec.zig");
 const views = @import("view.zig");
 const sleep = @import("../../lib/sys/sleep.zig");
@@ -51,7 +50,6 @@ pub const Radio = struct {
 	allocator: Allocator,
 	io: Io,
 	owner: Owner,
-	hold: *const std.atomic.Value(bool),
 	mutex: std.Io.Mutex = .init,
 	networks: std.ArrayListUnmanaged(Wifi) = .empty,
 	adapters: std.ArrayListUnmanaged(Adapter) = .empty,
@@ -103,8 +101,6 @@ pub const Radio = struct {
 	}
 
 	pub fn scan(self: *Radio, rescan: bool) void {
-		if (self.hold.load(.monotonic)) return;
-
 		if (rescan) self.refreshAdapters();
 
 		var arena = std.heap.ArenaAllocator.init(self.allocator);
@@ -120,20 +116,15 @@ pub const Radio = struct {
 		defer if (client) |name| self.allocator.free(name);
 
 		if (client != null and on) {
-			var argv: std.ArrayList([]const u8) = .empty;
-			defer argv.deinit(self.allocator);
-
-			const base = [_][]const u8{ "nmcli", "-t", "-f", "IN-USE,SSID,SIGNAL,CHAN,FREQ,SECURITY", "device", "wifi", "list", "ifname", client.? };
-			for (base) |arg| argv.append(self.allocator, arg) catch return;
-			if (rescan) argv.append(self.allocator, "--rescan") catch {};
-			if (rescan) argv.append(self.allocator, "yes") catch {};
+			const argv = [_][]const u8{ "nmcli", "-t", "-f", "IN-USE,SSID,SIGNAL,CHAN,FREQ,SECURITY", "device", "wifi", "list", "ifname", client.?, "--rescan", "yes" };
+			const argc: usize = if (rescan) argv.len else argv.len - 2;
 
 			const saved = self.savedNames(arena.allocator());
 
-			if (exec.run(self.io, self.allocator, argv.items)) |result| {
+			if (exec.run(self.io, self.allocator, argv[0..argc]) catch null) |result| {
 				defer result.deinit(self.allocator);
 				collect(self.allocator, &next, result.out, saved);
-			} else |_| {}
+			}
 		}
 
 		self.mutex.lockUncancelable(self.io);
@@ -225,8 +216,7 @@ pub const Radio = struct {
 
 		if (!on) return;
 
-		var tries: usize = 0;
-		while (tries < 10) : (tries += 1) {
+		for (0..10) |_| {
 			self.mutex.lockUncancelable(self.io);
 			const found = self.networks.items.len > 0;
 			self.mutex.unlock(self.io);
@@ -258,9 +248,7 @@ pub const Radio = struct {
 		self.mutex.lockUncancelable(self.io);
 		for (self.adapters.items) |entry| {
 			if (std.mem.eql(u8, entry.kind, kind)) {
-				if (target.len == 0) {
-					if (self.allocator.dupe(u8, entry.iface)) |copy| target = copy else |_| {}
-				}
+				if (target.len == 0) target = self.allocator.dupe(u8, entry.iface) catch &.{};
 			} else if (std.mem.startsWith(u8, entry.state, "connected")) {
 				const copy = self.allocator.dupe(u8, entry.iface) catch continue;
 				others.append(self.allocator, copy) catch self.allocator.free(copy);
@@ -280,7 +268,7 @@ pub const Radio = struct {
 		defer up.deinit(self.allocator);
 
 		if (up.code != 0) {
-			self.note(&self.failure, failureText(&up));
+			self.note(&self.failure, summary(up.err));
 			self.changed();
 			return;
 		}
@@ -298,17 +286,13 @@ pub const Radio = struct {
 
 	pub fn connect(self: *Radio, ssid: []const u8, password: []const u8) void {
 		const job = self.allocator.create(Job) catch return;
-		job.* = .{
-			.radio = self,
-			.ssid = self.allocator.dupe(u8, ssid) catch {
-				self.allocator.destroy(job);
-				return;
-			},
-			.password = self.allocator.dupe(u8, password) catch {
-				self.allocator.free(job.ssid);
-				self.allocator.destroy(job);
-				return;
-			},
+		job.* = .{ .radio = self, .ssid = self.allocator.dupe(u8, ssid) catch {
+			self.allocator.destroy(job);
+			return;
+		}, .password = &.{} };
+		job.password = self.allocator.dupe(u8, password) catch {
+			release(job);
+			return;
 		};
 
 		const thread = std.Thread.spawn(.{}, connectRun, .{job}) catch {
@@ -316,45 +300,6 @@ pub const Radio = struct {
 			return;
 		};
 		thread.detach();
-	}
-
-	/// Replaces the networks with injected ones (bench and tests).
-	pub fn seed(self: *Radio, items: []const json.Value) void {
-		if (items.len == 0) return;
-
-		var next: std.ArrayListUnmanaged(Wifi) = .empty;
-
-		for (items) |item| {
-			const ssid = self.allocator.dupe(u8, json.textAt(item, "ssid")) catch continue;
-			const security = self.allocator.dupe(u8, json.textAt(item, "security")) catch {
-				self.allocator.free(ssid);
-				continue;
-			};
-
-			next.append(self.allocator, .{
-				.ssid = ssid,
-				.security = security,
-				.signal = json.integer(json.field(item, "signal")),
-				.channel = 0,
-				.frequency = 0,
-				.in_use = json.flag(item, "inUse"),
-				.saved = json.flag(item, "saved"),
-			}) catch continue;
-		}
-
-		self.mutex.lockUncancelable(self.io);
-		freeNetworks(self.allocator, &self.networks);
-		self.networks = next;
-		self.mutex.unlock(self.io);
-	}
-
-	pub fn hasWifi(self: *Radio) bool {
-		self.mutex.lockUncancelable(self.io);
-		defer self.mutex.unlock(self.io);
-		for (self.adapters.items) |entry| {
-			if (std.mem.eql(u8, entry.kind, "wifi")) return true;
-		}
-		return false;
 	}
 
 	/// Copies the panel's view into `arena`; `iface` is the routed interface, marked active.
@@ -482,7 +427,7 @@ fn connectRun(job: *Job) void {
 	self.note(&self.pending, "");
 
 	if (result.code != 0) {
-		self.note(&self.failure, failureText(&result));
+		self.note(&self.failure, summary(result.err));
 		if (locked) self.note(&self.ask, job.ssid);
 	}
 
@@ -570,12 +515,8 @@ fn collect(allocator: Allocator, next: *std.ArrayListUnmanaged(Wifi), body: []co
 	}
 }
 
-pub fn failureText(result: *const exec.Result) []const u8 {
-	return summary(result.err);
-}
-
-fn summary(text: []const u8) []const u8 {
-	if (std.mem.indexOf(u8, text, "Secrets were required") != null) return "Wrong password";
+pub fn summary(text: []const u8) []const u8 {
+	if (std.mem.find(u8, text, "Secrets were required") != null) return "Wrong password";
 
 	const prefixes = [_][]const u8{ "Error: ", "Connection activation failed: ", "Failed to add/activate new connection: " };
 	var last: []const u8 = "";
@@ -587,16 +528,12 @@ fn summary(text: []const u8) []const u8 {
 		if (line.len > 0) last = line;
 	}
 
-	var again = true;
-	while (again) {
-		again = false;
-
-		for (prefixes) |prefix| {
-			if (std.mem.startsWith(u8, last, prefix)) {
-				last = last[prefix.len..];
-				again = true;
-			}
-		}
+	strip: while (true) {
+		for (prefixes) |prefix| if (std.mem.startsWith(u8, last, prefix)) {
+			last = last[prefix.len..];
+			continue :strip;
+		};
+		break;
 	}
 
 	return if (last.len > 0) last else "nmcli failed";
@@ -682,13 +619,6 @@ test "failure summary keeps the last line without nmcli prefixes" {
 test "frequency drops the unit" {
 	try std.testing.expectEqual(@as(i64, 2437), frequencyOf("2437 MHz"));
 	try std.testing.expectEqual(@as(i64, 0), frequencyOf(""));
-}
-
-test "wifi security decides whether a network is locked" {
-	try std.testing.expect(views.locked("WPA2"));
-	try std.testing.expect(views.locked("WPA1 WPA2 802.1X"));
-	try std.testing.expect(!views.locked(""));
-	try std.testing.expect(!views.locked("--"));
 }
 
 test "a scan keeps one row per ssid with its best signal and the in-use mark" {

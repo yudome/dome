@@ -65,16 +65,15 @@ fn switch_state(img: &RgbImage, r: &Rect) -> Option<bool> {
     if r.w < 24 || r.w > 96 || r.h < 12 || r.h > 54 || r.x < 2 || r.y < 2 || r.x + r.w + 2 >= img.width() as i32 || r.y + r.h + 2 >= img.height() as i32 { return None }
     let ratio = r.w as f32 / r.h as f32;
     if !(1.4..=2.8).contains(&ratio) { return None }
-    let out = img.get_pixel((r.x - 2) as u32, (r.y + r.h / 2) as u32).0;
+    let out = img.get_pixel((r.x - 2) as u32, (r.y + r.h / 2) as u32);
     let inner = Rect { x: r.x + 2, y: r.y + 2, w: r.w - 4, h: r.h - 4 };
     let track = common(img, &inner);
-    if track.0.iter().zip(out).map(|(a, b)| a.abs_diff(b) as i32).sum::<i32>() < 45 { return None }
-    let cost = |p: &image::Rgb<u8>, c: &image::Rgb<u8>| p.0.iter().zip(c.0).map(|(a, b)| a.abs_diff(b) as i32).sum::<i32>();
+    if away(&track, out) < 45 { return None }
     let (mut fill, mut knob, mut sx) = (0i32, 0i32, 0i64);
     for y in inner.y..inner.y + inner.h {
         for x in inner.x..inner.x + inner.w {
             let p = img.get_pixel(x as u32, y as u32);
-            if cost(p, &track) < 60 { fill += 1 } else if cost(p, &track) > 120 { knob += 1; sx += x as i64 }
+            if away(p, &track) < 60 { fill += 1 } else if away(p, &track) > 120 { knob += 1; sx += x as i64 }
         }
     }
     let area = inner.w * inner.h;
@@ -87,7 +86,6 @@ fn switch_state(img: &RgbImage, r: &Rect) -> Option<bool> {
 fn looks_disabled(img: &RgbImage, r: &Rect) -> bool {
     if r.h < 8 || r.h > 70 || r.w < 8 || r.x < 4 || r.y < 4 || r.x + r.w + 4 >= img.width() as i32 || r.y + r.h + 4 >= img.height() as i32 { return false }
     let (w, h) = (img.width() as i32, img.height() as i32);
-    let diff = |p: &image::Rgb<u8>, c: &image::Rgb<u8>| p.0.iter().zip(c.0).map(|(a, b)| a.abs_diff(b) as i32).sum::<i32>();
     let ring = |cand: &Rect| -> image::Rgb<u8> {
         let mut n: HashMap<[u8; 3], u32> = HashMap::new();
         let mut add = |x: i32, y: i32| { if x >= 0 && y >= 0 && x < w && y < h { *n.entry(img.get_pixel(x as u32, y as u32).0).or_default() += 1 } };
@@ -99,13 +97,12 @@ fn looks_disabled(img: &RgbImage, r: &Rect) -> bool {
         let cand = clamp(*cand, w, h);
         if cand.w < 6 || cand.h < 6 { return false }
         let fill = common(img, &cand);
-        let out = ring(&cand);
-        if diff(&fill, &out) < 8 { return false }
+        if away(&fill, &ring(&cand)) < 8 { return false }
         let (mut same, mut total) = (0i64, 0i64);
         for y in cand.y..cand.y + cand.h {
             for x in cand.x..cand.x + cand.w {
                 let p = img.get_pixel(x as u32, y as u32);
-                if diff(p, &fill) < 28 { same += 1 }
+                if away(p, &fill) < 28 { same += 1 }
                 total += 1;
             }
         }
@@ -113,7 +110,7 @@ fn looks_disabled(img: &RgbImage, r: &Rect) -> bool {
         let (mut ink, mut any) = (0i32, false);
         for y in r.y..r.y + r.h {
             for x in r.x..r.x + r.w {
-                let d = diff(img.get_pixel(x as u32, y as u32), &fill);
+                let d = away(img.get_pixel(x as u32, y as u32), &fill);
                 if d > 30 { any = true; ink = ink.max(d) }
             }
         }
@@ -127,39 +124,33 @@ fn looks_disabled(img: &RgbImage, r: &Rect) -> bool {
 fn glyph_box(b: &Rect, t: &Text) -> bool {
     if !(inside(b, &t.at) && b.h <= t.at.h * 3 / 2 && b.w <= t.at.w) { return false }
     let square = b.w >= 10 && b.h >= 10 && b.w <= 64 && b.h <= 64 && (b.w - b.h).abs() * 4 <= b.w.max(b.h);
-    if square && t.text.chars().count() <= 2 { return false }
-    true
+    !(square && t.text.chars().count() <= 2)
 }
+
+fn el(kind: &str, label: impl Into<String>, at: Rect, sure: f32) -> Element { Element { id: 0, kind: kind.into(), label: label.into(), at, sure, changed: false } }
+fn check(at: Rect, on: bool) -> Element { el("checkbox", if on { "on" } else { "off" }, at, 1.0) }
 
 pub fn merge(icons: &[(Rect, f32)], texts: &[Text]) -> Vec<Element> {
     let mut used = vec![false; texts.len()];
-    let glyph = |b: &Rect| texts.iter().any(|t| glyph_box(b, t));
-    let holds = |b: &Rect| texts.iter().filter(|t| inside(&t.at, b)).count();
-    let stacked = |b: &Rect| {
-        let rows: Vec<&Rect> = texts.iter().map(|t| &t.at).filter(|t| inside(t, b)).collect();
-        rows.iter().enumerate().any(|(i, a)| rows[i + 1..].iter().any(|o| (a.center().1 - o.center().1).abs() * 2 > a.h.min(o.h)))
-    };
-    let mut els: Vec<Element> = icons.iter().filter(|(b, _)| {
-        if roomy(b) || glyph(b) || holds(b) >= 3 || stacked(b) { return false }
+    let stacked = |rows: &[&Rect]| rows.iter().enumerate().any(|(i, a)| rows[i + 1..].iter().any(|o| (a.center().1 - o.center().1).abs() * 2 > a.h.min(o.h)));
+    let mut els: Vec<Element> = icons.iter().filter_map(|(b, sure)| {
         let inner: Vec<&Rect> = texts.iter().map(|t| &t.at).filter(|t| inside(t, b)).collect();
+        if roomy(b) || texts.iter().any(|t| glyph_box(b, t)) || inner.len() >= 3 || stacked(&inner) { return None }
         if !inner.is_empty() && b.w > 300 {
             let left = inner.iter().map(|t| t.x).min().unwrap_or(b.x);
             let right = inner.iter().map(|t| t.x + t.w).max().unwrap_or(b.x);
-            if (right - left) * 6 < b.w { return false }
+            if (right - left) * 6 < b.w { return None }
         }
-        true
-    }).map(|(b, sure)| {
         let mut sure = *sure;
         let label: Vec<&str> = texts.iter().enumerate().filter(|(_, t)| inside(&t.at, b))
             .map(|(i, t)| { used[i] = true; sure = sure.min(t.sure); t.text.as_str() }).collect();
         let iconish = b.w >= 10 && b.h >= 10 && b.w <= 60 && b.h <= 60 && (b.w - b.h).abs() * 4 <= b.w.max(b.h);
         let short = label.iter().map(|l| l.chars().count()).sum::<usize>() <= 2;
         let (kind, label) = if !label.is_empty() && !(iconish && short) { ("btn", label.join(" ")) } else if iconish { ("icon", String::new()) } else if b.w >= b.h * 3 { ("field", label.join(" ")) } else { ("icon", label.join(" ")) };
-        Element { id: 0, kind: kind.into(), label, at: *b, sure, changed: false }
+        Some(el(kind, label, *b, sure))
     }).collect();
-    els.extend(icons.iter().filter(|(b, _)| roomy(b)).take(AREAS).map(|(b, sure)| Element { id: 0, kind: "area".into(), label: String::new(), at: *b, sure: *sure, changed: false }));
-    els.extend(texts.iter().zip(&used).filter(|(_, u)| !**u)
-        .map(|(t, _)| Element { id: 0, kind: "text".into(), label: t.text.clone(), at: t.at, sure: t.sure, changed: false }));
+    els.extend(icons.iter().filter(|(b, _)| roomy(b)).take(AREAS).map(|(b, sure)| el("area", "", *b, *sure)));
+    els.extend(texts.iter().zip(&used).filter(|(_, u)| !**u).map(|(t, _)| el("text", t.text.clone(), t.at, t.sure)));
     order(&mut els);
     els
 }
@@ -221,7 +212,7 @@ fn opens(img: &RgbImage, r: &Rect) -> bool {
     let band = Rect { x: l.max(r.x), y: t, w: bw.min(r.x + r.w - l.max(r.x)), h: (r.h as f32 * 0.76).round() as i32 };
     if band.w < 8 || band.h < 6 { return false }
     let bg = common(img, &band);
-    let ink = |x: i32, y: i32| img.get_pixel(x as u32, y as u32).0.iter().zip(bg.0).map(|(a, b)| a.abs_diff(b) as i32).sum::<i32>() > 150;
+    let ink = |x: i32, y: i32| away(img.get_pixel(x as u32, y as u32), &bg) > 150;
     let column = |x: i32| (band.y..band.y + band.h).any(|y| ink(x, y));
     let Some(right) = (band.x..band.x + band.w).rev().find(|x| column(*x)) else { return false };
     let left = (band.x..=right).rev().take_while(|x| column(*x)).last().unwrap_or(right);
@@ -241,8 +232,8 @@ fn ticked(img: &RgbImage, r: &Rect) -> Option<bool> {
     let square = (10..=80).contains(&r.w) && (r.w - r.h).abs() * 6 <= r.w.max(r.h) && r.x > 2 && r.y > 2 && r.x + r.w + 2 < img.width() as i32 && r.y + r.h + 2 < img.height() as i32;
     if !square { return None }
     let pad = ((r.w.min(r.h) as f32 * 0.14).round() as i32).clamp(2, 10);
-    let out = img.get_pixel((r.x - 2).max(0) as u32, (r.y - 2).max(0) as u32).0;
-    let ink = |x: i32, y: i32| img.get_pixel(x as u32, y as u32).0.iter().zip(out).map(|(a, b)| a.abs_diff(b) as i32).sum::<i32>() > 60;
+    let out = img.get_pixel((r.x - 2).max(0) as u32, (r.y - 2).max(0) as u32);
+    let ink = |x: i32, y: i32| away(img.get_pixel(x as u32, y as u32), out) > 60;
     let side = |f: &dyn Fn(i32) -> (i32, i32), n: i32| (pad..n - pad).all(|i| { let (x, y) = f(i); ink(x, y) });
     let framed = side(&|i| (r.x + i, r.y), r.w) && side(&|i| (r.x + i, r.y + r.h - 1), r.w) && side(&|i| (r.x, r.y + i), r.h) && side(&|i| (r.x + r.w - 1, r.y + i), r.h);
     let (ix, iy, iw, ih) = (r.x + pad, r.y + pad, r.w - 2 * pad, r.h - 2 * pad);
@@ -275,8 +266,7 @@ fn beside(img: &RgbImage, t: &Rect, half: i32) -> Option<(Rect, bool)> {
         let h = ys.iter().max()? - y + 1;
         let small = ((t.h as f32 * 0.75).round() as i32).clamp(10, 34);
         if !(small..=(small * 5 / 3).max(20)).contains(&w) || (w - h).abs() * 4 > w.max(h) || y == band.y || y + h == band.y + band.h { return None }
-        let edge = |x: i32, y: i32| far(x, y) > 40;
-        let sides = (-1..=1).all(|i| edge(x + w / 2 + i, y) && edge(x + w / 2 + i, y + h - 1) && edge(x, y + h / 2 + i) && edge(end, y + h / 2 + i));
+        let sides = (-1..=1).all(|i| far(x + w / 2 + i, y) > 40 && far(x + w / 2 + i, y + h - 1) > 40 && far(x, y + h / 2 + i) > 40 && far(end, y + h / 2 + i) > 40);
         if !sides { return None }
         let core: Vec<&image::Rgb<u8>> = (y + h / 4..y + h - h / 4).flat_map(|y| (x + w / 4..end + 1 - w / 4).map(move |x| (x, y))).map(|(x, y)| img.get_pixel(x as u32, y as u32)).collect();
         let fill = common(img, &Rect { x: x + 3, y: y + 3, w: w - 6, h: h - 6 });
@@ -301,7 +291,7 @@ fn options(img: &RgbImage, els: &mut Vec<Element>) {
             (e.at.w, e.at.x) = (e.at.x + e.at.w - end, end);
         }
         e.kind = "text".into();
-        found.push(Element { id: 0, kind: "checkbox".into(), label: if on { "on" } else { "off" }.into(), at, sure: 1.0, changed: false });
+        found.push(check(at, on));
     }
     els.retain(|e| !["icon", "checkbox"].contains(&e.kind.as_str()) || !found.iter().any(|f| iou(&f.at, &e.at) > 0.4));
     els.extend(found);
@@ -485,7 +475,7 @@ impl Engine {
             let mut boxes = boxes?;
             let mut found_switches = vec![];
             boxes.retain(|(b, _)| match switch_state(img, b) {
-                Some(on) => { found_switches.push(Element { id: 0, kind: "checkbox".into(), label: if on { "on" } else { "off" }.into(), at: *b, sure: 1.0, changed: false }); false }
+                Some(on) => { found_switches.push(check(*b, on)); false }
                 None => true,
             });
             let texts = match (&self.ocr, lines) { (Some(o), Some(lines)) => apart(img, &boxes, lines?, &|i| o.read(i))?, _ => vec![] };
@@ -507,7 +497,7 @@ impl Engine {
         } else { e })
     }
 
-    fn region(&self, m: &Memory, now: &[u64], img: &RgbImage) -> Option<Rect> {
+    fn region(m: &Memory, now: &[u64], img: &RgbImage) -> Option<Rect> {
         if m.size != img.dimensions() || m.partial >= FULL_EVERY { return None }
         let (w, h) = (img.width() as i32, img.height() as i32);
         let mut area = dirty(&m.tiles, now, img.width().div_ceil(TILE) as i32).into_iter().reduce(join)?;
@@ -547,7 +537,7 @@ impl Engine {
             return Ok(Seen { els: m.els.clone(), changed: false });
         }
         let old = self.cache.get(win);
-        let area = old.and_then(|m| self.region(m, &now, img));
+        let area = old.and_then(|m| Self::region(m, &now, img));
         let mut els = match (area, old) {
             (Some(a), Some(m)) => {
                 let part = imageops::crop_imm(img, a.x as u32, a.y as u32, a.w as u32, a.h as u32).to_image();
@@ -563,14 +553,12 @@ impl Engine {
         };
         let mut next = old.map_or(1, |m| m.next);
         track(old.map_or(&[], |m| &m.els), &mut els, &mut next);
-        let mut prints = HashMap::new();
+        let prints: HashMap<u32, u64> = els.iter().map(|e| (e.id, print(img, &e.at))).collect();
         for e in &mut els {
-            let p = print(img, &e.at);
             e.changed = old.is_some_and(|m| {
-                let (was, before) = (m.prints.get(&e.id), m.els.iter().find(|o| o.id == e.id));
-                was != Some(&p) && before.is_none_or(|b| was != Some(&print(img, &b.at)))
+                let was = m.prints.get(&e.id);
+                was != prints.get(&e.id) && m.els.iter().find(|o| o.id == e.id).is_none_or(|b| was != Some(&print(img, &b.at)))
             });
-            prints.insert(e.id, p);
         }
         let partial = if area.is_some() { old.map_or(0, |m| m.partial) + 1 } else { 0 };
         self.cache.insert(win.into(), Memory { size: img.dimensions(), tiles: now, els: els.clone(), prints, next, partial, used: self.clock });

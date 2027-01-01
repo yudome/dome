@@ -2,9 +2,9 @@ use crate::{Dome, data, motion};
 use kit::{Act, Box, Clip, Enter, Image, Layer, Node, Overlay, Part, Picture, Still, Ui, Video};
 use std::{collections::BTreeMap, path::Path, time::Duration};
 
-pub const PAPER: Overlay<Dome> = Overlay::new("paper", draw).full().quiet().layer(Layer::Background).on_every_screen().known_as("yudae-wallpaper").draws_when(|s| s.paper.turn);
+pub const PAPER: Overlay<Dome> = Overlay::new("paper", draw).full().quiet().layer(Layer::Background).on_every_screen().known_as("dome-wallpaper").draws_when(|s| s.paper.turn);
 
-const WIDEST: u32 = 3840;
+pub const WIDEST: u32 = 3840;
 
 #[derive(Default)]
 pub struct Hung { walls: BTreeMap<String, Panel>, held: bool, serial: u64, turn: u64 }
@@ -91,7 +91,7 @@ mod tests {
 
     #[test]
     fn a_picture_on_the_desktop_draws_once() {
-        let mut s = kit::Stage::shell(crate::shell(), kit::Room::default(), 1.0);
+        let mut s = crate::stage(crate::shell());
         s.act(|s, act| {
             s.live.data.ink.papers = vec![picture("", false)];
             changed(s, act);
@@ -107,7 +107,7 @@ mod tests {
 
     #[test]
     fn a_fade_keeps_the_old_picture_until_the_new_one_has_landed() {
-        let mut s = kit::Stage::shell(crate::shell(), kit::Room::default(), 1.0);
+        let mut s = crate::stage(crate::shell());
         s.act(|s, act| {
             s.live.data.ink.papers = vec![picture("", true)];
             changed(s, act);

@@ -9,7 +9,6 @@ const json = @import("../../lib/text/json.zig");
 const fmt = @import("../../lib/text/fmt.zig");
 const greeter = @import("greeter.zig");
 
-const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
 pub const default_socket = "/run/dome/seat.sock";
@@ -128,7 +127,7 @@ fn keep(io: Io, line: *sock.Connection, devices: *Devices) End {
 	devices.look();
 
 	var said: [32]u8 = undefined;
-	line.writeLine(std.fmt.bufPrint(&said, "{{\"held\":{d}}}", .{devices.len}) catch unreachable) catch return .gone;
+	line.writeLine(std.fmt.bufPrint(&said, "{{\"held\":{d}}}", .{devices.len}) catch return .gone) catch return .gone;
 	var esc: Escape = .{};
 	var last = fmt.nowMs(io);
 	var told: ?i64 = null;

@@ -5,7 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 
-int yudae_xdg_type(const char *path, char *out, size_t len) {
+int dome_xdg_type(const char *path, char *out, size_t len) {
 	GFile *file = g_file_new_for_path(path);
 	GFileInfo *info = g_file_query_info(file, G_FILE_ATTRIBUTE_STANDARD_CONTENT_TYPE, G_FILE_QUERY_INFO_NONE, NULL, NULL);
 	g_object_unref(file);
@@ -28,7 +28,7 @@ static size_t append(char *out, size_t len, size_t at, GAppInfo *app) {
 	return at + (size_t)written;
 }
 
-int yudae_xdg_handlers(const char *type, char *out, size_t len) {
+int dome_xdg_handlers(const char *type, char *out, size_t len) {
 	size_t at = 0;
 	out[0] = '\0';
 	GAppInfo *chosen = g_app_info_get_default_for_type(type, FALSE);
@@ -43,7 +43,7 @@ int yudae_xdg_handlers(const char *type, char *out, size_t len) {
 	return (int)at;
 }
 
-int yudae_xdg_set_default(const char *type, const char *id) {
+int dome_xdg_set_default(const char *type, const char *id) {
 	GDesktopAppInfo *app = g_desktop_app_info_new(id);
 	if (app == NULL) return -1;
 	gboolean done = g_app_info_set_as_default_for_type(G_APP_INFO(app), type, NULL);

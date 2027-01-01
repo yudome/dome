@@ -29,7 +29,7 @@ let
   settings = config.nix.settings;
   loader = config.boot.loader;
   runtime = {
-    YUDAE_VM_IDLE_DESTROY_MS = toString (cfg.vmIdleHours * 60 * 60 * 1000);
+    DOME_VM_IDLE_DESTROY_MS = toString (cfg.vmIdleHours * 60 * 60 * 1000);
     DOME_BUILD_DISK_GB = toString cfg.buildCacheGb;
   };
 in
@@ -70,7 +70,7 @@ in
     vmIdleHours = lib.mkOption {
       type = lib.types.ints.positive;
       default = 24;
-      description = "Hours a stopped or idle disposable VM is kept before Dome removes it (YUDAE_VM_IDLE_DESTROY_MS).";
+      description = "Hours a stopped or idle disposable VM is kept before Dome removes it (DOME_VM_IDLE_DESTROY_MS).";
     };
   };
 
@@ -120,8 +120,8 @@ in
       };
 
       systemd.timers = lib.mkIf clean.enable { nh-clean.timerConfig.RandomizedDelaySec = lib.mkDefault "30m"; };
-      systemd.user.services = lib.mkIf config.dome.desktop.enable { yudaemond.environment = runtime; };
-      systemd.services.yudae-agent = lib.mkIf config.dome.guest.enable { environment = runtime; };
+      systemd.user.services = lib.mkIf config.dome.desktop.enable { dome.environment = runtime; };
+      systemd.services.dome-agent = lib.mkIf config.dome.guest.enable { environment = runtime; };
 
       systemd.services.dome-flatpak-unused = lib.mkIf config.services.flatpak.enable {
         description = "Remove unused Flatpak runtimes";

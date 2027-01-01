@@ -128,19 +128,18 @@ pub fn fromValue(arena: Allocator, root: std.json.Value) Error!Manifest {
     };
     if (number > version) return error.NewerManifest;
     if (number != version) return error.BadManifest;
+    const Field = enum { version, packages, flatpaks, features };
     var out: Manifest = .{};
     var it = obj.iterator();
     while (it.next()) |entry| {
         const key = entry.key_ptr.*;
         const value = entry.value_ptr.*;
-        if (std.mem.eql(u8, key, "version")) continue;
-        if (std.mem.eql(u8, key, "packages")) {
-            out.packages = try strings(arena, value);
-        } else if (std.mem.eql(u8, key, "flatpaks")) {
-            out.flatpaks = try strings(arena, value);
-        } else if (std.mem.eql(u8, key, "features")) {
-            out.features = try features(arena, value);
-        } else return error.BadManifest;
+        switch (std.meta.stringToEnum(Field, key) orelse return error.BadManifest) {
+            .version => continue,
+            .packages => out.packages = try strings(arena, value),
+            .flatpaks => out.flatpaks = try strings(arena, value),
+            .features => out.features = try features(arena, value),
+        }
     }
     if (!sound(out)) return error.BadManifest;
     return out;
@@ -186,37 +185,28 @@ pub fn valid(kind: Kind, name: []const u8) bool {
     };
 }
 
-pub fn validPackage(name: []const u8) bool {
-    if (name.len > 200) return false;
+fn validDotted(name: []const u8, max_len: usize, min_parts: usize, max_part: usize, digit_after_dot: bool, plus: bool) bool {
+    if (name.len == 0 or name.len > max_len) return false;
     var parts = std.mem.splitScalar(u8, name, '.');
-    var first = true;
-    while (parts.next()) |p| : (first = false) {
-        if (p.len == 0 or !(std.ascii.isAlphabetic(p[0]) or p[0] == '_' or (!first and std.ascii.isDigit(p[0])))) return false;
-        for (p[1..]) |c| if (!(std.ascii.isAlphanumeric(c) or c == '_' or c == '+' or c == '-')) return false;
+    var n: usize = 0;
+    while (parts.next()) |p| : (n += 1) {
+        if (p.len == 0 or p.len > max_part) return false;
+        if (!(std.ascii.isAlphabetic(p[0]) or p[0] == '_' or (digit_after_dot and n > 0 and std.ascii.isDigit(p[0])))) return false;
+        for (p[1..]) |c| if (!(std.ascii.isAlphanumeric(c) or c == '_' or c == '-' or (plus and c == '+'))) return false;
     }
-    return true;
+    return n >= min_parts;
+}
+
+pub fn validPackage(name: []const u8) bool {
+    return validDotted(name, 200, 1, std.math.maxInt(usize), true, true);
 }
 
 pub fn validFlatpak(id: []const u8) bool {
-    if (id.len > 255) return false;
-    var parts = std.mem.splitScalar(u8, id, '.');
-    var n: usize = 0;
-    while (parts.next()) |p| : (n += 1) {
-        if (p.len == 0 or !(std.ascii.isAlphabetic(p[0]) or p[0] == '_')) return false;
-        for (p[1..]) |c| if (!(std.ascii.isAlphanumeric(c) or c == '_' or c == '-')) return false;
-    }
-    return n >= 3;
+    return validDotted(id, 255, 3, std.math.maxInt(usize), false, false);
 }
 
 pub fn validFeatureKey(key: []const u8) bool {
-    if (key.len == 0 or key.len > 120) return false;
-    var parts = std.mem.splitScalar(u8, key, '.');
-    var n: usize = 0;
-    while (parts.next()) |p| : (n += 1) {
-        if (p.len == 0 or p.len > 63 or !(std.ascii.isAlphabetic(p[0]) or p[0] == '_')) return false;
-        for (p[1..]) |c| if (!(std.ascii.isAlphanumeric(c) or c == '_' or c == '-')) return false;
-    }
-    return n >= 1;
+    return validDotted(key, 120, 1, 63, false, false);
 }
 
 fn validFeatureText(s: []const u8) bool {

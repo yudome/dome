@@ -125,7 +125,7 @@ pub fn cmdline(a: Allocator, image: []const u8, shares: []const Share) ![]const 
 	if (shares.len == 0) return image;
 	if (image.len == 0) return error.ShareNeedsKernel;
 	var out: Io.Writer.Allocating = .init(a);
-	try out.writer.print("{s} yudae.shares=", .{image});
+	try out.writer.print("{s} dome.shares=", .{image});
 	for (shares, 0..) |item, index| try out.writer.print("{s}{s}:{s}", .{ if (index > 0) "," else "", if (item.rw) "rw" else "ro", item.guest });
 	if (out.written().len > 2047) return error.TooManyShares;
 	return out.toOwnedSlice();
@@ -237,7 +237,7 @@ test "shares reach the guest on its command line and access survives the record"
 	defer arena.deinit();
 	const a = arena.allocator();
 	const access: Access = .{ .net = "nix", .repo = false, .shares = &.{ .{ .host = "/h/a \"b\"", .guest = "/mnt/a", .rw = false }, .{ .host = "/h/c", .guest = "/workspace", .rw = true } } };
-	try std.testing.expectEqualStrings("quiet yudae.shares=ro:/mnt/a,rw:/workspace", try cmdline(a, "quiet", access.shares));
+	try std.testing.expectEqualStrings("quiet dome.shares=ro:/mnt/a,rw:/workspace", try cmdline(a, "quiet", access.shares));
 	try std.testing.expectEqualStrings("quiet", try cmdline(a, "quiet", &.{}));
 	try std.testing.expectError(error.ShareNeedsKernel, cmdline(a, "", access.shares));
 

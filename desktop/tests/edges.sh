@@ -2,7 +2,7 @@
 vm=$1 main=${2:-WAYLAND-1} pictures=$3
 . "$(dirname "$0")/guest.sh"
 
-take() { [ -z "$pictures" ] || { sleep 0.4; yudae vm screenshot "$vm" "$pictures/$1.png" >/dev/null; }; }
+take() { [ -z "$pictures" ] || { sleep 0.4; dome vm screenshot "$vm" "$pictures/$1.png" >/dev/null; }; }
 box() { layers | sed -nE "s/^$main $1 (.*)/\1/p"; }
 beside() {
   local bar popup

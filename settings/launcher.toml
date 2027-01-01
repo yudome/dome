@@ -1,13 +1,9 @@
 # Launcher
 [launcher]
-launcherWidth = 270
 launcherPadding = 12
 launcherGap = 8
-launcherInputHeight = 30
-launcherRowHeight = 28
 launcherFontSize = 16
 launcherIconSize = 20
-launcherIconSlot = 24
 launcherTextGap = 10
 launcherHintShade = 1.5
 launcherRows = 8  # 4..20, rows shown in every launcher mode

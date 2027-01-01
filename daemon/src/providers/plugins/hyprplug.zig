@@ -33,19 +33,16 @@ pub fn live(io: std.Io, allocator: std.mem.Allocator, entries: []const Entry, hy
 	var count: usize = 0;
 
 	for (entries) |entry| {
-		if (std.mem.indexOf(u8, list.out, entry.id) != null) continue;
+		if (std.mem.find(u8, list.out, entry.id) != null) continue;
 
 		for (entry.provides) |item| {
 			if (!std.mem.endsWith(u8, item, ".so") and !std.mem.endsWith(u8, item, ".bin")) continue;
 
 			const binary = std.fmt.allocPrint(allocator, "{s}/{s}", .{ entry.out, item }) catch continue;
-			const result = hypr.ctl(io, allocator, &.{ "plugin", "load", binary }) catch {
-				allocator.free(binary);
-				continue;
-			};
+			defer allocator.free(binary);
+			const result = hypr.ctl(io, allocator, &.{ "plugin", "load", binary }) catch continue;
+			defer result.deinit(allocator);
 			if (result.code == 0) count += 1;
-			result.deinit(allocator);
-			allocator.free(binary);
 		}
 	}
 
@@ -57,7 +54,7 @@ fn runningVersion(out: []const u8) ?[]const u8 {
 	if (!std.mem.startsWith(u8, text, "Hyprland ")) return null;
 
 	const rest = text["Hyprland ".len..];
-	const end = std.mem.indexOfAny(u8, rest, " \t\r\n") orelse rest.len;
+	const end = std.mem.findAny(u8, rest, " \t\r\n") orelse rest.len;
 	if (end == 0) return null;
 
 	return rest[0..end];

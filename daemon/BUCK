@@ -46,12 +46,6 @@ _WAYLAND = {name: "$(location :{}.xml)".format(name) for name in _FETCHED} | {
     for name, (url, sha256) in _FETCHED.items()
 ]
 
-dome_file(
-    name = "wuffs-v0.4.c",
-    sha256 = "458066457347bd6d9bc3c906aa8292bea4488577727569ddd9436fdd89d5f04d",
-    urls = ["https://raw.githubusercontent.com/google/wuffs/v0.4.0-alpha.12/release/c/wuffs-v0.4.c"],
-)
-
 [
     wayland_protocol(
         name = name + suffix,
@@ -91,7 +85,7 @@ _LIBS = [
     "avformat", "avcodec", "avutil", "swscale", "swresample", "pipewire-0.3",
     "ghostty-vt", "freetype", "xkbcommon",
 ]
-_LINK = ["-Wl,-no-as-needed"] + ["-L" + path for path in _LIBDIRS] + ["-Wl,-rpath," + path for path in _LIBDIRS] + ["-l" + lib for lib in _LIBS]
+_LINK = ["-Wl,--gc-sections", "-Wl,-no-as-needed"] + ["-L" + path for path in _LIBDIRS] + ["-Wl,-rpath," + path for path in _LIBDIRS] + ["-l" + lib for lib in _LIBS]
 _ZIG = glob(["src/**/*.zig"]) + ["src/core/fixtures/catalog.json"]
 _ZIG_LIB = glob(["src/lib/**/*.zig"])
 _MODE = select({
@@ -102,11 +96,11 @@ _MODE = select({
 cxx_library(
     name = "daemon_c",
     srcs = glob(["src/c/*.c"], exclude = ["src/c/clockshim.c"]) + [":{}-protocol.c".format(name) for name in _WAYLAND],
-    compiler_flags = ["-std=gnu11"] + ["-isystem" + path for path in _INCLUDES],
+    compiler_flags = ["-std=gnu11", "-ffunction-sections", "-fdata-sections", "-fno-asynchronous-unwind-tables", "-fno-unwind-tables"] + ["-isystem" + path for path in _INCLUDES],
     header_namespace = "",
     headers = {file.removeprefix("src/c/"): file for file in glob(["src/c/*.h"])} |
-              {name + "-client-protocol.h": ":{}-client-protocol.h".format(name) for name in _WAYLAND} |
-              {"wuffs-v0.4.c": ":wuffs-v0.4.c"},
+              {name + "-client-protocol.h": ":{}-client-protocol.h".format(name) for name in _WAYLAND},
+    deps = ["//daemon/image:image"],
     link_whole = True,
     preferred_linkage = "static",
     visibility = ["PUBLIC"],
@@ -117,24 +111,18 @@ zig_version(
     version = read_config("dome", "version", "dev"),
 )
 
-[
-    zig_binary(
-        name = name,
-        srcs = _ZIG,
-        modules = [":version"],
-        deps = [":daemon_c"],
-        flags = flags,
-        linker_flags = _LINK,
-        main = main,
-    )
-    for name, main, flags in [
-        ("yudaemond", "src/main.zig", _MODE),
-        ("yudaemond-sim", "src/main.zig", ["-fno-llvm"]),
-    ]
-]
+zig_binary(
+    name = "dome",
+    srcs = _ZIG,
+    modules = [":version"],
+    deps = [":daemon_c"],
+    flags = _MODE,
+    linker_flags = _LINK,
+    main = "src/main.zig",
+)
 
 zig_binary(
-    name = "yudaemond-headless",
+    name = "dome-headless",
     srcs = _ZIG,
     modules = [":version"],
     flags = _MODE,
@@ -161,11 +149,11 @@ zig_test(
     deps = [":daemon_c"],
     env = {
         "DOTFILES_REPO": ".",
-        "YUDAE_LAUNCHER_INDEX": "assets/launcher-index.bin.gz",
+        "DOME_LAUNCHER_INDEX": "assets/launcher-index.bin.gz",
     },
     files = {
         "assets/launcher-index.bin.gz": "//assets:launcher-index",
-        "tools/yudae-clock.so": "//tools:yudae-clock.so",
+        "tools/dome-clock.so": "//tools:dome-clock.so",
         "templates": "//:templates",
     },
     flags = ["-fno-llvm"],

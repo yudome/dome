@@ -25,11 +25,12 @@ pub const Mode = struct {
 	name: []const u8,
 	mark: []const u8,
 	glyph: []const u8,
+	empty: []const u8 = "Nothing matches",
 };
 
 pub const modes = [_]Mode{
-	.{ .mode = "clipboard", .name = "Clipboard", .mark = "", .glyph = glyph_clip },
-	.{ .mode = "procs", .name = "Processes", .mark = "%", .glyph = glyph_process },
+	.{ .mode = "clipboard", .name = "Clipboard", .mark = "", .glyph = glyph_clip, .empty = "Nothing copied yet" },
+	.{ .mode = "procs", .name = "Processes", .mark = "%", .glyph = glyph_process, .empty = "" },
 	.{ .mode = "emoji", .name = "Emoji & Kaomoji", .mark = ":", .glyph = glyph_emoji },
 };
 
@@ -67,17 +68,15 @@ pub const web_searches = [_]struct { name: []const u8, url: []const u8, glyph: [
 
 pub const ignored = [_][]const u8{ "avahi-discover", "bssh", "bvnc" };
 
+const remembered = [_][]const u8{ "app:", "saved:", "cmd:", "emoji:", "wall:", "file:" };
+const staying = [_][]const u8{ "mode", "group", "wallpaper", "theme", "color", "font", "feature" };
+
 pub const View = struct {
 	mode: []const u8,
 	prompt: []const u8,
 	search: []const u8,
 	empty: []const u8,
 };
-
-pub fn promptOf(mode: ?Mode) []const u8 {
-	const entry = mode orelse return glyph_prompt;
-	return entry.glyph;
-}
 
 pub fn modeOf(mode: []const u8) ?Mode {
 	for (modes) |entry| {
@@ -101,27 +100,14 @@ pub fn parentOf(id: []const u8) []const u8 {
 	return id[0 .. std.mem.lastIndexOfScalar(u8, id, '/') orelse 0];
 }
 
-pub fn emptyOf(mode: []const u8) []const u8 {
-	if (std.mem.eql(u8, mode, "clipboard")) return "Nothing copied yet";
-	if (std.mem.eql(u8, mode, "procs")) return "";
-
-	return "Nothing matches";
-}
-
 pub fn rememberable(id: []const u8) bool {
-	return std.mem.startsWith(u8, id, "app:") or
-		std.mem.startsWith(u8, id, "saved:") or
-		std.mem.startsWith(u8, id, "cmd:") or
-		std.mem.startsWith(u8, id, "emoji:") or
-		std.mem.startsWith(u8, id, "wall:") or
-		std.mem.startsWith(u8, id, "file:");
+	for (remembered) |prefix| if (std.mem.startsWith(u8, id, prefix)) return true;
+	return false;
 }
 
 /// Whether the launcher stays open after a row of this kind is chosen.
 pub fn stays(kind: []const u8) bool {
-	for ([_][]const u8{ "mode", "group", "wallpaper", "theme", "color", "font", "feature" }) |entry| {
-		if (std.mem.eql(u8, entry, kind)) return true;
-	}
+	for (staying) |entry| if (std.mem.eql(u8, entry, kind)) return true;
 	return false;
 }
 
@@ -167,15 +153,12 @@ pub fn nameAlias(id: []const u8, name: []const u8) []const u8 {
 	return name;
 }
 
+fn modeView(entry: Mode, search: []const u8) View {
+	return .{ .mode = entry.mode, .prompt = entry.glyph, .search = search, .empty = entry.empty };
+}
+
 pub fn effective(arena: Allocator, forced: []const u8, group: []const u8, query: []const u8) View {
-	if (modeOf(forced)) |entry| {
-		return .{
-			.mode = entry.mode,
-			.prompt = entry.glyph,
-			.search = query,
-			.empty = emptyOf(entry.mode),
-		};
-	}
+	if (modeOf(forced)) |entry| return modeView(entry, query);
 
 	if (groupOf(group)) |node| {
 		if (node.page != .none) {
@@ -191,14 +174,7 @@ pub fn effective(arena: Allocator, forced: []const u8, group: []const u8, query:
 
 	const prefix = detectPrefix(query);
 
-	if (prefix.mode.len > 0) {
-		return .{
-			.mode = prefix.mode,
-			.prompt = promptOf(modeOf(prefix.mode)),
-			.search = prefix.text,
-			.empty = emptyOf(prefix.mode),
-		};
-	}
+	if (modeOf(prefix.mode)) |entry| return modeView(entry, prefix.text);
 
 	return .{ .mode = "", .prompt = glyph_prompt, .search = query, .empty = "Nothing matches" };
 }

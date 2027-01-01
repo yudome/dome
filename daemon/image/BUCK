@@ -1,0 +1,12 @@
+load("//build:rust.bzl", "dome_rust")
+
+dome_rust(
+    name = "image",
+    rustc_flags = ["-Cpanic=abort"],
+)
+
+dome_rust(
+    name = "test",
+    kind = "test",
+    dev = True,
+)

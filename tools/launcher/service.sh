@@ -46,15 +46,11 @@ make_keys() (
 )
 
 service_config() {
-	local text disk=$((SETTINGS[disk_gb] * GB))
+	local text disk=$((SETTINGS[disk_gb] * GB)) item
 	text=$(<"$NATIVELINK_CONFIG")
-	text=${text//@service@/"$SERVICE"}
-	text=${text//@keys@/"$KEYS"}
-	text=${text//@port@/"$PORT"}
-	text=${text//@worker_port@/"$((PORT + 1))"}
-	text=${text//@cpus@/"${SETTINGS[cpus]}"}
-	text=${text//@memory_kb@/"$(budget_kb)"}
-	text=${text//@libraries@/"${LD_LIBRARY_PATH:-}"}
+	for item in service="$SERVICE" keys="$KEYS" port="$PORT" worker_port="$((PORT + 1))" cpus="${SETTINGS[cpus]}" memory_kb="$(budget_kb)" libraries="${LD_LIBRARY_PATH:-}"; do
+		text=${text//@${item%%=*}@/${item#*=}}
+	done
 	text=${text//\"@cas_bytes@\"/$((disk * 3 / 4))}
 	echo "$text"
 }

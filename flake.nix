@@ -26,6 +26,7 @@
   outputs =
     { self, nixpkgs, ... }@inputs:
     let
+      lib = nixpkgs.lib;
       nixos = import ./nix/nixos.nix { inherit self inputs; };
       systems = [
         "x86_64-linux"
@@ -33,11 +34,10 @@
       ];
       each =
         f:
-        nixpkgs.lib.genAttrs systems (
+        lib.genAttrs systems (
           system:
           let
             pkgs = import nixpkgs { inherit system; };
-            lib = nixpkgs.lib;
             ctx = import ./nix/context.nix { inherit self pkgs lib; };
           in
           f ctx
@@ -45,7 +45,7 @@
     in
     {
       inherit (nixos) nixosModules nixosConfigurations checks;
-      packages = nixpkgs.lib.recursiveUpdate (each (ctx: import ./nix/packages.nix ctx)) nixos.packages;
+      packages = lib.recursiveUpdate (each (ctx: import ./nix/packages.nix ctx)) nixos.packages;
       apps = each (ctx: import ./nix/apps.nix ctx);
       devShells = each (ctx: { default = import ./nix/devshell.nix ctx; });
     };

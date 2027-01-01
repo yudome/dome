@@ -43,10 +43,10 @@ pub fn parse(arena: Allocator, body: []const u8, locale: []const u8) !Entry {
 			}
 			continue;
 		}
-		const split = std.mem.indexOfScalar(u8, line, '=') orelse continue;
+		const split = std.mem.findScalar(u8, line, '=') orelse continue;
 		var key = std.mem.trimEnd(u8, line[0..split], " \t");
 		var rank: u8 = 1;
-		if (std.mem.indexOfScalar(u8, key, '[')) |open| {
+		if (std.mem.findScalar(u8, key, '[')) |open| {
 			rank = localeRank(std.mem.trimEnd(u8, key[open + 1 ..], "]"), locale);
 			key = key[0..open];
 			if (rank == 0) continue;
@@ -87,15 +87,15 @@ pub fn parse(arena: Allocator, body: []const u8, locale: []const u8) !Entry {
 }
 
 fn localeRank(tag: []const u8, locale: []const u8) u8 {
-	const plain = locale[0 .. std.mem.indexOfAny(u8, locale, ".@") orelse locale.len];
+	const plain = locale[0 .. std.mem.findAny(u8, locale, ".@") orelse locale.len];
 	if (plain.len == 0) return 0;
 	if (std.mem.eql(u8, tag, plain)) return 3;
-	const language = plain[0 .. std.mem.indexOfScalar(u8, plain, '_') orelse plain.len];
+	const language = plain[0 .. std.mem.findScalar(u8, plain, '_') orelse plain.len];
 	return if (std.mem.eql(u8, tag, language)) 2 else 0;
 }
 
 fn unescape(arena: Allocator, text: []const u8) ![]const u8 {
-	if (std.mem.indexOfScalar(u8, text, '\\') == null) return arena.dupe(u8, text);
+	if (std.mem.findScalar(u8, text, '\\') == null) return arena.dupe(u8, text);
 	var out: std.ArrayList(u8) = .empty;
 	var at: usize = 0;
 	while (at < text.len) : (at += 1) {
@@ -168,13 +168,13 @@ pub fn argv(arena: Allocator, exec: []const u8, fill: Fill) ![]const []const u8 
 }
 
 pub fn takesTarget(exec: []const u8) bool {
-	for ([_][]const u8{ "%f", "%F", "%u", "%U" }) |code| if (std.mem.indexOf(u8, exec, code) != null) return true;
+	for ([_][]const u8{ "%f", "%F", "%u", "%U" }) |code| if (std.mem.find(u8, exec, code) != null) return true;
 	return false;
 }
 
 pub fn percent(writer: *std.Io.Writer, bytes: []const u8, plain: []const u8) !void {
 	for (bytes) |byte| {
-		if (std.ascii.isAlphanumeric(byte) or std.mem.indexOfScalar(u8, plain, byte) != null) try writer.writeByte(byte) else try writer.print("%{X:0>2}", .{byte});
+		if (std.ascii.isAlphanumeric(byte) or std.mem.findScalar(u8, plain, byte) != null) try writer.writeByte(byte) else try writer.print("%{X:0>2}", .{byte});
 	}
 }
 

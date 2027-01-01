@@ -17,8 +17,7 @@ pub fn imageMagic(body: []const u8) ?[]const u8 {
 }
 
 pub fn imageFormat(preview: []const u8) []const u8 {
-	if (!std.mem.startsWith(u8, preview, "[[")) return "";
-	if (std.mem.indexOf(u8, preview, "binary data") == null) return "";
+	if (!std.mem.startsWith(u8, preview, "[[") or std.mem.indexOf(u8, preview, "binary data") == null) return "";
 
 	const formats = [_][]const u8{ "png", "jpeg", "jpg", "gif", "webp", "bmp", "ico", "tiff", "tif" };
 
@@ -133,7 +132,4 @@ test "clip sources and times are read by id" {
 test "clipboard previews know images from text" {
 	try std.testing.expectEqualStrings("png", imageFormat("[[ binary data 100x100 png 4.2 KiB ]]"));
 	try std.testing.expectEqualStrings("", imageFormat("just some text"));
-	try std.testing.expectEqualStrings("helium", sourceOf("1622 Alacritty\n1625 helium\n", "1625"));
-	try std.testing.expectEqualStrings("Alacritty", sourceOf("1622 Alacritty\n1625 helium\n", "1622"));
-	try std.testing.expectEqualStrings("", sourceOf("1622 Alacritty\n", "9"));
 }

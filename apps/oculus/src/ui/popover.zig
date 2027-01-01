@@ -83,31 +83,24 @@ pub fn layout(text: *Text, kind: Kind, anchor: Rect, body: Rect, win_w: f32, s: 
             const room = body.y - 16;
             const w: f32 = 252;
             const h = 3 * row_h + 26 + 2 * pad;
-            if (room >= h and win_w >= w + 16) {
-                l.box = place(anchor, body, win_w, w, h);
-                var y = l.box.y + pad;
-                l.header = .{ .x = l.box.x + pad + 10, .y = y, .w = w - 2 * pad, .h = 22 };
-                y += 22;
-                const cw = (w - 2 * pad) / @as(f32, speeds.len);
-                for (speeds, speed_labels, 0..) |sp, lab, i| {
-                    l.add(.{ .rect = .{ .x = l.box.x + pad + cw * @as(f32, @floatFromInt(i)), .y = y, .w = cw, .h = row_h }, .action = .{ .speed = sp }, .label = lab, .checked = @abs(s.speed - sp) < 0.01, .chip = true });
-                }
-                y += row_h + 4;
-                l.add(.{ .rect = .{ .x = l.box.x + pad, .y = y, .w = w - 2 * pad, .h = row_h }, .action = .loop, .label = "Loop", .icon = glyph.repeat, .checked = s.looping });
-                y += row_h;
-                l.add(.{ .rect = .{ .x = l.box.x + pad, .y = y, .w = w - 2 * pad, .h = row_h }, .action = .reveal, .label = reveal_label, .icon = glyph.folder });
+            const wide = room >= h and win_w >= w + 16;
+            l.box = if (wide) place(anchor, body, win_w, w, h) else .{ .x = body.x + 8, .y = body.y + 6, .w = body.w - 16, .h = row_h + 2 * pad };
+            if (wide) l.header = .{ .x = l.box.x + pad + 10, .y = l.box.y + pad, .w = w - 2 * pad, .h = 22 };
+            const inner_x = l.box.x + pad;
+            const inner_w = l.box.w - 2 * pad;
+            const y = l.box.y + pad + (if (wide) @as(f32, 22) else 0);
+            const icons: f32 = if (wide) 0 else 2 * 34;
+            const cw = (inner_w - icons) / @as(f32, speeds.len);
+            for (speeds, speed_labels, 0..) |sp, lab, i| {
+                l.add(.{ .rect = .{ .x = inner_x + cw * @as(f32, @floatFromInt(i)), .y = y, .w = cw, .h = row_h }, .action = .{ .speed = sp }, .label = lab, .checked = @abs(s.speed - sp) < 0.01, .chip = true });
+            }
+            if (wide) {
+                l.add(.{ .rect = .{ .x = inner_x, .y = y + row_h + 4, .w = inner_w, .h = row_h }, .action = .loop, .label = "Loop", .icon = glyph.repeat, .checked = s.looping });
+                l.add(.{ .rect = .{ .x = inner_x, .y = y + 2 * row_h + 4, .w = inner_w, .h = row_h }, .action = .reveal, .label = reveal_label, .icon = glyph.folder });
             } else {
-                l.box = .{ .x = body.x + 8, .y = body.y + 6, .w = body.w - 16, .h = row_h + 2 * pad };
-                const icons: f32 = 2 * 34;
-                const cw = (l.box.w - 2 * pad - icons) / @as(f32, speeds.len);
-                var x = l.box.x + pad;
-                for (speeds, speed_labels) |sp, lab| {
-                    l.add(.{ .rect = .{ .x = x, .y = l.box.y + pad, .w = cw, .h = row_h }, .action = .{ .speed = sp }, .label = lab, .checked = @abs(s.speed - sp) < 0.01, .chip = true });
-                    x += cw;
-                }
-                l.add(.{ .rect = .{ .x = x, .y = l.box.y + pad, .w = 34, .h = row_h }, .action = .loop, .icon = glyph.repeat, .checked = s.looping, .chip = true });
-                x += 34;
-                l.add(.{ .rect = .{ .x = x, .y = l.box.y + pad, .w = 34, .h = row_h }, .action = .reveal, .icon = glyph.folder, .chip = true });
+                const x = inner_x + cw * @as(f32, @floatFromInt(speeds.len));
+                l.add(.{ .rect = .{ .x = x, .y = y, .w = 34, .h = row_h }, .action = .loop, .icon = glyph.repeat, .checked = s.looping, .chip = true });
+                l.add(.{ .rect = .{ .x = x + 34, .y = y, .w = 34, .h = row_h }, .action = .reveal, .icon = glyph.folder, .chip = true });
             }
         },
     }

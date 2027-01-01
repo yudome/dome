@@ -81,13 +81,10 @@ fn thumb(s: &Dome, ui: &mut Ui<Dome>) -> Node<Dome> {
 mod tests {
     use super::*;
     use crate::data::Corners;
-    use kit::{Room, Stage, Surface};
+    use kit::{Stage, Surface};
 
     fn stage() -> Stage<Dome> {
-        source::pretend();
-        source::still();
-        let mut s = Stage::shell(crate::shell(), Room::default(), 1.0);
-        assert!(s.wait(Duration::from_secs(5), |s| s.live.data.settings.app_chip_height > 0.0));
+        let mut s = crate::ready(crate::shell(), |s| s.live.data.settings.app_chip_height > 0.0);
         s.act(|s, act| {
             s.live.data.screenshot = data(Some("/tmp/one.png"));
             changed(s, act);
@@ -97,7 +94,7 @@ mod tests {
     }
 
     fn data(path: Option<&str>) -> crate::data::Screenshot {
-        crate::data::Screenshot { latest: path.map(|p| Shot { path: p.into(), width: 1600.0, height: 800.0, monitor: "sim".into() }), after: "thumbnail".into(), thumb: Corners { ms: 60_000, corner: "bottomRight".into(), size: 220.0 } }
+        crate::data::Screenshot { latest: path.map(|p| Shot { path: p.into(), width: 1600.0, height: 800.0, monitor: "DP-1".into() }), after: "thumbnail".into(), thumb: Corners { ms: 60_000, corner: "bottomRight".into(), size: 220.0 } }
     }
 
     #[test]

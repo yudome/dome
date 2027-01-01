@@ -1,7 +1,7 @@
-use crate::{Bar, Box, Color, Frame, Image, Layer, LockNews, Node, Part, Picture, Remote, Screen, Seat, Shader, Shell, Text, Ui, act::{Ask, Change, Held, Hub, Shared, Spot}, color, effect, place::{self, Mark, Rect}, press::mark, reload, size, space, surface::{Away, Body, FRAME, Keys, Moved, Set, Spare, Stirred, Turned, flaps, spare}, text, theme, tip};
-use rune::{AppHandle, AppSpec, El, KeyEvent, Tx};
+use crate::{Bar, Box, Color, Frame, Image, Layer, LockNews, Node, Part, Picture, Remote, Screen, Seat, Shader, Shell, Text, Ui, act::{Ask, Change, Held, Hub, Shared, Spot}, color, effect, place::{self, Mark, Rect}, press::mark, size, space, surface::{Away, Body, FRAME, Set, Spare, flaps, spare}, text, theme, tip};
+use rune::{El, Tx};
 use crate::part::el;
-use std::{cell::{Cell, RefCell}, rc::Rc, sync::{Arc, Mutex, OnceLock}, time::Duration};
+use std::{cell::{Cell, RefCell}, rc::Rc, sync::{Arc, Mutex}, time::Duration};
 
 pub struct Room { pub(crate) size: (f32, f32), pub(crate) wallpaper: Option<Picture>, pub(crate) windows: bool }
 
@@ -17,7 +17,7 @@ struct Shown { name: &'static str, open: bool, gone_at: Option<f64> }
 
 pub(crate) struct Sim<S: 'static> { set: Set<S>, room: Room, shown: RefCell<Vec<Shown>>, locked: Cell<bool>, turned: RefCell<Vec<(&'static str, bool)>> }
 
-pub(crate) struct Post<S: 'static> { waiting: Mutex<Vec<Change<S>>>, poke: OnceLock<AppHandle<Held<S>>> }
+pub(crate) struct Post<S: 'static> { waiting: Mutex<Vec<Change<S>>> }
 
 impl<S: 'static> Post<S> {
     pub(crate) fn drain(&self, h: &mut Held<S>, tx: &mut Tx) -> bool {
@@ -27,50 +27,28 @@ impl<S: 'static> Post<S> {
         any
     }
     pub(crate) fn any(&self) -> bool { !self.waiting.lock().unwrap().is_empty() }
-    fn poke(self: &Arc<Self>) {
-        let post = self.clone();
-        if let Some(app) = self.poke.get() { app.update_if(move |h, tx| post.drain(h, tx)) }
-    }
 }
 
-const NAME: &str = "simulator";
+const NAME: &str = "stage";
 
 fn scope(name: &str) -> String { format!("surface-{name}") }
 
-pub(crate) fn build<S: 'static>(shell: Shell<S>, room: Room, scale: f32, live: bool) -> (Held<S>, Arc<Post<S>>) {
+pub(crate) fn build<S: 'static>(shell: Shell<S>, room: Room, scale: f32) -> (Held<S>, Arc<Post<S>>) {
     if let Some(own) = shell.theme && let Err(e) = theme::set(own) { eprintln!("{e}") }
-    let post = Arc::new(Post { waiting: Mutex::default(), poke: OnceLock::new() });
+    let post = Arc::new(Post { waiting: Mutex::default() });
     let far = post.clone();
-    let remote = Remote(Arc::new(move |f| { far.waiting.lock().unwrap().push(f); far.poke() }));
-    if live { reload::watch(remote.clone(), shell.theme) }
+    let remote = Remote(Arc::new(move |f| far.waiting.lock().unwrap().push(f)));
     let state = (shell.init)(remote.clone());
-    if live && let Some(f) = shell.ready { f(remote) }
     let screen = Screen { name: NAME.into(), x: 0.0, y: 0.0, width: room.size.0, height: room.size.1, scale };
     let shown = shell.set.overlays.iter().filter(|o| o.from_start).map(|o| Shown { name: o.name, open: false, gone_at: None }).collect();
     let sim = Rc::new(Sim { set: shell.set, room, shown: RefCell::new(shown), locked: Cell::new(false), turned: RefCell::default() });
     let view = sim.clone();
-    let held = Held { state: Shared::new(state), view: Rc::new(move |s, ui| view.draw(s, ui)), spot: Spot { name: NAME, screen }, hub: Some(sim), body: Body::Plain, open: true, gone_at: None, measured: false, typing: RefCell::default(), tip: None };
+    let held = Held::new(Shared::new(state), Rc::new(move |s, ui| view.draw(s, ui)), Spot { name: NAME, screen }, Some(sim), Body::Plain, true);
     (held, post)
 }
 
-pub fn simulate<S: 'static>(shell: Shell<S>, room: Room) {
-    let (title, size) = (shell.name, room.size);
-    let (held, post) = build(shell, room, 1.0, true);
-    let mut spec = AppSpec::without_init(title, size, Held::draw);
-    spec.poll = Some(|h: &mut Held<S>, clock, tx| h.sweep(clock, tx));
-    spec.on_key = Some(typed);
-    let app = spec.with_state(held).on_modifiers(|h: &mut Held<S>, m, tx| h.held(m, tx));
-    let _ = post.poke.set(app.handle());
-    post.poke();
-    app.run()
-}
-
-pub(crate) fn typed<S>(h: &mut Held<S>, k: &KeyEvent, tx: &mut Tx) -> bool { h.typed(k, tx) }
-
 impl<S: 'static> Sim<S> {
     fn whole(&self) -> Screen { Screen { name: NAME.into(), x: 0.0, y: 0.0, width: self.room.size.0, height: self.room.size.1, scale: 1.0 } }
-
-    fn grabs(&self, name: &str) -> bool { self.set.grabs(name) }
 
     fn hide(&self, tx: &mut Tx, which: impl Fn(&str) -> bool) {
         for s in self.shown.borrow_mut().iter_mut().filter(|s| s.gone_at.is_none() && which(s.name)) {
@@ -83,7 +61,7 @@ impl<S: 'static> Sim<S> {
     }
 
     fn show(&self, tx: &mut Tx, name: &'static str) -> bool {
-        if !self.set.popups.iter().any(|p| p.name == name) && !self.set.overlays.iter().any(|o| o.name == name) { return false }
+        if self.set.popup(name).is_none() && self.set.overlay(name).is_none() { return false }
         self.hide(tx, |n| n != name && self.set.yields(n, name));
         let mut shown = self.shown.borrow_mut();
         let old = shown.iter().position(|s| s.name == name).map(|i| shown.remove(i));
@@ -97,7 +75,7 @@ impl<S: 'static> Sim<S> {
         if self.set.lock.is_none() || self.locked.replace(on) == on { return }
         let Some(f) = self.set.news else { return };
         let ((), asks) = state.clone().act(tx, |s, act| f(s, if on { LockNews::Locked } else { LockNews::Unlocked }, act));
-        self.after(&Spot { name: NAME, screen: Screen { name: NAME.into(), x: 0.0, y: 0.0, width: 0.0, height: 0.0, scale: 1.0 } }, asks, state, tx);
+        self.after(&Spot { name: NAME, screen: self.whole() }, asks, state, tx);
     }
 
     fn bar(&self, b: &'static Bar<S>, r: Rect, s: &S, ui: &mut Ui<S>) -> El {
@@ -125,7 +103,7 @@ impl<S: 'static> Sim<S> {
         let here = ui.1;
         let scale = ui.0.env().scale;
         let screen = Screen { name: NAME.into(), x: 0.0, y: 0.0, width: w, height: h, scale };
-        let local = Held { state: here.state.clone(), view: here.view.clone(), spot: Spot { name: NAME, screen: screen.clone() }, hub: here.hub.clone(), body: Body::Plain, open: true, gone_at: None, measured: false, typing: RefCell::default(), tip: None };
+        let local = Held::new(here.state.clone(), here.view.clone(), Spot { name: NAME, screen: screen.clone() }, here.hub.clone(), Body::Plain, true);
         let ui = &mut Ui(&mut *ui.0, &local);
         self.set.turn(s);
         let whole = Rect { x: 0.0, y: 0.0, w, h };
@@ -140,14 +118,15 @@ impl<S: 'static> Sim<S> {
         }
         let shown: Vec<(&'static str, bool)> = self.shown.borrow().iter().map(|s| (s.name, s.gone_at.is_none())).collect();
         for (name, stays) in shown {
-            let (layer, made) = if let Some(p) = self.set.popups.iter().find(|p| p.name == name) {
+            let (layer, made) = if let Some(p) = self.set.popup(name) {
                 let from = marks.iter().rev().find(|(n, _)| *n == name).and_then(|m| m.1);
                 let side = from.map_or_else(|| self.set.bars.first().map_or(crate::Side::Top, |b| self.set.side(b)), |m| m.0);
-                let under = self.set.stand(name, s, &screen).under(side, p.gap);
+                let stand = self.set.stand(name, s, &screen);
+                let under = stand.under(side, p.gap);
                 let body = Body::Float { width: p.width, framed: p.framed, line: p.line, motion: p.motion, from: (!p.still).then_some(side), under, room: None };
                 let inside = (p.view)(s, ui);
-                (Layer::Overlay, self.float(name, body, inside, free, |own| place::popup(&self.set, p, &screen, from, self.set.stand(name, s, &screen), own), spare(p.framed, under), |own| self.set.far(name, s, &screen, Some(own)), ui))
-            } else if let Some(o) = self.set.overlays.iter().find(|o| o.name == name) {
+                (Layer::Overlay, self.float(name, body, inside, free, |own| place::popup(&self.set, p, &screen, from, stand, own), spare(p.framed, under), |own| self.set.far(name, s, &screen, Some(own)), ui))
+            } else if let Some(o) = self.set.overlay(name) {
                 let inside = (o.view)(s, ui);
                 let made = if o.full {
                     let open = self.shown.borrow().iter().any(|s| s.name == name && s.open);
@@ -158,7 +137,7 @@ impl<S: 'static> Sim<S> {
                 };
                 (o.layer, made)
             } else { continue };
-            if stays && self.grabs(name) {
+            if stays && self.set.grabs(name) {
                 layers[layer as usize].push(el().absolute(0.0, 0.0).w(w).h(h).key("outside").label("Outside").on_press(|h: &mut Held<S>, tx: &mut Tx| { h.shut(tx); }));
             }
             layers[layer as usize].push(made);
@@ -198,6 +177,7 @@ fn windows<S: 'static>(free: Rect) -> Vec<El> {
 }
 
 impl<S: 'static> Hub<S> for Sim<S> {
+    fn set(&self) -> &Set<S> { &self.set }
     fn after(&self, from: &Spot, asks: Vec<Ask>, state: &Shared<S>, tx: &mut Tx) -> bool {
         let mut back = false;
         for ask in asks {
@@ -207,7 +187,7 @@ impl<S: 'static> Hub<S> for Sim<S> {
                 Ask::Close(n) => self.hide(tx, |name| name == n),
                 Ask::Toggle(n) if self.is_open(n) => self.hide(tx, |name| name == n),
                 Ask::Toggle(n) => back |= self.show(tx, n),
-                Ask::ClosePopups => self.hide(tx, |name| self.set.popups.iter().any(|p| p.name == name)),
+                Ask::ClosePopups => self.hide(tx, |name| self.set.popup(name).is_some()),
                 Ask::CloseAll => self.hide(tx, |name| self.set.passes(name)),
                 Ask::Lock => self.lock(true, state, tx),
                 Ask::Unlock => self.lock(false, state, tx),
@@ -224,23 +204,14 @@ impl<S: 'static> Hub<S> for Sim<S> {
         back
     }
     fn gone(&self, _: &Spot) {}
-    fn stays(&self, name: &str) -> bool { self.set.stays(name) }
-    fn stir(&self, name: &str) -> Option<Stirred<S>> { self.set.stir(name) }
-    fn keys(&self, name: &str) -> Option<Keys<S>> { self.set.keys(name) }
-    fn shift(&self, name: &str) -> Option<Turned<S>> { self.set.shift(name) }
-    fn lifted(&self, name: &str) -> Option<Turned<S>> { self.set.lifted(name) }
-    fn through(&self, name: &str, s: &S) -> bool { self.set.through(name, s) }
-    fn seat(&self, name: &str, s: &S) -> Seat { self.set.seat(name, s) }
-    fn moved(&self, name: &str) -> Option<Moved<S>> { self.set.moved(name) }
     fn is_open(&self, name: &str) -> bool { self.shown.borrow().iter().any(|s| s.name == name && s.gone_at.is_none()) }
     fn front(&self, state: &S) -> Option<&'static str> {
         if self.locked.get() { return self.set.lock.map(|l| l.name) }
-        self.shown.borrow().iter().rev().find(|s| s.gone_at.is_none() && (self.grabs(s.name) || self.set.holds(s.name, state, &self.whole()))).map(|s| s.name)
+        self.shown.borrow().iter().rev().find(|s| s.gone_at.is_none() && (self.set.grabs(s.name) || self.set.holds(s.name, state, &self.whole()))).map(|s| s.name)
     }
     fn known(&self, name: &str) -> Option<Ask> {
         self.set.known(name).map(|a| if let Ask::Toggle(n) = a { Ask::Open(n) } else { a })
     }
-    fn names(&self) -> Vec<&'static str> { self.set.names() }
     fn mounted(&self, name: &str) { if let Some(s) = self.shown.borrow_mut().iter_mut().find(|s| s.name == name && s.gone_at.is_none()) { s.open = true } }
     fn sweep(&self, clock: f64) -> bool {
         let mut shown = self.shown.borrow_mut();

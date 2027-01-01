@@ -8,6 +8,7 @@ const sleep = @import("../../lib/sys/sleep.zig");
 const proc = @import("../../lib/sys/proc.zig");
 const watch = @import("../../lib/sys/watch.zig");
 const fmt = @import("../../lib/text/fmt.zig");
+const setStr = @import("../../lib/text/str.zig").setStr;
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -175,10 +176,7 @@ pub const Icons = struct {
 		const urls = self.allocator.alloc(?[]u8, entries.len) catch return;
 
 		defer {
-			for (urls) |url| {
-				if (url) |value| self.allocator.free(value);
-			}
-
+			for (urls) |url| if (url) |value| self.allocator.free(value);
 			self.allocator.free(urls);
 		}
 
@@ -305,9 +303,8 @@ pub const Icons = struct {
 
 		const hit = self.resolver.lookupPid(pid);
 		self.remember(key, hit.name);
-		const path = hit.path;
-		const url = if (path.len > 0) std.fmt.allocPrint(self.allocator, "file://{s}", .{path}) catch "" else "";
-		defer if (url.len > 0) self.allocator.free(url);
+		const url = if (hit.path.len > 0) std.fmt.allocPrint(self.allocator, "file://{s}", .{hit.path}) catch "" else "";
+		defer self.allocator.free(url);
 
 		self.store(key, url);
 	}
@@ -315,15 +312,13 @@ pub const Icons = struct {
 	fn resolveName(self: *Icons, raw: []const u8, name: []const u8) void {
 		const hit = self.resolver.lookup(name);
 		self.remember(name, hit.name);
-		const alias_name = std.mem.trim(u8, raw, " \t\r\n");
-		if (!std.mem.eql(u8, alias_name, name)) self.remember(alias_name, hit.name);
-		const path = hit.path;
-		const url = if (path.len > 0) std.fmt.allocPrint(self.allocator, "file://{s}", .{path}) catch "" else "";
-		defer if (url.len > 0) self.allocator.free(url);
+		const alias = std.mem.trim(u8, raw, " \t\r\n");
+		if (!std.mem.eql(u8, alias, name)) self.remember(alias, hit.name);
+		const url = if (hit.path.len > 0) std.fmt.allocPrint(self.allocator, "file://{s}", .{hit.path}) catch "" else "";
+		defer self.allocator.free(url);
 
 		self.store(name, url);
 
-		const alias = std.mem.trim(u8, raw, " \t\r\n");
 		if (!std.mem.eql(u8, alias, name)) self.store(alias, url);
 	}
 
@@ -334,60 +329,17 @@ pub const Icons = struct {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
 
-		if (self.names.getPtr(cleaned)) |value| {
-			if (std.mem.eql(u8, value.*, icon)) return;
-			const copy = self.allocator.dupe(u8, icon) catch return;
-			self.allocator.free(value.*);
-			value.* = copy;
-			self.cache.clear(self.allocator);
-			return;
-		}
-
-		const key_copy = self.allocator.dupe(u8, cleaned) catch return;
-		const value_copy = self.allocator.dupe(u8, icon) catch {
-			self.allocator.free(key_copy);
-			return;
-		};
-		self.cache.clear(self.allocator);
-		self.names.put(self.allocator, key_copy, value_copy) catch {
-			self.allocator.free(key_copy);
-			self.allocator.free(value_copy);
-		};
+		if (setMap(self.allocator, &self.names, cleaned, icon)) self.cache.clear(self.allocator);
 	}
 
 	fn store(self: *Icons, key: []const u8, value: []const u8) void {
-		self.mutex.lockUncancelable(self.io);
-
-		const entry = self.asked.getEntry(key);
 		var changed = false;
-
-		if (entry) |found| {
-			if (!std.mem.eql(u8, found.value_ptr.*, value)) {
-				self.allocator.free(found.value_ptr.*);
-				found.value_ptr.* = self.allocator.dupe(u8, value) catch "";
-				changed = true;
-			}
-		} else {
-			const key_copy = self.allocator.dupe(u8, key) catch {
-				self.mutex.unlock(self.io);
-				return;
-			};
-			const value_copy = self.allocator.dupe(u8, value) catch {
-				self.allocator.free(key_copy);
-				self.mutex.unlock(self.io);
-				return;
-			};
-
-			self.asked.put(self.allocator, key_copy, value_copy) catch {
-				self.allocator.free(key_copy);
-				self.allocator.free(value_copy);
-			};
-
-			changed = true;
+		{
+			self.mutex.lockUncancelable(self.io);
+			defer self.mutex.unlock(self.io);
+			changed = setMap(self.allocator, &self.asked, key, value);
+			if (changed) self.cache.clear(self.allocator);
 		}
-
-		if (changed) self.cache.clear(self.allocator);
-		self.mutex.unlock(self.io);
 
 		if (changed) self.hub.publish();
 	}
@@ -401,38 +353,48 @@ pub const Icons = struct {
 
 	fn encode(self: *Icons, writer: *Writer) !void {
 		try writer.writeAll("{\"map\":{");
-
-		var it = self.asked.iterator();
-		var first = true;
-
-		while (it.next()) |entry| {
-			if (!first) try writer.writeAll(",");
-			first = false;
-
-			try json.write(writer, entry.key_ptr.*);
-			try writer.writeAll(":");
-			try json.write(writer, entry.value_ptr.*);
-		}
-
+		try writeMap(writer, &self.asked);
 		try writer.writeAll("},\"theme\":");
 		try json.write(writer, self.theme_buf[0..self.theme_len]);
 		try writer.writeAll(",\"names\":{");
-
-		var names = self.names.iterator();
-		first = true;
-
-		while (names.next()) |entry| {
-			if (!first) try writer.writeAll(",");
-			first = false;
-
-			try json.write(writer, entry.key_ptr.*);
-			try writer.writeAll(":");
-			try json.write(writer, entry.value_ptr.*);
-		}
-
+		try writeMap(writer, &self.names);
 		try writer.writeAll("}}");
 	}
 };
+
+fn setMap(allocator: Allocator, map: *std.StringHashMapUnmanaged([]u8), key: []const u8, value: []const u8) bool {
+	if (map.getPtr(key)) |found| {
+		if (std.mem.eql(u8, found.*, value)) return false;
+		setStr(allocator, found, value) catch return false;
+		return true;
+	}
+
+	const key_copy = allocator.dupe(u8, key) catch return false;
+	const value_copy = allocator.dupe(u8, value) catch {
+		allocator.free(key_copy);
+		return false;
+	};
+	map.put(allocator, key_copy, value_copy) catch {
+		allocator.free(key_copy);
+		allocator.free(value_copy);
+		return false;
+	};
+	return true;
+}
+
+fn writeMap(writer: *Writer, map: *const std.StringHashMapUnmanaged([]u8)) !void {
+	var it = map.iterator();
+	var first = true;
+
+	while (it.next()) |entry| {
+		if (!first) try writer.writeAll(",");
+		first = false;
+
+		try json.write(writer, entry.key_ptr.*);
+		try writer.writeAll(":");
+		try json.write(writer, entry.value_ptr.*);
+	}
+}
 
 fn themeOf(body: []const u8) []const u8 {
 	var in_icons = false;
@@ -472,6 +434,15 @@ test "names are trimmed and lose their desktop suffix" {
 	try std.testing.expectEqualStrings("", cleanName(" \n\t "));
 }
 
+fn freeTestMap(allocator: Allocator, map: *std.StringHashMapUnmanaged([]u8)) void {
+	var it = map.iterator();
+	while (it.next()) |entry| {
+		allocator.free(entry.key_ptr.*);
+		allocator.free(entry.value_ptr.*);
+	}
+	map.deinit(allocator);
+}
+
 test "every app entry is resolved before the map is ever asked" {
 	const io = std.Io.Threaded.global_single_threaded.io();
 	const allocator = std.testing.allocator;
@@ -482,29 +453,12 @@ test "every app entry is resolved before the map is ever asked" {
 
 	resolver.scanned_at = 1;
 	try resolver.files.put(allocator, try allocator.dupe(u8, "top"), try allocator.dupe(u8, "/icons/top.svg"));
-	defer {
-		var it = resolver.files.iterator();
-		while (it.next()) |entry| {
-			allocator.free(entry.key_ptr.*);
-			allocator.free(entry.value_ptr.*);
-		}
-		resolver.files.deinit(allocator);
-	}
+	defer freeTestMap(allocator, &resolver.files);
 
 	const self = try Icons.create(allocator, io, &hub, resolver);
 	defer {
-		var it = self.asked.iterator();
-		while (it.next()) |entry| {
-			allocator.free(entry.key_ptr.*);
-			allocator.free(entry.value_ptr.*);
-		}
-		self.asked.deinit(allocator);
-		var names = self.names.iterator();
-		while (names.next()) |entry| {
-			allocator.free(entry.key_ptr.*);
-			allocator.free(entry.value_ptr.*);
-		}
-		self.names.deinit(allocator);
+		freeTestMap(allocator, &self.asked);
+		freeTestMap(allocator, &self.names);
 		self.cache.clear(self.allocator);
 		allocator.destroy(self);
 	}

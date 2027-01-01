@@ -1,6 +1,8 @@
 const std = @import("std");
 const sortmod = @import("lib/sort.zig");
 const proc = @import("lib/sys/proc.zig");
+const color = @import("lib/text/color.zig");
+const pngmod = @import("lib/media/png.zig");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const width = 2560;
@@ -21,11 +23,11 @@ fn hexRgb(value: []const u8) ?Rgb {
 	var text = value;
 	if (text.len > 0 and text[0] == '#') text = text[1..];
 	if (text.len == 8) text = text[2..];
-	if (text.len != 6) return null;
+	const rgb = color.parse(text) orelse return null;
 	return .{
-		.r = @as(f32, @floatFromInt(std.fmt.parseInt(u8, text[0..2], 16) catch return null)) / 255,
-		.g = @as(f32, @floatFromInt(std.fmt.parseInt(u8, text[2..4], 16) catch return null)) / 255,
-		.b = @as(f32, @floatFromInt(std.fmt.parseInt(u8, text[4..6], 16) catch return null)) / 255,
+		.r = @as(f32, @floatFromInt(rgb[0])) / 255,
+		.g = @as(f32, @floatFromInt(rgb[1])) / 255,
+		.b = @as(f32, @floatFromInt(rgb[2])) / 255,
 	};
 }
 fn loadTheme(allocator: Allocator, io: Io, path: []const u8) !Theme {
@@ -34,8 +36,8 @@ fn loadTheme(allocator: Allocator, io: Io, path: []const u8) !Theme {
 	const palette_keys = [_][]const u8{ "borderFallbackColor", "cpuBase", "memoryBase", "weatherBase", "yellow", "red" };
 	var lines = std.mem.splitScalar(u8, body, '\n');
 	while (lines.next()) |raw| {
-		const line = std.mem.trim(u8, if (std.mem.indexOfScalar(u8, raw, '#')) |at| raw[0..at] else raw, " \t\r");
-		const equals = std.mem.indexOfScalar(u8, line, '=') orelse continue;
+		const line = std.mem.trim(u8, if (std.mem.findScalar(u8, raw, '#')) |at| raw[0..at] else raw, " \t\r");
+		const equals = std.mem.findScalar(u8, line, '=') orelse continue;
 		const key = std.mem.trim(u8, line[0..equals], " \t");
 		var value = std.mem.trim(u8, line[equals + 1 ..], " \t");
 		if (value.len < 2 or value[0] != '"' or value[value.len - 1] != '"') continue;
@@ -70,10 +72,8 @@ fn blend(pixels: []u8, x: usize, y: usize, color: Rgb, alpha: f32) void {
 	}
 }
 fn rect(pixels: []u8, x0: usize, y0: usize, x1: usize, y1: usize, color: Rgb) void {
-	var y = y0;
-	while (y < y1 and y < height) : (y += 1) {
-		var x = x0;
-		while (x < x1 and x < width) : (x += 1) blend(pixels, x, y, color, 1);
+	for (y0..@min(y1, height)) |y| {
+		for (x0..@min(x1, width)) |x| blend(pixels, x, y, color, 1);
 	}
 }
 fn render(allocator: Allocator, theme: Theme) ![]u8 {
@@ -109,41 +109,6 @@ fn render(allocator: Allocator, theme: Theme) ![]u8 {
 	}
 	for (0..width) |line_x| blend(pixels, line_x, 51, theme.dim, 90.0 / 255.0);
 	return pixels;
-}
-fn chunk(allocator: Allocator, out: *std.ArrayList(u8), kind: *const [4]u8, body: []const u8) !void {
-	var length: [4]u8 = undefined;
-	std.mem.writeInt(u32, &length, @intCast(body.len), .big);
-	var crc = std.hash.Crc32.init();
-	crc.update(kind);
-	crc.update(body);
-	try out.appendSlice(allocator, &length);
-	try out.appendSlice(allocator, kind);
-	try out.appendSlice(allocator, body);
-	var sum: [4]u8 = undefined;
-	std.mem.writeInt(u32, &sum, crc.final(), .big);
-	try out.appendSlice(allocator, &sum);
-}
-fn encodePng(allocator: Allocator, pixels: []const u8) ![]u8 {
-	var raw: std.ArrayList(u8) = .empty;
-	try raw.ensureTotalCapacity(allocator, height * (1 + width * 4));
-	for (0..height) |y| {
-		try raw.append(allocator, 0);
-		try raw.appendSlice(allocator, pixels[y * width * 4 .. (y + 1) * width * 4]);
-	}
-	var window: [std.compress.flate.max_window_len]u8 = undefined;
-	var compressed: std.Io.Writer.Allocating = try .initCapacity(allocator, 64 * 1024);
-	var compress = try std.compress.flate.Compress.init(&compressed.writer, &window, .zlib, std.compress.flate.Compress.Options.level_6);
-	try compress.writer.writeAll(raw.items);
-	try compress.finish();
-	var out: std.ArrayList(u8) = .empty;
-	try out.appendSlice(allocator, &[_]u8{ 0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a });
-	var header: [13]u8 = .{ 0, 0, 0, 0, 0, 0, 0, 0, 8, 6, 0, 0, 0 };
-	std.mem.writeInt(u32, header[0..4], width, .big);
-	std.mem.writeInt(u32, header[4..8], height, .big);
-	try chunk(allocator, &out, "IHDR", &header);
-	try chunk(allocator, &out, "IDAT", compressed.written());
-	try chunk(allocator, &out, "IEND", &.{});
-	return out.toOwnedSlice(allocator);
 }
 pub fn main() !void {
 	var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
@@ -187,7 +152,7 @@ pub fn main() !void {
 			std.debug.print("skip {s}: cover exists\n", .{id});
 			continue;
 		}
-		const png = try encodePng(allocator, try render(allocator, try loadTheme(allocator, io, theme_path)));
+		const png = try pngmod.encodeRgba(allocator, width, height, width * 4, 4, try render(allocator, try loadTheme(allocator, io, theme_path)));
 		// ponytail: palette gradient, not the wallpaper; add a decoder when the wallpaper renderer lands.
 		try proc.writeFileAtomic(io, allocator, cover, png);
 		std.debug.print("plugins/{s}/cover.png {d}K\n", .{ id, png.len / 1024 });

@@ -62,14 +62,15 @@ fn tailscale(s: &Dome, _: &mut Ui<Dome>) -> Node<Dome> {
     let (t, set) = (&s.live.data.tailscale, &s.live.data.settings);
     let needs = t.state == "needsLogin";
     let runs = t.service.is_empty() || t.service == "running";
+    let login: (&'static str, fn(&Dome)) = ("Log in", |s| tell(s, json!({ "login": true })));
     if !runs {
-        let inside = if needs { alone(size::LOGIN_ALL, None, Some(("Log in", |s| tell(s, json!({ "login": true }))))) } else if t.service == "missing" { alone(size::LOGIN_ALL, Some("Tailscale is not installed"), None) } else { alone(size::LOGIN_ALL, Some("Tailscale is not running"), Some(("Start", |s| tell(s, json!({ "service": "start" }))))) };
+        let inside = if needs { alone(size::LOGIN_ALL, None, Some(login)) } else if t.service == "missing" { alone(size::LOGIN_ALL, Some("Tailscale is not installed"), None) } else { alone(size::LOGIN_ALL, Some("Tailscale is not running"), Some(("Start", |s| tell(s, json!({ "service": "start" }))))) };
         return Box::column().pad_y(space::PANEL_PAD).child(inside).into()
     }
     let step = set.font_size * 0.6;
     let room = set.tailscale_panel_width - NAME.len() as f32 * step - set.app_chip_height - set.step_bar_dot * 2.0 - set.gaps_in * 6.0;
     let page = panel::page(NAME, if t.tailnet.chars().count() as f32 * step <= room { &t.tailnet } else { "" }, "");
-    if needs { return page.child(alone(size::LOGIN, None, Some(("Log in", |s| tell(s, json!({ "login": true })))))).into() }
+    if needs { return page.child(alone(size::LOGIN, None, Some(login))).into() }
     let shown = s.tail.shown;
     let (glyph, name) = if shown { (&set.icon_eye_off, "Hide IP addresses") } else { (&set.icon_eye, "Show IP addresses") };
     let eye = panel::sign(name, glyph, size::BAND, size::GLYPH, color::TEXT, true).key("eye").on_press(|s: &mut Dome, _| s.tail.shown = !s.tail.shown);

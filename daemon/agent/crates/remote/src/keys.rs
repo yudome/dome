@@ -60,7 +60,7 @@ pub fn keep(p: &Path, bytes: &[u8]) -> Result<()> {
     Ok(std::fs::rename(new, p)?)
 }
 
-fn write(p: &Path, v: &impl Serialize) -> Result<()> { keep(p, &serde_json::to_vec(v)?) }
+fn write(p: &Path, v: &(impl Serialize + ?Sized)) -> Result<()> { keep(p, &serde_json::to_vec(v)?) }
 
 pub fn locked<T>(dir: &Path, act: impl FnOnce() -> Result<T>) -> Result<T> {
     std::fs::create_dir_all(dir)?;
@@ -121,7 +121,7 @@ impl Keys {
         let last = |n: usize, what: &str| all.len().checked_sub(n).is_some_and(|i| all[i].who == who && all[i].what == what && now() < all[i].at + AGAIN);
         if what == "connected" && last(1, "left") && last(2, "connected") { all.truncate(all.len() - 2) }
         all.push(Note { at: now(), who: who.into(), what: what.into() });
-        write(&self.notes(), &all[all.len().saturating_sub(NOTES)..].to_vec())
+        write(&self.notes(), &all[all.len().saturating_sub(NOTES)..])
     }
 
     pub fn note(&self, who: &str, what: &str) -> Result<()> { self.locked(|| self.jot(who, what)) }

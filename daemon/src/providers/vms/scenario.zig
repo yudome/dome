@@ -25,29 +25,13 @@ pub fn run(io: Io, allocator: Allocator, caller: Caller, runs: []const u8, scena
 
 	var create_args: std.Io.Writer.Allocating = .init(allocator);
 	const writer = &create_args.writer;
-	try writer.writeAll("{\"name\":");
-	try std.json.Stringify.encodeJsonString(name, .{}, writer);
-	try writer.writeAll(",\"cores\":");
-	try writer.print("{d}", .{json.integer(json.field(context, "cores"))});
-	try writer.writeAll(",\"mem\":");
-	try writer.print("{d}", .{json.integer(json.field(context, "mem"))});
-	try writer.writeAll(",\"gl\":");
-	try writer.writeAll(if (json.flag(context, "gl")) "true" else "false");
+	try writer.print("{{\"name\":{f},\"cores\":{d},\"mem\":{d},\"gl\":{}", .{ std.json.fmt(name, .{}), json.integer(json.field(context, "cores")), json.integer(json.field(context, "mem")), json.flag(context, "gl") });
 	const backend = if (json.textAt(args, "backend").len > 0) json.textAt(args, "backend") else json.textAt(context, "backend");
-	if (backend.len > 0) {
-		try writer.writeAll(",\"backend\":");
-		try std.json.Stringify.encodeJsonString(backend, .{}, writer);
-	}
+	if (backend.len > 0) try writer.print(",\"backend\":{f}", .{std.json.fmt(backend, .{})});
 	const from = if (json.textAt(args, "from").len > 0) json.textAt(args, "from") else json.textAt(context, "from");
-	if (from.len > 0) {
-		try writer.writeAll(",\"from\":");
-		try std.json.Stringify.encodeJsonString(from, .{}, writer);
-	}
+	if (from.len > 0) try writer.print(",\"from\":{f}", .{std.json.fmt(from, .{})});
 	const cwd = json.textAt(args, "cwd");
-	if (cwd.len > 0) {
-		try writer.writeAll(",\"cwd\":");
-		try std.json.Stringify.encodeJsonString(cwd, .{}, writer);
-	}
+	if (cwd.len > 0) try writer.print(",\"cwd\":{f}", .{std.json.fmt(cwd, .{})});
 	for ([_][]const u8{ "net", "shares", "repoShare" }) |key| {
 		const value = json.field(args, key) orelse json.field(context, key) orelse continue;
 		try writer.print(",\"{s}\":{f}", .{ key, std.json.fmt(value, .{}) });
@@ -78,38 +62,14 @@ pub fn run(io: Io, allocator: Allocator, caller: Caller, runs: []const u8, scena
 		} else {
 			var built: std.Io.Writer.Allocating = .init(allocator);
 			const step_writer = &built.writer;
-			try step_writer.writeAll("{\"name\":");
-			try std.json.Stringify.encodeJsonString(name, .{}, step_writer);
-
-			for ([_][]const u8{ "cmd", "text", "until", "path", "to", "action" }) |key| {
-				if (json.field(step, key)) |value| {
-					try step_writer.writeAll(",");
-					try std.json.Stringify.encodeJsonString(key, .{}, step_writer);
-					try step_writer.writeAll(":");
-					try step_writer.print("{f}", .{std.json.fmt(value, .{})});
-				}
+			try step_writer.print("{{\"name\":{f}", .{std.json.fmt(name, .{})});
+			for ([_][]const u8{ "cmd", "text", "until", "path", "to", "action", "x", "y", "toX", "toY", "steps", "button", "timeout", "keys" }) |key| {
+				if (json.field(step, key)) |value| try step_writer.print(",\"{s}\":{f}", .{ key, std.json.fmt(value, .{}) });
 			}
-
-			for ([_][]const u8{ "x", "y", "toX", "toY", "steps", "button", "timeout" }) |key| {
-				if (json.field(step, key)) |value| {
-					try step_writer.writeAll(",");
-					try std.json.Stringify.encodeJsonString(key, .{}, step_writer);
-					try step_writer.writeAll(":");
-					try step_writer.print("{f}", .{std.json.fmt(value, .{})});
-				}
-			}
-
-			if (json.field(step, "keys")) |keys| {
-				try step_writer.writeAll(",\"keys\":");
-				try step_writer.print("{f}", .{std.json.fmt(keys, .{})});
-			}
-
 			if (std.mem.eql(u8, action, "screenshot") and json.textAt(step, "path").len == 0) {
 				const shot_path = try std.fmt.allocPrint(allocator, "{s}/shot-{d}.png", .{ shots, fmt.nowMs(io) });
-				try step_writer.writeAll(",\"path\":");
-				try std.json.Stringify.encodeJsonString(shot_path, .{}, step_writer);
+				try step_writer.print(",\"path\":{f}", .{std.json.fmt(shot_path, .{})});
 			}
-
 			try step_writer.writeAll("}");
 
 			result = caller.call(action, (try json.parse(allocator, built.written())).value, allocator) catch |err| {
@@ -150,11 +110,8 @@ pub fn run(io: Io, allocator: Allocator, caller: Caller, runs: []const u8, scena
 }
 
 fn destroy(caller: Caller, name: []const u8, allocator: Allocator) ![]u8 {
-	var out: std.Io.Writer.Allocating = .init(allocator);
-	try out.writer.writeAll("{\"name\":");
-	try std.json.Stringify.encodeJsonString(name, .{}, &out.writer);
-	try out.writer.writeAll("}");
-	return caller.call("destroy", (try json.parse(allocator, out.written())).value, allocator);
+	const body = try std.fmt.allocPrint(allocator, "{{\"name\":{f}}}", .{std.json.fmt(name, .{})});
+	return caller.call("destroy", (try json.parse(allocator, body)).value, allocator);
 }
 
 /// The first failing scenario step: its 1-based number, action, error, the step as written and,

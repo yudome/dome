@@ -6,6 +6,8 @@ const proc = @import("../../lib/sys/proc.zig");
 const paths = @import("../../lib/sys/paths.zig");
 const limitmod = @import("../../lib/sys/limits.zig");
 const watch = @import("../../lib/sys/watch.zig");
+const setStr = @import("../../lib/text/str.zig").setStr;
+const planmod = @import("quota.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -25,12 +27,6 @@ pub const Claude = struct {
 	limits: std.ArrayListUnmanaged(limitmod.Limit) = .empty,
 	fetching: bool = false,
 	next_refresh: i64 = 0,
-
-	const Cache = struct {
-		plan: []const u8,
-		savedAt: i64,
-		limits: []const limitmod.Limit,
-	};
 
 	pub fn create(allocator: Allocator, io: Io, client: *http.Client) !*Claude {
 		const self = try allocator.create(Claude);
@@ -54,7 +50,7 @@ pub const Claude = struct {
 
 	fn reloadThunk(ctx: *anyopaque) void {
 		const self: *Claude = @ptrCast(@alignCast(ctx));
-		self.refreshNow();
+		self.refresh(true);
 	}
 
 	fn credentialsPath(self: *Claude) ![]u8 {
@@ -63,14 +59,7 @@ pub const Claude = struct {
 	}
 
 	pub fn planOut(self: *Claude, arena: Allocator) limitmod.Plan {
-		self.mutex.lockUncancelable(self.io);
-		defer self.mutex.unlock(self.io);
-
-		return limitmod.copy(arena, self.plan, self.failure, self.limits.items) catch .{};
-	}
-
-	fn refreshNow(self: *Claude) void {
-		self.refresh(true);
+		return planmod.planOut(self.io, &self.mutex, arena, &self.plan, &self.failure, &self.limits);
 	}
 
 	pub fn refreshPlan(self: *Claude) void {
@@ -148,27 +137,17 @@ pub const Claude = struct {
 		for (windows) |window| {
 			const entry = json.field(parsed.value, window.key) orelse continue;
 			if (entry == .null) continue;
-
-			const title = self.allocator.dupe(u8, window.title) catch continue;
-			const resets = self.allocator.dupe(u8, json.textAt(entry, "resets_at")) catch {
-				self.allocator.free(title);
-				continue;
-			};
-
-			next.append(self.allocator, .{ .title = title, .percent = json.numberAt(entry, "utilization"), .resetsAt = resets }) catch {
-				self.allocator.free(title);
-				self.allocator.free(resets);
-			};
+			planmod.appendLimit(self.allocator, &next, window.title, json.numberAt(entry, "utilization"), json.textAt(entry, "resets_at")) catch continue;
 		}
 
 		{
 			self.mutex.lockUncancelable(self.io);
 			defer self.mutex.unlock(self.io);
 
-			self.freeLimits();
+			planmod.clearLimits(self.allocator, &self.limits);
 			self.limits = next;
-			self.replace(&self.plan, plan);
-			self.replace(&self.failure, if (next.items.len == 0) "no plan" else "");
+			setStr(self.allocator, &self.plan, plan) catch return;
+			setStr(self.allocator, &self.failure, if (next.items.len == 0) "no plan" else "") catch return;
 		}
 
 		if (next.items.len > 0)
@@ -199,43 +178,27 @@ pub const Claude = struct {
 	}
 
 	fn setTransientFailure(self: *Claude, plan: []const u8, message: []const u8) void {
-		self.mutex.lockUncancelable(self.io);
-		defer self.mutex.unlock(self.io);
-
-		self.replace(&self.plan, plan);
-		self.replace(&self.failure, if (self.limits.items.len == 0) message else "");
+		self.setPlan(plan, message, true);
 	}
 
 	fn setFailure(self: *Claude, plan: []const u8, message: []const u8) void {
+		self.setPlan(plan, message, false);
+	}
+
+	fn setPlan(self: *Claude, plan: []const u8, message: []const u8, transient: bool) void {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
 
-		self.replace(&self.plan, plan);
-		self.replace(&self.failure, message);
+		setStr(self.allocator, &self.plan, plan) catch return;
+		setStr(self.allocator, &self.failure, if (transient and self.limits.items.len > 0) "" else message) catch return;
 	}
 
 	fn clear(self: *Claude) void {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
 
-		self.freeLimits();
-		self.limits = .empty;
-		self.replace(&self.failure, "not signed in");
-	}
-
-	fn freeLimits(self: *Claude) void {
-		for (self.limits.items) |entry| {
-			self.allocator.free(entry.title);
-			self.allocator.free(entry.resetsAt);
-		}
-
-		self.limits.deinit(self.allocator);
-	}
-
-	fn replace(self: *Claude, slot: *[]u8, value: []const u8) void {
-		const copy = self.allocator.dupe(u8, value) catch return;
-		if (slot.len > 0) self.allocator.free(slot.*);
-		slot.* = copy;
+		planmod.clearLimits(self.allocator, &self.limits);
+		setStr(self.allocator, &self.failure, "not signed in") catch return;
 	}
 
 	fn cachePath(self: *Claude) ![]u8 {
@@ -270,17 +233,7 @@ pub const Claude = struct {
 		for (rows) |row| {
 			const title = json.textAt(row, "title");
 			if (title.len == 0) continue;
-
-			const title_copy = self.allocator.dupe(u8, title) catch continue;
-			const resets = self.allocator.dupe(u8, json.textAt(row, "resetsAt")) catch {
-				self.allocator.free(title_copy);
-				continue;
-			};
-
-			next.append(self.allocator, .{ .title = title_copy, .percent = json.numberAt(row, "percent"), .resetsAt = resets }) catch {
-				self.allocator.free(title_copy);
-				self.allocator.free(resets);
-			};
+			planmod.appendLimit(self.allocator, &next, title, json.numberAt(row, "percent"), json.textAt(row, "resetsAt")) catch continue;
 		}
 
 		if (next.items.len == 0) {
@@ -291,17 +244,15 @@ pub const Claude = struct {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
 
-		self.freeLimits();
+		planmod.clearLimits(self.allocator, &self.limits);
 		self.limits = next;
-		self.replace(&self.plan, plan);
-		self.replace(&self.failure, "");
+		setStr(self.allocator, &self.plan, plan) catch return;
+		setStr(self.allocator, &self.failure, "") catch return;
 	}
 
 	fn saveCache(self: *Claude) void {
 		const path = self.cachePath() catch return;
 		defer self.allocator.free(path);
-
-		std.Io.Dir.cwd().createDirPath(self.io, std.fs.path.dirname(path) orelse ".") catch {};
 
 		var out: std.Io.Writer.Allocating = .init(self.allocator);
 		defer out.deinit();
@@ -310,13 +261,11 @@ pub const Claude = struct {
 			self.mutex.lockUncancelable(self.io);
 			defer self.mutex.unlock(self.io);
 
-			const cache = Cache{
+			out.writer.print("{f}", .{std.json.fmt(.{
 				.plan = self.plan,
 				.savedAt = std.Io.Clock.real.now(self.io).toMilliseconds(),
 				.limits = self.limits.items,
-			};
-
-			out.writer.print("{f}", .{std.json.fmt(cache, .{})}) catch return;
+			}, .{})}) catch return;
 		}
 
 		proc.writeFileAtomic(self.io, self.allocator, path, out.written()) catch {};

@@ -24,7 +24,7 @@ The kit knows nothing of the daemon or of dome.
 
 ## Tokens
 
-The daemon publishes the settings live; a change retints the running shell. A setting that is missing takes its built-in value from `src/fake.json`. The lock and greeter read the copy the daemon keeps in `$XDG_CACHE_HOME/yudae`.
+The daemon publishes the settings live; a change retints the running shell. A setting that is missing takes its built-in default value. The lock and greeter read the copy the daemon keeps in `$XDG_CACHE_HOME/dome`.
 
 ### Color
 
@@ -74,7 +74,7 @@ Every glyph is `iconX` in `settings/icons.toml`. Look up before adding; never a 
 
 ### Its cursor
 
-The shell draws `input.pointer` with a name pill and a short trail, click-through. The images are Bibata Modern. Bibata is GPL-3.0 and this repo is MIT, so none is committed: Hjem links the images that Nix builds from `bibata-cursors` with `tools/lupa_cursors.py` into `$XDG_DATA_HOME/yudae/lupa-cursors/<Amber|Classic|Ice>/<shape>.png`, on a 48px canvas with the hotspot at `(16, 16)`.
+The shell draws `input.pointer` with a name pill and a short trail, click-through. The images are Bibata Modern. Bibata is GPL-3.0 and this repo is MIT, so none is committed: Hjem links the images that Nix builds from `bibata-cursors` with `tools/lupa_cursors.py` into `$XDG_DATA_HOME/dome/lupa-cursors/<Amber|Classic|Ice>/<shape>.png`, on a 48px canvas with the hotspot at `(16, 16)`.
 
 ## Someone else's hands
 
@@ -82,7 +82,7 @@ While another computer is connected, `sign.rs` names it at the top of every moni
 
 ## Gallery
 
-`cargo run -p examples --bin gallery -- sim` in `desktop/` shows every part in every state. Use it as the reference when adding a part.
+`cargo run -p examples --bin gallery` in `desktop/` shows every part in every state. Use it as the reference when adding a part.
 
 ## Adding a part
 

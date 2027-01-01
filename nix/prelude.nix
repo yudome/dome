@@ -1,4 +1,4 @@
-{ pkgs, lib }:
+{ pkgs }:
 pkgs.runCommand "buck2-prelude-patched" { } ''
   mkdir -p $out
   tar -xzf ${pkgs.fetchurl {

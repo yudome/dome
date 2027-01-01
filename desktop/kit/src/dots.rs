@@ -1,4 +1,4 @@
-use crate::{Color, Motion, Node, Size, Space, Style, glide, part::{Slot, el, part, row}, theme::scale, words::{drawn, seat}};
+use crate::{Color, Motion, Node, Size, Space, Style, glide, part::{Slot, el, part, row}, theme::{scale, whole}, words::{drawn, measure, seat}};
 use rune::El;
 
 pub struct Dots { slot: Slot, count: usize, words: Option<String>, room: Size, dot: Size, gap: Space, high: Size, caret: Option<(Size, Motion)>, style: Style, color: Color, picked: Option<(Color, Color)>, grow: Motion, shrink: Motion, glide: Motion, ink: Motion }
@@ -18,10 +18,6 @@ impl Dots {
     pub fn motion(mut self, glide: Motion, ink: Motion) -> Self { self.glide = glide; self.ink = ink; self }
 }
 
-fn whole(v: f32) -> f32 { (v * scale()).round() / scale() }
-
-fn middle(high: f32, own: f32) -> f32 { whole((high - own) / 2.0) }
-
 impl<S> From<Dots> for Node<S> {
     fn from(d: Dots) -> Self {
         let (dot, gap, high) = (d.dot.px(), d.gap.px(), d.high.px());
@@ -32,7 +28,7 @@ impl<S> From<Dots> for Node<S> {
         let place = d.slot.place();
         let font = seat("H", d.style.font(), true).0;
         let wide = match &d.words {
-            Some(words) => whole(rune::text::measure(words, &[], font, None).0),
+            Some(words) => whole(measure(words, font)),
             None => (count as f32 * step - gap).max(0.0),
         };
         let start = whole(-wide / 2.0);
@@ -52,13 +48,12 @@ impl<S> From<Dots> for Node<S> {
                         .scale(if on { 1.0 } else { 0.0 }).scale_motion(if on { d.grow } else { d.shrink }.plays())
                         .opacity(if on { 1.0 } else { 0.0 }).opacity_motion(d.glide.plays())
                 });
-                kids.push(slides(row().absolute(0.0, middle(high, dot)).gap(gap).key(format!("{place} dots")).children(marks), start))
+                kids.push(slides(row().absolute(0.0, whole((high - dot) / 2.0)).gap(gap).key(format!("{place} dots")).children(marks), start))
             }
         }
         if let Some((width, blink)) = d.caret && d.picked.is_none() {
             let every = blink.spring().duration;
-            let lit = glide::kept(&format!("{place} blink {every}"), || glide::Blink::new(every));
-            glide::drawn(lit.clone());
+            let lit = glide::track(format!("{place} blink {every}"), || glide::Blink::new(every));
             let after = if d.words.is_none() && wide > 0.0 { gap } else { 0.0 };
             let caret = el().w(width.px()).h(high).fill(d.color.paint()).live_opacity(&lit.lit);
             kids.push(slides(glide::starts(el().absolute(after, 0.0).key(format!("{place} caret"))).child(caret), start + wide));

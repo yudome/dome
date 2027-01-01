@@ -5,56 +5,44 @@ const escape = @import("../../lib/text/escape.zig");
 
 const Writer = std.Io.Writer;
 
-pub fn writeLuaValue(writer: *Writer, value: configmod.Value) !void {
+fn writeValue(comptime lua: bool, writer: *Writer, value: configmod.Value) !void {
 	switch (value) {
-		.string => |text| try escape.lua(writer, text),
+		.string => |text| {
+			if (lua) try escape.lua(writer, text) else try escape.toml(writer, text);
+		},
 		.integer => |number| try writer.print("{d}", .{number}),
 		.float => |number| try writer.print("{d}", .{number}),
 		.boolean => |flag| try writer.writeAll(if (flag) "true" else "false"),
 		.array => |items| {
-			try writer.writeByte('{');
+			try writer.writeByte(if (lua) '{' else '[');
 			for (items, 0..) |item, index| {
 				if (index > 0) try writer.writeAll(", ");
-				try writeLuaValue(writer, item);
+				try writeValue(lua, writer, item);
 			}
-			try writer.writeByte('}');
+			try writer.writeByte(if (lua) '}' else ']');
 		},
 		.table => |table| {
 			try writer.writeAll("{ ");
 			for (table.entries.items, 0..) |entry, index| {
 				if (index > 0) try writer.writeAll(", ");
-				try writer.writeAll("[");
-				try escape.lua(writer, entry.key);
-				try writer.writeAll("] = ");
-				try writeLuaValue(writer, entry.value);
+				if (lua) {
+					try writer.writeByte('[');
+					try escape.lua(writer, entry.key);
+					try writer.writeAll("] = ");
+				} else {
+					try writer.print("{s} = ", .{entry.key});
+				}
+				try writeValue(lua, writer, entry.value);
 			}
 			try writer.writeAll(" }");
 		},
 	}
 }
 
+pub fn writeLuaValue(writer: *Writer, value: configmod.Value) !void {
+	return writeValue(true, writer, value);
+}
+
 pub fn writeTomlValue(writer: *Writer, value: configmod.Value) !void {
-	switch (value) {
-		.string => |text| try escape.toml(writer, text),
-		.integer => |number| try writer.print("{d}", .{number}),
-		.float => |number| try writer.print("{d}", .{number}),
-		.boolean => |flag| try writer.writeAll(if (flag) "true" else "false"),
-		.array => |items| {
-			try writer.writeByte('[');
-			for (items, 0..) |item, index| {
-				if (index > 0) try writer.writeAll(", ");
-				try writeTomlValue(writer, item);
-			}
-			try writer.writeByte(']');
-		},
-		.table => |table| {
-			try writer.writeAll("{ ");
-			for (table.entries.items, 0..) |entry, index| {
-				if (index > 0) try writer.writeAll(", ");
-				try writer.print("{s} = ", .{entry.key});
-				try writeTomlValue(writer, entry.value);
-			}
-			try writer.writeAll(" }");
-		},
-	}
+	return writeValue(false, writer, value);
 }

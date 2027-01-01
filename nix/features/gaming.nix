@@ -12,27 +12,25 @@ let
       type = lib.types.bool;
       inherit default description;
     };
-  part = title: {
-    inherit title;
-    requires = [ "features.gaming" ];
+  parts = {
+    gamemode = { title = "GameMode"; default = cfg.enable; description = "GameMode raises a game's priority while it runs."; };
+    mangohud = { title = "MangoHud"; default = cfg.enable; description = "MangoHud draws frame rate and load over a game."; };
+    ntsync = { title = "NTSYNC"; default = cfg.enable; description = "The kernel's Windows sync primitives, which Wine and Proton use when present."; };
+    controllers = { title = "Controllers"; default = cfg.enable; description = "Access rules for common controllers."; };
+    gamescope = { title = "Gamescope"; default = false; description = "Gamescope, a small compositor to start a game in."; };
+    steam = { title = "Steam"; default = false; description = "Steam. It is unfree: turning this on accepts its licence."; };
+    protonGe = { title = "Proton-GE"; default = false; description = "Proton-GE as a compatibility tool in Steam."; requires = [ "features.gaming.steam" ]; };
+    protonCachyos = { title = "Proton-CachyOS"; default = false; description = "Proton-CachyOS as a compatibility tool in Steam."; requires = [ "features.gaming.steam" ]; };
+    wine = { title = "Wine"; default = false; description = "Wine with 32-bit support, and umu to run Proton outside Steam."; };
+    heroic = { title = "Heroic"; default = false; description = "Heroic, a launcher for Epic, GOG and Amazon games."; };
+    lowLatencyAudio = { title = "Low latency audio"; default = false; description = "A shorter audio buffer. It can crackle on a loaded machine."; };
+    lact = { title = "LACT"; default = false; description = "GPU monitoring with LACT. Dome sets no overclock or undervolt."; };
   };
 in
 {
   options.dome.features.gaming = {
     enable = switch false "Play games: the parts below, each with its own switch.";
-    gamemode.enable = switch cfg.enable "GameMode raises a game's priority while it runs.";
-    mangohud.enable = switch cfg.enable "MangoHud draws frame rate and load over a game.";
-    ntsync.enable = switch cfg.enable "The kernel's Windows sync primitives, which Wine and Proton use when present.";
-    controllers.enable = switch cfg.enable "Access rules for common controllers.";
-    gamescope.enable = switch false "Gamescope, a small compositor to start a game in.";
-    steam.enable = switch false "Steam. It is unfree: turning this on accepts its licence.";
-    protonGe.enable = switch false "Proton-GE as a compatibility tool in Steam.";
-    protonCachyos.enable = switch false "Proton-CachyOS as a compatibility tool in Steam.";
-    wine.enable = switch false "Wine with 32-bit support, and umu to run Proton outside Steam.";
-    heroic.enable = switch false "Heroic, a launcher for Epic, GOG and Amazon games.";
-    lowLatencyAudio.enable = switch false "A shorter audio buffer. It can crackle on a loaded machine.";
-    lact.enable = switch false "GPU monitoring with LACT. Dome sets no overclock or undervolt.";
-  };
+  } // lib.mapAttrs (_: part: { enable = switch part.default part.description; }) parts;
 
   config = lib.mkMerge [
     {
@@ -41,23 +39,10 @@ in
           title = "Gaming";
           requires = [ "desktop" ];
         };
-        "features.gaming.gamemode" = part "GameMode";
-        "features.gaming.mangohud" = part "MangoHud";
-        "features.gaming.ntsync" = part "NTSYNC";
-        "features.gaming.controllers" = part "Controllers";
-        "features.gaming.gamescope" = part "Gamescope";
-        "features.gaming.steam" = part "Steam";
-        "features.gaming.protonGe" = part "Proton-GE" // {
-          requires = [ "features.gaming.steam" ];
-        };
-        "features.gaming.protonCachyos" = part "Proton-CachyOS" // {
-          requires = [ "features.gaming.steam" ];
-        };
-        "features.gaming.wine" = part "Wine";
-        "features.gaming.heroic" = part "Heroic";
-        "features.gaming.lowLatencyAudio" = part "Low latency audio";
-        "features.gaming.lact" = part "LACT";
-      };
+      } // lib.mapAttrs' (name: part: lib.nameValuePair "features.gaming.${name}" {
+        inherit (part) title;
+        requires = part.requires or [ "features.gaming" ];
+      }) parts;
     }
     (lib.mkIf cfg.enable {
       hardware.graphics.enable32Bit = true;

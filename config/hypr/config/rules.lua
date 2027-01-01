@@ -1,4 +1,4 @@
-local suppressMaximizeRule = hl.window_rule({
+hl.window_rule({
     name  = "suppress-maximize-events",
     match = { class = ".*" },
 
@@ -7,7 +7,7 @@ local suppressMaximizeRule = hl.window_rule({
 
 hl.layer_rule({
     name  = "static-shell-layers",
-    match = { namespace = "^(tooltip|launcher|yudae-wallpaper-plugin)$" },
+    match = { namespace = "^(tooltip|launcher|dome-wallpaper-plugin)$" },
 
     no_anim = true,
 })
@@ -41,7 +41,6 @@ hl.window_rule({
     float = true,
 })
 
-
 hl.window_rule({
     name  = "float-oculus",
     match = { class = "app.oculus" },
@@ -49,7 +48,6 @@ hl.window_rule({
     float  = true,
     center = true,
 })
-
 
 hl.window_rule({
     name  = "no-shadow-on-tiled",

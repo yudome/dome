@@ -50,14 +50,11 @@ pub fn encodeTagged(allocator: Allocator, width: usize, height: usize, stride: u
 
 	try out.appendSlice(allocator, &signature);
 
-	var header: [13]u8 = undefined;
+	var header: [13]u8 = @splat(0);
 	std.mem.writeInt(u32, header[0..4], @intCast(width), .big);
 	std.mem.writeInt(u32, header[4..8], @intCast(height), .big);
 	header[8] = 8;
 	header[9] = 6;
-	header[10] = 0;
-	header[11] = 0;
-	header[12] = 0;
 	try chunk(allocator, &out, "IHDR", &header);
 	for (tags) |tag| {
 		const body = try std.mem.concat(allocator, u8, &.{ tag[0], "\x00", tag[1] });
@@ -87,29 +84,38 @@ fn chunk(allocator: Allocator, out: *std.ArrayList(u8), kind: *const [4]u8, body
 	try out.appendSlice(allocator, &sum);
 }
 
+const Chunks = struct {
+	png: []const u8,
+	at: usize = signature.len,
+
+	fn next(self: *Chunks) ?struct { kind: []const u8, body: []const u8 } {
+		if (self.at + 12 > self.png.len) return null;
+		const length = std.mem.readInt(u32, self.png[self.at..][0..4], .big);
+		if (length > self.png.len - self.at - 12) {
+			self.at = self.png.len;
+			return null;
+		}
+		const kind = self.png[self.at + 4 ..][0..4];
+		const body = self.png[self.at + 8 ..][0..length];
+		self.at += 12 + length;
+		return .{ .kind = kind, .body = body };
+	}
+};
+
 pub fn text(png: []const u8, key: []const u8) ?[]const u8 {
 	if (!std.mem.startsWith(u8, png, &signature)) return null;
-	var at: usize = signature.len;
-	while (at + 12 <= png.len) {
-		const length = std.mem.readInt(u32, png[at..][0..4], .big);
-		if (length > png.len - at - 12) return null;
-		const body = png[at + 8 ..][0..length];
-		if (std.mem.eql(u8, png[at + 4 ..][0..4], "tEXt") and body.len > key.len and std.mem.startsWith(u8, body, key) and body[key.len] == 0) return body[key.len + 1 ..];
-		at += 12 + length;
+	var chunks: Chunks = .{ .png = png };
+	while (chunks.next()) |item| {
+		if (!std.mem.eql(u8, item.kind, "tEXt")) continue;
+		if (item.body.len <= key.len or !std.mem.startsWith(u8, item.body, key) or item.body[key.len] != 0) continue;
+		return item.body[key.len + 1 ..];
 	}
 	return null;
 }
 
 fn idat(png: []const u8) ![]const u8 {
-	var at: usize = signature.len;
-
-	while (at + 12 <= png.len) {
-		const length = std.mem.readInt(u32, png[at..][0..4], .big);
-		const kind = png[at + 4 ..][0..4];
-		if (std.mem.eql(u8, kind, "IDAT")) return png[at + 8 ..][0..length];
-		at += 12 + length;
-	}
-
+	var chunks: Chunks = .{ .png = png };
+	while (chunks.next()) |item| if (std.mem.eql(u8, item.kind, "IDAT")) return item.body;
 	return error.NoIdat;
 }
 

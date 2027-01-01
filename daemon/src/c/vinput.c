@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 
 #include "vinput.h"
+#include "util.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -38,12 +39,6 @@ struct state {
 	struct held held[MAX_HELD];
 	int held_count;
 };
-
-static uint32_t now_ms(void) {
-	struct timespec ts;
-	clock_gettime(CLOCK_MONOTONIC, &ts);
-	return (uint32_t)(ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
-}
 
 static void nap(int ms) {
 	struct timespec ts = { ms / 1000, (long)(ms % 1000) * 1000000L };
@@ -134,7 +129,7 @@ static void send_mods(struct state *s, xkb_mod_mask_t also) {
 
 static int use_map(struct state *s, struct xkb_keymap *map) {
 	char *text = xkb_keymap_get_as_string(map, XKB_KEYMAP_FORMAT_TEXT_V1);
-	int fd = text ? memfd_create("yudae-keymap", MFD_CLOEXEC) : -1;
+	int fd = text ? memfd_create("dome-keymap", MFD_CLOEXEC) : -1;
 	size_t size = text ? strlen(text) + 1 : 0;
 	int ok = fd >= 0 && write(fd, text, size) == (ssize_t)size;
 	if (ok) {

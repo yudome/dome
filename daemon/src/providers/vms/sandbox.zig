@@ -26,18 +26,18 @@ const Layer = struct { name: []const u8, at: []const u8, keeps: []const Keep };
 
 const layers = [_]Layer{
 	.{ .name = "state", .at = ".local/state", .keeps = &.{
-		.{ .into = "yudae", .names = &.{ "agent-name", "build", "hypr", "launcher", "marks", "plugins.toml", "plugins.zsh", "settings.lua", "theme.toml", "wallpaper-videos.json", "weather" } },
+		.{ .into = "dome", .names = &.{ "agent-name", "build", "hypr", "launcher", "marks", "plugins.toml", "plugins.zsh", "settings.lua", "theme.toml", "wallpaper-videos.json", "weather" } },
 	} },
 	.{ .name = "home-cache", .at = ".cache", .keeps = &.{
 		.{ .names = &.{ "fontconfig", "mesa_shader_cache" } },
-		.{ .into = "yudae", .names = &.{ "wallpaper", "weather", "launcher", "bar-ink.json" } },
+		.{ .into = "dome", .names = &.{ "wallpaper", "weather", "launcher", "bar-ink.json" } },
 	} },
 	.{ .name = "config", .at = ".config", .keeps = &.{
 		.{ .names = &.{ "alacritty", "fontconfig", "foot", "ghostty", "gtk-3.0", "gtk-4.0", "hypr", "kdeglobals", "lazygit", "malta", "mimeapps.list", "user-dirs.dirs", "user-dirs.locale", "wireplumber", "xdg-desktop-portal", "zsh" } },
 	} },
 	.{ .name = "data", .at = ".local/share", .keeps = &.{
 		.{ .names = &.{ "applications", "fonts", "icons", "sounds", "themes" } },
-		.{ .into = "yudae", .names = &.{ "lupa-cursors", "plugins" } },
+		.{ .into = "dome", .names = &.{ "lupa-cursors", "plugins" } },
 	} },
 };
 
@@ -90,7 +90,7 @@ pub fn prepare(io: Io, allocator: Allocator, paths: Paths) !void {
 }
 
 pub fn dir(allocator: Allocator, runtime: []const u8, name: []const u8) ![]u8 {
-	return std.fs.path.join(allocator, &.{ runtime, "yudae-sb", name });
+	return std.fs.path.join(allocator, &.{ runtime, "dome-sb", name });
 }
 
 pub fn checkout(io: Io, allocator: Allocator, cwd: []const u8) !?[]const u8 {
@@ -126,10 +126,6 @@ test "the checkout is the closest folder with the shell and the Hyprland config"
 	try tmp.dir.writeFile(io, .{ .sub_path = "tree/desktop/shell/Cargo.toml", .data = "" });
 	try std.testing.expectEqualStrings(tree, (try checkout(io, a, inside)).?);
 	try std.testing.expectEqualStrings(tree, (try checkout(io, a, tree)).?);
-}
-
-pub fn socket(allocator: Allocator, sandbox_dir: []const u8) ![]u8 {
-	return std.fs.path.join(allocator, &.{ sandbox_dir, "yudaemond.sock" });
 }
 
 const headless_script =
@@ -220,11 +216,11 @@ pub fn argv(io: Io, allocator: Allocator, paths: Paths) ![]const []const u8 {
 		.{ "WAYLAND_DISPLAY", if (headless) "headless-host" else "host-wayland" },
 		.{ "HYPRLAND_NO_SD_NOTIFY", "1" },
 		.{ "HYPRLAND_NO_CRASHREPORTER", "1" },
-		.{ "YUDAE_SANDBOX", paths.name },
+		.{ "DOME_SANDBOX", paths.name },
 		.{ "DOTFILES_REPO", paths.repo },
 	};
 	for (env) |pair| try list.appendSlice(allocator, &.{ "--setenv", pair[0], pair[1] });
-	if (paths.bin.len > 0) try list.appendSlice(allocator, &.{ "--setenv", "YUDAE_BIN", paths.bin });
+	if (paths.bin.len > 0) try list.appendSlice(allocator, &.{ "--setenv", "DOME_BIN", paths.bin });
 
 	if (headless) {
 		try list.appendSlice(allocator, &.{ "dbus-run-session", "--", "sh", "-c", headless_script, "sh", try std.fs.path.join(allocator, &.{ paths.repo, "config", "hypr", "hyprland.lua" }), paths.kwin });
@@ -248,11 +244,6 @@ pub fn initPid(io: Io, allocator: Allocator, pid: i32) i32 {
 	return std.fmt.parseInt(i32, first, 10) catch 0;
 }
 
-/// Whether `pid` runs inside the sandbox whose namespace init is `init_pid`.
-pub fn owns(io: Io, allocator: Allocator, init_pid: i32, pid: i32) bool {
-	return proc.descends(io, allocator, init_pid, pid);
-}
-
 /// A path inside the sandbox, seen from the host through its init's root.
 pub fn hostPath(allocator: Allocator, init_pid: i32, path: []const u8) ![]u8 {
 	if (!std.fs.path.isAbsolute(path) or std.mem.indexOf(u8, path, "..") != null) return error.BadPath;
@@ -266,7 +257,7 @@ const test_paths: Paths = .{
 	.homes = .{ "/h/state", "/h/cache", "/h/config", "/h/data" },
 	.runtime = "/run/user/1000",
 	.wayland = "wayland-1",
-	.dir = "/run/user/1000/yudae-sb/t",
+	.dir = "/run/user/1000/dome-sb/t",
 	.state = "/s/vms/t",
 	.path = "/usr/bin",
 };
@@ -276,7 +267,7 @@ test "sandbox argv binds a private runtime dir and nothing of the host's root" {
 	defer arena.deinit();
 
 	const joined = try std.mem.join(arena.allocator(), " ", try argv(std.testing.io, arena.allocator(), test_paths));
-	try std.testing.expect(std.mem.indexOf(u8, joined, "--bind /run/user/1000/yudae-sb/t /run/user/1000 ") != null);
+	try std.testing.expect(std.mem.indexOf(u8, joined, "--bind /run/user/1000/dome-sb/t /run/user/1000 ") != null);
 	try std.testing.expect(std.mem.indexOf(u8, joined, "--ro-bind /run/user/1000/wayland-1 /run/user/1000/host-wayland") != null);
 	try std.testing.expect(std.mem.indexOf(u8, joined, "--unshare-net --clearenv") != null);
 	try std.testing.expect(std.mem.indexOf(u8, joined, "bind / /") == null);
@@ -312,8 +303,8 @@ test "a sandbox sees no secret and its writes never reach the host" {
 	var tmp = std.testing.tmpDir(.{});
 	defer tmp.cleanup();
 	const root = try tmp.dir.realPathFileAlloc(io, ".", a);
-	const secrets = [_][]const u8{ "home/.ssh/id", "home/.gnupg/key", "home/.claude/auth", "home/.codex/auth", "home/.config/dome/keys.env", "home/.config/gh/hosts.yml", "home/.config/git/credentials", "home/.config/mozilla/cookies", "home/.local/share/dome/credentials", "home/.local/share/yudae/store/token", "home/.cache/yudae/claude-plan.json", "repo/.git/config", "repo/vm/runs/other/disk" };
-	const kept = [_][]const u8{ "home/.config/foot/foot.ini", "home/.local/state/yudae/settings.lua", "home/.cache/yudae/weather/current.json", "home/.local/share/yudae/plugins/p/plugin.toml", "repo/settings/bar.toml", "repo/target/bin/tool", "home/.local/bin/tool" };
+	const secrets = [_][]const u8{ "home/.ssh/id", "home/.gnupg/key", "home/.claude/auth", "home/.codex/auth", "home/.config/dome/keys.env", "home/.config/gh/hosts.yml", "home/.config/git/credentials", "home/.config/mozilla/cookies", "home/.local/share/dome/credentials", "home/.local/share/dome/store/token", "home/.cache/dome/claude-plan.json", "repo/.git/config", "repo/vm/runs/other/disk" };
+	const kept = [_][]const u8{ "home/.config/foot/foot.ini", "home/.local/state/dome/settings.lua", "home/.cache/dome/weather/current.json", "home/.local/share/dome/plugins/p/plugin.toml", "repo/settings/bar.toml", "repo/target/bin/tool", "home/.local/bin/tool" };
 	for (secrets ++ kept) |file| {
 		try tmp.dir.createDirPath(io, std.fs.path.dirname(file).?);
 		try tmp.dir.writeFile(io, .{ .sub_path = file, .data = "sentinel" });

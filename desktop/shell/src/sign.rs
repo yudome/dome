@@ -31,7 +31,7 @@ mod tests {
 
     #[test]
     fn the_sign_stays_while_someone_is_connected_and_draws_nothing_when_still() {
-        let mut s = kit::Stage::shell(crate::shell(), kit::Room::default(), 1.0);
+        let mut s = crate::stage(crate::shell());
         s.act(|s, act| { s.live.data.remote.sign = "laptop is connected to this PC remotely".into(); changed(s, act); act.close_all(); });
         s.idle_draws(2.0);
         assert_eq!(s.idle_draws(3.0), 0);
@@ -40,14 +40,14 @@ mod tests {
 
     #[test]
     fn the_login_screen_shows_the_sign_too() {
-        let mut s = kit::Stage::shell(crate::greeter(), kit::Room::default(), 1.0);
+        let mut s = crate::stage(crate::greeter());
         s.act(|s, act| { s.live.data.remote.sign = "laptop is connected to this PC remotely".into(); changed(s, act) });
         assert!(s.is_open("remote-sign") && s.is_open("greeter"));
     }
 
     #[test]
     fn a_hidden_screen_is_black_and_the_other_one_stays_clear() {
-        let mut s = kit::Stage::shell(crate::shell(), kit::Room::default(), 1.0);
+        let mut s = crate::stage(crate::shell());
         s.act(|s, act| { s.live.data.remote.sign = "laptop is connected to this PC remotely".into(); s.live.data.remote.cover = "DOME".into(); changed(s, act) });
         assert!(s.is_open("remote-cover") && !s.is_open("remote-sign"));
         s.act(|s, act| { s.live.data.remote.cover.clear(); changed(s, act) });

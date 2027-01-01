@@ -35,7 +35,6 @@ typedef struct glw_surface {
 	struct wp_fractional_scale_v1 *frac;
 	struct wl_egl_window *ew;
 	EGLSurface es;
-	int lw, lh;
 	int scale120;
 	void *data;
 } glw_surface;
@@ -63,8 +62,6 @@ typedef struct glw_display {
 	struct wl_keyboard *keyboard;
 	struct wp_cursor_shape_device_v1 *cursor;
 	struct wl_surface *pointer_surface;
-	struct wl_surface *keyboard_surface;
-	struct wl_surface *enter_surface;
 	glw_output outs[GLW_MAX_OUTPUTS];
 	int n_outs;
 	EGLDisplay egl;
@@ -76,7 +73,6 @@ typedef struct glw_display {
 	struct xkb_state *xkb_state;
 	uint32_t enter_serial;
 	double ptr_x, ptr_y;
-	int mods;
 } glw_display;
 
 int glw_open(glw_display *g, const glw_listener *listener, char *err, int errlen);

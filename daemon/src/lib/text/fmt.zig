@@ -6,21 +6,45 @@ pub fn nowMs(io: std.Io) i64 {
 	return std.Io.Clock.real.now(io).toMilliseconds();
 }
 
+pub const Civil = struct {
+	year: usize,
+	month: usize,
+	day: usize,
+	weekday: usize,
+	hour: usize,
+	minute: usize,
+	second: usize,
+
+	pub fn of(ms: i64, offset: i64) Civil {
+		const secs: u64 = @intCast(@max(0, @divFloor(ms + offset, 1000)));
+		const epoch = std.time.epoch.EpochSeconds{ .secs = secs };
+		const day = epoch.getEpochDay();
+		const year_day = day.calculateYearDay();
+		const month_day = year_day.calculateMonthDay();
+		const clock = epoch.getDaySeconds();
+
+		return .{
+			.year = year_day.year,
+			.month = month_day.month.numeric(),
+			.day = month_day.day_index + 1,
+			.weekday = @intCast(day.day % 7),
+			.hour = clock.getHoursIntoDay(),
+			.minute = clock.getMinutesIntoHour(),
+			.second = clock.getSecondsIntoMinute(),
+		};
+	}
+};
+
 pub fn isoFromMs(allocator: Allocator, ms: i64) ![]u8 {
-	const secs: u64 = if (ms <= 0) 0 else @intCast(@divTrunc(ms, 1000));
-	const epoch = std.time.epoch.EpochSeconds{ .secs = secs };
-	const day = epoch.getEpochDay();
-	const year_day = day.calculateYearDay();
-	const month_day = year_day.calculateMonthDay();
-	const day_seconds = epoch.getDaySeconds();
+	const civil = Civil.of(ms, 0);
 
 	return std.fmt.allocPrint(allocator, "{d:0>4}-{d:0>2}-{d:0>2}T{d:0>2}:{d:0>2}:{d:0>2}Z", .{
-		year_day.year,
-		month_day.month.numeric(),
-		month_day.day_index + 1,
-		day_seconds.getHoursIntoDay(),
-		day_seconds.getMinutesIntoHour(),
-		day_seconds.getSecondsIntoMinute(),
+		civil.year,
+		civil.month,
+		civil.day,
+		civil.hour,
+		civil.minute,
+		civil.second,
 	});
 }
 
@@ -41,7 +65,7 @@ pub fn msFromIso(text: []const u8) ?i64 {
 	if (month < 1 or month > 12 or day < 1 or day > 31) return null;
 	const second = if (text.len >= 19 and text[16] == ':') at(text, 17) orelse return null else 0;
 	var shift: i64 = 0;
-	if (std.mem.indexOfAnyPos(u8, text, 16, "+-")) |sign| {
+	if (std.mem.findAnyPos(u8, text, 16, "+-")) |sign| {
 		const hours = at(text, sign + 1) orelse return null;
 		const digits = if (sign + 3 < text.len and text[sign + 3] == ':') sign + 4 else sign + 3;
 		const minutes = at(text, digits) orelse 0;
@@ -63,10 +87,6 @@ pub fn untilText(arena: Allocator, ms: i64) ![]const u8 {
 
 pub fn seconds(ms: i64) f64 {
 	return @as(f64, @floatFromInt(ms)) / 1000.0;
-}
-
-pub fn round2(value: f64) f64 {
-	return @round(value * 100.0) / 100.0;
 }
 
 pub fn clampi(value: i64, low: i64, high: i64) i64 {
@@ -148,10 +168,6 @@ test "civil dates round trip" {
 	try std.testing.expectEqual(@as(i64, 28), daysInMonth(2026, 2));
 	try std.testing.expectEqual(@as(i64, 29), daysInMonth(2028, 2));
 	try std.testing.expectEqual(@as(i64, 31), daysInMonth(2026, 12));
-}
-
-test "round2 keeps two decimals" {
-	try std.testing.expectEqual(@as(f64, 1.23), round2(1.2349));
 }
 
 pub fn kbText(arena: Allocator, kb: i64) ![]const u8 {

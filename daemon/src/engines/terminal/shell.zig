@@ -113,8 +113,8 @@ const Shell = struct {
 	}
 
 	fn hear(self: *Shell, value: json.Value) !void {
-		if (json.field(value, "done") != null) {
-			self.done = std.math.clamp(json.integer(json.field(value, "done")), self.done, self.number);
+		if (json.field(value, "done")) |done| {
+			self.done = std.math.clamp(json.integer(done), self.done, self.number);
 		} else if (json.field(value, "watch") != null) {
 			self.watched = json.flag(value, "watch");
 			self.done, self.all, self.stale = .{ self.number, true, true };
@@ -124,11 +124,11 @@ const Shell = struct {
 			tm_resize(self.term, size[0], size[1]);
 			_ = tm_winsize(self.fd, size[0], size[1]);
 			self.all, self.stale = .{ true, true };
-		} else if (json.field(value, "scroll") != null) {
-			tm_scroll(self.term, @intCast(std.math.clamp(json.integer(json.field(value, "scroll")), -kept_lines, kept_lines)));
+		} else if (json.field(value, "scroll")) |scroll| {
+			tm_scroll(self.term, @intCast(std.math.clamp(json.integer(scroll), -kept_lines, kept_lines)));
 			self.above, self.stale = .{ true, true };
-		} else if (json.field(value, "mouse") != null) {
-			try self.point(json.field(value, "mouse").?);
+		} else if (json.field(value, "mouse")) |mouse| {
+			try self.point(mouse);
 		} else if (json.field(value, "copy") != null) {
 			self.copy = true;
 		} else if (json.field(value, "text") != null) {

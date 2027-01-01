@@ -204,20 +204,15 @@ pub const Control = struct {
 	}
 
 	fn cmdPlay(self: *Control, value: json.Value) void {
-		if (json.field(value, "play") == null) return;
-		if (self.terminal.active()) self.terminal.play();
+		if (json.field(value, "play") != null and self.terminal.active()) self.terminal.play();
 	}
 
 	fn cmdSettle(self: *Control, value: json.Value) void {
-		if (json.field(value, "settle") == null) return;
-		if (self.terminal.active()) self.terminal.settle();
+		if (json.field(value, "settle") != null and self.terminal.active()) self.terminal.settle();
 	}
 
 	fn cmdPause(self: *Control, value: json.Value) void {
-		if (json.field(value, "pause")) |paused| {
-			const flag = paused == .bool and paused.bool;
-			if (self.terminal.active()) self.terminal.pause(flag);
-		}
+		if (json.field(value, "pause") != null and self.terminal.active()) self.terminal.pause(json.flag(value, "pause"));
 	}
 
 	fn cmdFrame(self: *Control, value: json.Value) void {
@@ -275,7 +270,6 @@ pub const Wallpaper = struct {
 		return result;
 	}
 
-
 	pub fn start(self: *Wallpaper) !void {
 		if (Settings.load(self.io, self.allocator)) |cfg| {
 			defer cfg.deinit();
@@ -318,12 +312,7 @@ pub const Wallpaper = struct {
 	}
 
 	fn watchTree(self: *Wallpaper, watcher: *inotify.Watcher) void {
-		self.mutex.lockUncancelable(self.io);
-		const dir = self.allocator.dupe(u8, self.dir) catch {
-			self.mutex.unlock(self.io);
-			return;
-		};
-		self.mutex.unlock(self.io);
+		const dir = self.dirCopy() orelse return;
 		defer self.allocator.free(dir);
 
 		const expanded = proc.expand(self.allocator, proc.home(self.io, self.allocator), dir) catch return;
@@ -333,8 +322,7 @@ pub const Wallpaper = struct {
 	}
 
 	fn watchDir(self: *Wallpaper, watcher: *inotify.Watcher, path: []const u8, depth: usize) void {
-		const z = self.allocator.allocSentinel(u8, path.len, 0) catch return;
-		@memcpy(z, path);
+		const z = self.allocator.dupeSentinel(u8, path, 0) catch return;
 		defer self.allocator.free(z);
 
 		watcher.add(z) catch return;
@@ -355,7 +343,7 @@ pub const Wallpaper = struct {
 	}
 
 	fn watch(self: *Wallpaper) void {
-		const settings = settingsPath(self.io, self.allocator) catch return;
+		const settings = settingsPath(self.io, self.allocator);
 		defer self.allocator.free(settings);
 
 		if (!persist.changed(self.io, settings, self.seen_at)) return;
@@ -364,7 +352,7 @@ pub const Wallpaper = struct {
 	}
 
 	pub fn reload(self: *Wallpaper) void {
-		const settings = settingsPath(self.io, self.allocator) catch return;
+		const settings = settingsPath(self.io, self.allocator);
 		defer self.allocator.free(settings);
 
 		const file = persist.load(self.io, self.allocator, settings);
@@ -378,8 +366,7 @@ pub const Wallpaper = struct {
 
 		var next: std.ArrayListUnmanaged(Entry) = .empty;
 
-		const home = proc.home(self.io, self.allocator);
-		const expanded = proc.expand(self.allocator, home, dir) catch self.allocator.dupe(u8, dir) catch return;
+		const expanded = proc.expand(self.allocator, proc.home(self.io, self.allocator), dir) catch self.allocator.dupe(u8, dir) catch return;
 		defer self.allocator.free(expanded);
 
 		const cache = pathmod.cacheFile(self.io, self.allocator, "wallpaper");
@@ -660,7 +647,7 @@ pub const Wallpaper = struct {
 		const found = try arena.alloc(PluginOut, self.found.len);
 		for (self.found, found) |plugin, *out| out.* = .{
 			.id = try arena.dupe(u8, plugin.id),
-			.value = try std.fmt.allocPrint(arena, plugin_prefix ++ "{s}", .{plugin.id}),
+			.value = try pluginValue(arena, plugin.id),
 			.title = try arena.dupe(u8, plugin.title),
 			.atlas = try arena.dupe(u8, plugin.atlas),
 			.preview = try arena.dupe(u8, plugin.preview),
@@ -688,15 +675,10 @@ pub const Wallpaper = struct {
 	}
 
 	pub fn save(self: *Wallpaper, path: []const u8) void {
-		const settings = settingsPath(self.io, self.allocator) catch return;
+		const settings = settingsPath(self.io, self.allocator);
 		defer self.allocator.free(settings);
 
-		self.mutex.lockUncancelable(self.io);
-		const dir = self.allocator.dupe(u8, self.dir) catch {
-			self.mutex.unlock(self.io);
-			return;
-		};
-		self.mutex.unlock(self.io);
+		const dir = self.dirCopy() orelse return;
 		defer self.allocator.free(dir);
 
 		const body = std.fmt.allocPrint(self.allocator, "return {{\n    wallpaper = \"{s}\",\n    wallpaperDir = \"{s}\",\n}}\n", .{ path, dir }) catch return;
@@ -716,6 +698,12 @@ pub const Wallpaper = struct {
 		strmod.setStr(self.allocator, slot, text) catch {};
 	}
 
+	fn dirCopy(self: *Wallpaper) ?[]u8 {
+		self.mutex.lockUncancelable(self.io);
+		defer self.mutex.unlock(self.io);
+		return self.allocator.dupe(u8, self.dir) catch null;
+	}
+
 	pub fn render(self: *Wallpaper, writer: *Writer) !void {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
@@ -723,40 +711,39 @@ pub const Wallpaper = struct {
 		_ = self.scratch.reset(.retain_capacity);
 		const arena = self.scratch.allocator();
 
-		var list: std.ArrayListUnmanaged(EntryOut) = .empty;
+		const list = try arena.alloc(EntryOut, self.entries.items.len);
+		for (self.entries.items, list) |entry, *out| out.* = .{
+			.path = entry.path,
+			.name = entry.name,
+			.thumb = entry.thumb,
+			.preview = entry.preview,
+		};
 
-		for (self.entries.items) |entry| {
-			try list.append(arena, .{
-				.path = entry.path,
-				.name = entry.name,
-				.thumb = entry.thumb,
-				.preview = entry.preview,
-			});
-		}
-
-		var found: std.ArrayListUnmanaged(PluginOut) = .empty;
-		for (self.found) |plugin| {
-			try found.append(arena, .{
-				.id = plugin.id,
-				.value = try std.fmt.allocPrint(arena, plugin_prefix ++ "{s}", .{plugin.id}),
-				.title = plugin.title,
-				.atlas = plugin.atlas,
-				.preview = plugin.preview,
-			});
-		}
+		const found = try arena.alloc(PluginOut, self.found.len);
+		for (self.found, found) |plugin, *out| out.* = .{
+			.id = plugin.id,
+			.value = try pluginValue(arena, plugin.id),
+			.title = plugin.title,
+			.atlas = plugin.atlas,
+			.preview = plugin.preview,
+		};
 
 		try writer.print("{f}", .{std.json.fmt(Out{
 			.dir = self.dir,
 			.active = self.active,
-			.list = list.items,
-			.plugins = found.items,
+			.list = list,
+			.plugins = found,
 			.plugin = if (self.terminal) |engine| engine.status(arena) else null,
 		}, .{})});
 	}
 };
 
-fn settingsPath(io: Io, allocator: Allocator) ![]u8 {
-	return @constCast(pathmod.stateFile(io, allocator, "settings.lua"));
+fn settingsPath(io: Io, allocator: Allocator) []const u8 {
+	return pathmod.stateFile(io, allocator, "settings.lua");
+}
+
+fn pluginValue(arena: Allocator, id: []const u8) ![]const u8 {
+	return std.fmt.allocPrint(arena, plugin_prefix ++ "{s}", .{id});
 }
 
 fn freeEntry(allocator: Allocator, entry: Entry) void {
@@ -780,7 +767,7 @@ fn cacheKey(allocator: Allocator, path: []const u8, mtime: i128) ![]u8 {
 
 fn stemOf(path: []const u8, buf: *[32]u8) []const u8 {
 	const base = std.fs.path.basename(path);
-	const dot = std.mem.lastIndexOfScalar(u8, base, '.') orelse base.len;
+	const dot = std.mem.findScalarLast(u8, base, '.') orelse base.len;
 
 	var len: usize = 0;
 	for (base[0..dot]) |ch| {
@@ -796,7 +783,7 @@ fn stemOf(path: []const u8, buf: *[32]u8) []const u8 {
 }
 
 fn nameOf(allocator: Allocator, file: []const u8) ![]u8 {
-	const dot = std.mem.lastIndexOfScalar(u8, file, '.') orelse file.len;
+	const dot = std.mem.findScalarLast(u8, file, '.') orelse file.len;
 	const base = if (dot == 0) file else file[0..dot];
 	const trimmed = std.mem.trim(u8, base, " -_");
 
@@ -820,7 +807,6 @@ test "settings values are read from the lua the shell writes" {
 	try std.testing.expectEqualStrings("/home/me/wall.png", strmod.luaString(body, "wallpaper").?);
 	try std.testing.expectEqualStrings("~/Pictures/Walls", strmod.luaString(body, "wallpaperDir").?);
 	try std.testing.expect(strmod.luaString(body, "missing") == null);
-	try std.testing.expectEqualStrings("/home/me/wall.png", strmod.luaString(body, "wallpaper").?);
 }
 
 test "an active plugin value is not a file path" {
@@ -852,7 +838,7 @@ test "the cache key follows the path and its mtime" {
 	try std.testing.expect(!std.mem.eql(u8, a, changed));
 	try std.testing.expect(!std.mem.eql(u8, a, other));
 	try std.testing.expect(std.mem.startsWith(u8, a, "mywall2-"));
-	try std.testing.expect(std.mem.indexOfScalar(u8, a, '/') == null);
+	try std.testing.expect(std.mem.findScalar(u8, a, '/') == null);
 }
 
 test "the scan lists the wallpapers under the directory" {

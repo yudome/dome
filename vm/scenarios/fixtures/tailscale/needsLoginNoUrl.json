@@ -4,8 +4,8 @@
   "BackendState": "NeedsLogin",
   "AuthURL": "",
   "Self": {
-    "HostName": "yudae",
-    "DNSName": "yudae.tailnet-abc.ts.net.",
+    "HostName": "dome",
+    "DNSName": "dome.tailnet-abc.ts.net.",
     "UserID": 0,
     "TailscaleIPs": ["fd7a:115c:a1e0::1"]
   },

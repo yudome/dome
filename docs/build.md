@@ -19,7 +19,6 @@ nix run .#build -- --standalone     without the shared service
 nix run .#test [NAME...]         every test; --affected works like --changed
 nix run .#install -- [PIECE]     macOS only, dome-app and lupa by default, oculus separately
 nix run .#run -- NAME [ARGS]     a tool (vm, plugin, icons, blame, dead-code, desktop-gate) or a built program
-nix run .#sim -- dome            the simulator
 nix run .#lint    nix run .#bench    nix run .#doctor
 nix run .#watch [NAME...]        build again after every change
 nix run .#profile [NAME...]      build, then the slowest path and a trace in buck-out/profile.json
@@ -45,7 +44,7 @@ Built programs are linked under `target/bin/<package>/<name>`, where services, V
 
 ```sh
 nix build                       # Linux: dome bundle; macOS: Dome.app
-nix build .#daemon              # Linux: bin/yudaemond
+nix build .#daemon              # Linux: bin/dome
 nix build .#headless            # Linux daemon and Lupa without the GUI
 nix build .#shell               # bin/dome-shell
 nix build .#lupa                # bin/agentd, lupa, dome-speech, dome-remote
@@ -114,9 +113,9 @@ The shell has the same pinned toolchain, headers and libraries as `nix run`, and
 
 ## Changing the build
 
-- Rust dependencies: change `Cargo.toml` and the lock file, then run `python3 tools/buckify.py` (needs `reindeer`) and keep `third-party/` with the change.
+- Rust dependencies: the whole repo is one Cargo workspace at the root; change `Cargo.toml` and `Cargo.lock`, run `python3 tools/buckify.py` (needs `reindeer`) and keep `third-party/rust/` with the change.
 - A tool: a shell script in `tools/` that starts with `. "${BASH_SOURCE[0]%/*}/lib.sh"`. `tools/launcher_test.sh` holds the tests of the dispatcher.
-- Third-party archives: regenerate `nix/sources.json` from the `BUCK` fetch rules so `nix build` stays offline-pinned.
+- Third-party archives: `nix/sources.nix` reads the `BUCK` fetch rules directly, so `nix build` stays offline-pinned.
 - A target: `BUCK` next to the code. The rules are in `build/`: `rust.bzl`, `zig.bzl`, `fetch.bzl`, `test.bzl`.
 - System libraries are set per Zig program: `deps` and `linker_flags` of `zig_binary`.
 - After changing Nix dependencies or system headers nothing is needed: the resolved store identity is part of every key.
@@ -144,7 +143,7 @@ Nix, Buck rules and shell do the work of the build. Python stays in Nix's closur
 | `launcher/main.py` | `launcher/main.sh` |
 | `launcher/affected.py`, `report.py`, `cache.py`, `release.py` | the same names in shell, with `jq` |
 | `launcher_test.py` | `launcher_test.sh` |
-| `install.py`, `lint.py`, `doctor.py`, `plugin.py`, `blame.py`, `bench.py`, `sim.py`, `icons.py` | the same names in shell |
+| `install.py`, `lint.py`, `doctor.py`, `plugin.py`, `blame.py`, `bench.py`, `icons.py` | the same names in shell |
 | `dead_code.py`, `desktop_check.py` | `dead-code.sh`, `desktop-gate.sh` |
 | `check_plugins.py`, `hypr_check.py`, `desktop_gate_test.py`, `icons_test.py`, `oculus_ui_test.py` | the same names in shell |
 | `vm.py` | the dispatcher runs `vm/images` |
@@ -158,7 +157,7 @@ First-party Python that is left in `tools/` and `build/`:
 | `build/fast_filter.py`, `shims/asyncio.py` | They stand in for scripts of the prelude, run once per Rust action and hand unusual calls to the original. They are inputs of every Rust action, so a port throws away every stored result. | One Zig program built by Nix, once the prelude lets a toolchain name these tools without a longer patch |
 | `build/rustc.py` | Keeps incremental state for our own crates, on both systems. It is an input of the same actions. | Together with the three above |
 | `tools/build_helpers_test.py` | Compares those helpers with the prelude's own scripts | With them |
-| `tools/buckify.py` | Merges Cargo manifests, which are TOML, when a Rust dependency changes. Nobody needs it to build. | `builtins.fromTOML` in Nix, or a `reindeer` that reads workspaces |
+| `tools/buckify.py` | Turns the root workspace lock into the shared crate rules under `third-party/rust/` when a Rust dependency changes. Nobody needs it to build. | `builtins.fromTOML` in Nix, or a `reindeer` that reads workspaces |
 | `tools/build_bench.py` | Benchmark with threads, cgroup sampling and medians. Nobody needs it to build. | Delete it when the comparisons are no longer wanted |
 | `tools/lupa_cursors.py` | Reads Xcursor files and writes PNG, which needs zlib | Nix package of the converted cursors, or the image code of the shell |
 

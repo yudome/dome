@@ -7,10 +7,6 @@ dome() {
 	"$DOME_LAUNCHER" "$@"
 }
 
-exists() {
-	[ -e "$1" ]
-}
-
 outside_slice() {
 	if command -v systemd-run >/dev/null && [ -e "${XDG_RUNTIME_DIR:-/run/user/$UID}/systemd/private" ]; then
 		systemd-run --user --scope --quiet --collect --slice=app.slice -- "$@"

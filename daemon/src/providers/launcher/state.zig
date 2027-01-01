@@ -53,14 +53,17 @@ pub const formatHistory = persist.lines;
 
 pub const parseUsage = usage_svc.parse;
 
+fn fileKept(io: Io, id: []const u8) bool {
+	return !std.mem.startsWith(u8, id, "file:") or proc.exists(io, id["file:".len..]);
+}
+
 pub fn dropGoneFiles(io: Io, allocator: Allocator, usage: *std.StringHashMapUnmanaged(Usage)) bool {
 	var gone: std.ArrayListUnmanaged([]const u8) = .empty;
 	defer gone.deinit(allocator);
 
 	var it = usage.keyIterator();
 	while (it.next()) |key| {
-		if (!std.mem.startsWith(u8, key.*, "file:")) continue;
-		if (proc.exists(io, key.*["file:".len..])) continue;
+		if (fileKept(io, key.*)) continue;
 		gone.append(allocator, key.*) catch {};
 	}
 
@@ -76,7 +79,7 @@ pub fn formatUsage(io: Io, allocator: Allocator, list: []UsageEntry) ![]u8 {
 
 	var kept: usize = 0;
 	for (items) |entry| {
-		if (std.mem.startsWith(u8, entry.id, "file:") and !proc.exists(io, entry.id["file:".len..])) continue;
+		if (!fileKept(io, entry.id)) continue;
 		items[kept] = entry;
 		kept += 1;
 	}
@@ -153,7 +156,7 @@ test "usage parses, prunes gone files, and keeps the newest ten sorted by id" {
 	const allocator = std.testing.allocator;
 	const io = std.testing.io;
 
-	var usage = parseUsage(allocator, "app:a\t2\t5\nfile:/nope/yudae-gone\t1\t1\n\nbad\n");
+	var usage = parseUsage(allocator, "app:a\t2\t5\nfile:/nope/dome-gone\t1\t1\n\nbad\n");
 	defer {
 		var it = usage.keyIterator();
 		while (it.next()) |key| allocator.free(key.*);

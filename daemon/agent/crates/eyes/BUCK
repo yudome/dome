@@ -1,6 +1,6 @@
 load("//build:rust.bzl", "dome_rust")
 
-_ONNX = ["//third-party/agent:ndarray", "//third-party/agent:ort"]
+_ONNX = ["//third-party/rust:ndarray", "//third-party/rust:ort"]
 
 dome_rust(
     name = "eyes",

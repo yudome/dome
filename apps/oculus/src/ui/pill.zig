@@ -116,7 +116,6 @@ pub fn layout(text: *Text, win_w: f32, win_h: f32, floating: bool, top_inset: f3
 
 pub const View = struct {
     alpha: f32,
-    title_alpha: f32,
     paused: bool,
     time: f64,
     duration: f64,
@@ -175,7 +174,7 @@ pub fn draw(r: *gl.Renderer, text: *Text, l: *const Layout, v: View) void {
     const hot = v.hover == .scrub or v.scrub_active;
     const track_rect: Rect = .{ .x = l.scrub.x, .y = l.scrub.cy() - (if (hot) @as(f32, 2.5) else 1.5) * k, .w = l.scrub.w, .h = (if (hot) @as(f32, 5) else 3) * k };
     bar(r, track_rect, progress, a, (if (hot) @as(f32, 6) else 4) * k);
-    if (l.title) |t| text.drawFit(r, v.title, t, title_size, Color.white(v.title_alpha * 0.9), true);
+    if (l.title) |t| text.drawFit(r, v.title, t, title_size, Color.white(0.9), true);
 }
 
 test "time formatting" {

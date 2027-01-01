@@ -1,0 +1,80 @@
+[workspace]
+resolver = "3"
+members = [
+    "desktop/kit",
+    "desktop/kit/theme",
+    "desktop/kit/macro",
+    "desktop/source",
+    "desktop/run",
+    "desktop/check",
+    "desktop/examples",
+    "desktop/shell",
+    "daemon/image",
+    "daemon/agent/crates/agentd",
+    "daemon/agent/crates/bench",
+    "daemon/agent/crates/client",
+    "daemon/agent/crates/core",
+    "daemon/agent/crates/eyes",
+    "daemon/agent/crates/hand",
+    "daemon/agent/crates/llm",
+    "daemon/agent/crates/lupa",
+    "daemon/agent/crates/memory",
+    "daemon/agent/crates/remote",
+    "daemon/agent/crates/tools",
+    "daemon/agent/crates/voice",
+    "apps/dome",
+]
+exclude = ["desktop/starter"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+dome-client = { path = "daemon/agent/crates/client" }
+dome-core = { path = "daemon/agent/crates/core" }
+dome-llm = { path = "daemon/agent/crates/llm" }
+dome-memory = { path = "daemon/agent/crates/memory" }
+dome-tools = { path = "daemon/agent/crates/tools" }
+dome-eyes = { path = "daemon/agent/crates/eyes" }
+dome-hand = { path = "daemon/agent/crates/hand" }
+kit = { path = "desktop/kit" }
+kit-theme = { path = "desktop/kit/theme" }
+kit-macro = { path = "desktop/kit/macro" }
+run = { path = "desktop/run" }
+source = { path = "desktop/source" }
+rune = { git = "https://github.com/yudome/rune", rev = "d2539dd6f08b4a934e83493ae3f476f2b1373bf7", default-features = false, features = [
+    "aat", "accessibility", "autohint", "bmp", "cpu-boot", "dbus",
+    "desktop-shell", "embedded-fonts", "gif", "headless", "icc", "ico",
+    "jpeg", "json", "layer-effects", "partial-damage", "png", "retained-paint",
+    "svg-raster", "text-edit", "tt-hinting", "webp", "virtual-list", "wgsl-compiler", "media"] }
+rune-wgsl = { git = "https://github.com/yudome/rune", rev = "d2539dd6f08b4a934e83493ae3f476f2b1373bf7" }
+rune-fs-watch = { git = "https://github.com/yudome/rune", rev = "d2539dd6f08b4a934e83493ae3f476f2b1373bf7" }
+anyhow = "1"
+futures = "0.3"
+image = { version = "0.25", default-features = false, features = ["png"] }
+inventory = "0.3"
+libc = "0.2"
+psychoscript = { version = "=0.10.3", default-features = false, features = ["compiler"] }
+schemars = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "io-std", "process", "sync", "time", "fs", "signal"] }
+toml = "1"
+zbus = { version = "5", default-features = false, features = ["tokio"] }
+
+[profile.dev.package."*"]
+opt-level = 1
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+
+[profile.ship]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+opt-level = "s"

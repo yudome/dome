@@ -81,8 +81,7 @@ pub(crate) fn whole(points: f32) -> f32 { (points * scale()).round() / scale() }
 
 pub fn set(source: &Source) -> Result<(), String> {
     let own = Theme::read(Some(&base()), source.text, &|n| source.packed(n))?;
-    let next = Live::new(own.clone())?;
-    LIVE.with(|l| *l.borrow_mut() = next);
+    install(own.clone())?;
     OWN.set(own);
     DRESS.set(String::new());
     Ok(())
@@ -95,7 +94,13 @@ pub(crate) fn dress(text: &str) -> Result<bool, String> {
     Ok(true)
 }
 
-fn worn(own: &Theme, text: &str) -> Result<(), String> { swap(Theme::read(Some(own), text, &|n| Err(format!("no file {n}")))?) }
+fn install(theme: Theme) -> Result<(), String> { let next = Live::new(theme)?; LIVE.with(|l| *l.borrow_mut() = next); Ok(()) }
+
+fn worn(own: &Theme, text: &str) -> Result<(), String> {
+    let theme = Theme::read(Some(own), text, &|n| Err(format!("no file {n}")))?;
+    LIVE.with(|l| theme.same_names(&l.borrow().theme))?;
+    install(theme)
+}
 
 fn change(own: Theme) -> Result<(), String> {
     LIVE.with(|l| own.same_names(&l.borrow().theme))?;
@@ -110,13 +115,6 @@ pub(crate) fn refresh(own: Option<&Source>) -> Result<(), String> {
     let first = Path::new(crate::BASE.path);
     let base = if first.is_file() { Theme::open(first, None)? } else { base() };
     change(match own { Some(own) => Theme::open(Path::new(own.path), Some(&base))?, None => base })
-}
-
-fn swap(theme: Theme) -> Result<(), String> {
-    LIVE.with(|l| theme.same_names(&l.borrow().theme))?;
-    let next = Live::new(theme)?;
-    LIVE.with(|l| *l.borrow_mut() = next);
-    Ok(())
 }
 
 pub fn name() -> String { look(|t| t.name.clone()) }
@@ -158,18 +156,17 @@ impl Motion {
     pub(crate) fn plays(self) -> rune::Curve { self.curve().unwrap_or_else(|| self.spring().into()) }
     pub(crate) fn moves(self, e: rune::El) -> rune::El {
         let e = e.motion(self.spring());
-        match self.curve() { Some(c) => e.opacity_motion(c).offset_motion(c).frame_motion(c), None => e }
+        match self.curve() { Some(c) => edges(e, c), None => e }
     }
-    pub(crate) fn moves_alone(self, e: rune::El) -> rune::El {
-        let plays = self.plays();
-        e.motion(rune::Spring::NONE).opacity_motion(plays).offset_motion(plays).frame_motion(plays)
-    }
+    pub(crate) fn moves_alone(self, e: rune::El) -> rune::El { edges(e.motion(rune::Spring::NONE), self.plays()) }
     pub(crate) fn comes(self, e: rune::El, how: rune::Transition) -> rune::El {
         let s = self.spring();
         let e = e.transition(how.springs(rune::SpringPair { enter: s, exit: s }));
         match self.curve() { Some(c) => e.transition_motion(c, c), None => e }
     }
 }
+
+fn edges(e: rune::El, c: rune::Curve) -> rune::El { e.opacity_motion(c).offset_motion(c).frame_motion(c) }
 
 impl Shadow {
     pub(crate) fn drop(self) -> (f32, f32, rune::Color) {

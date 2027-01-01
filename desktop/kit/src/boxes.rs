@@ -109,9 +109,8 @@ impl<S> Box<S> {
         }
         if let Some(m) = self.motion { e = m.moves_alone(e) }
         if let Some((turn, by, m)) = self.shake {
-            let shake = glide::kept(&format!("{} shake", self.slot.place()), glide::Shake::new);
+            let shake = glide::track(format!("{} shake", self.slot.place()), glide::Shake::new);
             shake.turn(turn, by.px(), m.plays());
-            glide::drawn(shake.clone());
             e = e.live_offset(&shake.now);
         }
         (self.slot, e)

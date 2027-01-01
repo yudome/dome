@@ -90,7 +90,7 @@ pub const Activity = struct {
 
 	fn scan(self: *Activity, home: []const u8) void {
 		var buf: [std.fs.max_path_bytes]u8 = undefined;
-		const hooks = std.fmt.bufPrint(&buf, "{s}/yudae-claude", .{proc.runtimeDir(self.io, self.allocator)}) catch "";
+		const hooks = std.fmt.bufPrint(&buf, "{s}/dome-claude", .{proc.runtimeDir(self.io, self.allocator)}) catch "";
 		if (hooks.len > 0) self.watchDir(hooks);
 		self.scanClaude(home);
 		self.scanCodex(home);
@@ -162,7 +162,7 @@ pub const Activity = struct {
 	}
 
 	fn hookBlocked(self: *Activity, id: []const u8) bool {
-		const path = std.fmt.allocPrint(self.allocator, "{s}/yudae-claude/{s}", .{ proc.runtimeDir(self.io, self.allocator), id }) catch return false;
+		const path = std.fmt.allocPrint(self.allocator, "{s}/dome-claude/{s}", .{ proc.runtimeDir(self.io, self.allocator), id }) catch return false;
 		defer self.allocator.free(path);
 
 		const body = proc.readFile(self.io, self.allocator, path) catch return false;
@@ -235,17 +235,7 @@ pub const Activity = struct {
 			if (title.len == 0) title = "home";
 
 			self.watchDir(folder);
-			var dir = std.Io.Dir.cwd().openDir(self.io, folder, .{ .iterate = true }) catch continue;
-			defer dir.close(self.io);
-
-			var inner = dir.iterate();
-			while (inner.next(self.io) catch null) |item| {
-				if (item.kind != .file or !std.mem.endsWith(u8, item.name, ".jsonl")) continue;
-
-				const path = std.fmt.allocPrint(self.allocator, "{s}/{s}", .{ folder, item.name }) catch continue;
-				defer self.allocator.free(path);
-				self.report(item.name[0 .. item.name.len - 6], title, "claude", path, .claude);
-			}
+			self.scanSessions(folder, title, "claude", .claude);
 		}
 	}
 
@@ -264,17 +254,21 @@ pub const Activity = struct {
 
 		for (days.items[0..@min(days.items.len, codex_days)]) |day| {
 			self.watchDir(day);
-			var dir = std.Io.Dir.cwd().openDir(self.io, day, .{ .iterate = true }) catch continue;
-			defer dir.close(self.io);
+			self.scanSessions(day, "codex", "openai", .codex);
+		}
+	}
 
-			var it = dir.iterate();
-			while (it.next(self.io) catch null) |item| {
-				if (item.kind != .file or !std.mem.endsWith(u8, item.name, ".jsonl")) continue;
+	fn scanSessions(self: *Activity, folder: []const u8, title: []const u8, provider: []const u8, kind: Kind) void {
+		var dir = std.Io.Dir.cwd().openDir(self.io, folder, .{ .iterate = true }) catch return;
+		defer dir.close(self.io);
 
-				const file = std.fmt.allocPrint(self.allocator, "{s}/{s}", .{ day, item.name }) catch continue;
-				defer self.allocator.free(file);
-				self.report(item.name[0 .. item.name.len - 6], "codex", "openai", file, .codex);
-			}
+		var it = dir.iterate();
+		while (it.next(self.io) catch null) |item| {
+			if (item.kind != .file or !std.mem.endsWith(u8, item.name, ".jsonl")) continue;
+
+			const path = std.fmt.allocPrint(self.allocator, "{s}/{s}", .{ folder, item.name }) catch continue;
+			defer self.allocator.free(path);
+			self.report(item.name[0 .. item.name.len - 6], title, provider, path, kind);
 		}
 	}
 

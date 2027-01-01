@@ -173,6 +173,8 @@ pub trait Confirm: Send + Sync {
     fn query(&self, from: Front, query: Query) -> BoxFuture<'_, Option<String>> { Box::pin(async move { self.ask(from, &query.q).await.then(String::new) }) }
 }
 
+pub fn ask_query<'a>(c: &'a dyn Confirm, from: Front, q: &'a str) -> BoxFuture<'a, bool> { Box::pin(async move { c.query(from, Query { q: q.into(), ..Default::default() }).await.is_some() }) }
+
 #[derive(Clone)]
 pub struct Stop(Arc<watch::Sender<u64>>);
 impl Default for Stop { fn default() -> Self { Stop(Arc::new(watch::Sender::new(0))) } }
@@ -187,7 +189,6 @@ pub struct Steer(std::sync::Mutex<Vec<String>>);
 impl Steer {
     pub fn say(&self, text: impl Into<String>) { self.0.lock().unwrap().push(text.into()) }
     pub fn take(&self) -> Vec<String> { std::mem::take(&mut *self.0.lock().unwrap()) }
-    pub fn empty(&self) -> bool { self.0.lock().unwrap().is_empty() }
 }
 
 #[derive(Default)]
@@ -259,6 +260,7 @@ pub fn xdg(var: &str, fallback: &str) -> PathBuf {
         .unwrap_or_else(|| home().join(fallback))
 }
 pub fn home() -> PathBuf { std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| "/".into()) }
+pub fn expand(p: &std::path::Path) -> PathBuf { p.strip_prefix("~").map_or_else(|_| p.to_path_buf(), |r| home().join(r)) }
 pub fn data_dir() -> PathBuf { xdg("XDG_DATA_HOME", ".local/share").join("dome") }
 pub fn state_dir() -> PathBuf { xdg("XDG_STATE_HOME", ".local/state").join("dome") }
 pub fn config_dir() -> PathBuf { xdg("XDG_CONFIG_HOME", ".config").join("dome") }

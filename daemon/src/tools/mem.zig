@@ -10,27 +10,27 @@ const Io = std.Io;
 const Allocator = std.mem.Allocator;
 
 const usage =
-	\\usage: yudae mem [--json] [--seconds N] [--maps N] [name...]
-	\\       yudae mem measure [--seconds 45] [--json] [name...]
-	\\       yudae mem check [--profile host|vm] [--budget file] [--seconds N]
-	\\       yudae mem leak [--profile host|vm] [--budget file]
-	\\       yudae mem (blame|cpu) [surface] [--json] [--budget file]
+	\\usage: dome mem [--json] [--seconds N] [--maps N] [name...]
+	\\       dome mem measure [--seconds 45] [--json] [name...]
+	\\       dome mem check [--profile host|vm] [--budget file] [--seconds N]
+	\\       dome mem leak [--profile host|vm] [--budget file]
+	\\       dome mem (blame|cpu) [surface] [--json] [--budget file]
 	\\
 ;
 
-const default_names = [_][]const u8{ "dome-shell", "Hyprland", "yudaemond" };
+const default_names = [_][]const u8{ "dome-shell", "Hyprland", "dome" };
 
 pub const Kind = enum { heap, js, gpu, driver, shm, files, code };
 
 pub fn kindOf(name: []const u8) Kind {
 	if (name.len == 0 or name[0] == '[') return if (std.mem.eql(u8, name, "[vdso]") or std.mem.eql(u8, name, "[vvar]") or std.mem.eql(u8, name, "[vsyscall]")) .code else .heap;
-	if (std.mem.indexOf(u8, name, "JSGCHeap") != null) return .js;
+	if (std.mem.find(u8, name, "JSGCHeap") != null) return .js;
 	if (std.mem.startsWith(u8, name, "/dev/nvidia") or std.mem.startsWith(u8, name, "/dev/dri") or std.mem.startsWith(u8, name, "anon_inode:")) return .gpu;
 	for ([_][]const u8{ "nvidia", "LLVM", "gallium", "libGL", "libEGL", "mesa", "vulkan", "libdrm", "/dri/" }) |driver| {
-		if (std.mem.indexOf(u8, name, driver) != null) return .driver;
+		if (std.mem.find(u8, name, driver) != null) return .driver;
 	}
 	if (std.mem.startsWith(u8, name, "/memfd:") or std.mem.startsWith(u8, name, "/dev/shm") or std.mem.startsWith(u8, name, "/SYSV")) return .shm;
-	if (std.mem.indexOf(u8, name, ".so") != null or std.mem.indexOf(u8, name, "/bin/") != null) return .code;
+	if (std.mem.find(u8, name, ".so") != null or std.mem.find(u8, name, "/bin/") != null) return .code;
 	return .files;
 }
 
@@ -75,8 +75,8 @@ pub fn foldSmaps(allocator: Allocator, body: []const u8, sample: *Sample) !void 
 	var lines = std.mem.splitScalar(u8, body, '\n');
 
 	while (lines.next()) |line| {
-		const first = line[0 .. std.mem.indexOfScalar(u8, line, ' ') orelse line.len];
-		if (first.len > 0 and first[first.len - 1] != ':' and std.mem.indexOfScalar(u8, first, '-') != null) {
+		const first = line[0 .. std.mem.findScalar(u8, line, ' ') orelse line.len];
+		if (first.len > 0 and first[first.len - 1] != ':' and std.mem.findScalar(u8, first, '-') != null) {
 			var words = std.mem.tokenizeScalar(u8, line, ' ');
 			for (0..5) |_| _ = words.next();
 			current = std.mem.trim(u8, words.rest(), " ");
@@ -120,9 +120,8 @@ fn measure(io: Io, allocator: Allocator, info: proc.ProcessInfo) Sample {
 	sample.threads = field(status, "Threads");
 
 	const path = std.fmt.allocPrint(allocator, "/proc/{d}/smaps", .{info.pid}) catch return sample;
-	if (proc.readFileLimit(io, allocator, path, 64 * 1024 * 1024)) |smaps| {
-		foldSmaps(allocator, smaps, &sample) catch {};
-	} else |_| {}
+	const smaps = proc.readFileLimit(io, allocator, path, 64 * 1024 * 1024) catch return sample;
+	foldSmaps(allocator, smaps, &sample) catch {};
 
 	return sample;
 }
@@ -171,7 +170,7 @@ fn serviceGroup(io: Io, allocator: Allocator, pid: i32) []const u8 {
 
 fn mainDaemon(io: Io, allocator: Allocator, pid: i32) bool {
 	const group = serviceGroup(io, allocator, pid);
-	if (!std.mem.endsWith(u8, group, "/yudaemond.service")) return false;
+	if (!std.mem.endsWith(u8, group, "/dome.service")) return false;
 	const path = std.fmt.allocPrint(allocator, "/proc/{d}/cmdline", .{pid}) catch return false;
 	const body = proc.readFileLimit(io, allocator, path, 4096) catch return false;
 	var args = std.mem.splitScalar(u8, body, 0);
@@ -189,14 +188,18 @@ fn readService(io: Io, allocator: Allocator, pid: i32) !?Sample {
 	return .{ .name = "", .pid = pid, .cgroup = base, .events = events, .stat = stat };
 }
 
+fn tracked(io: Io, allocator: Allocator, info: proc.ProcessInfo, names: []const []const u8, self_pid: i32) bool {
+	if (info.pid == self_pid or !wanted(info.name(), names)) return false;
+	return !std.mem.eql(u8, info.name(), "dome") or mainDaemon(io, allocator, info.pid);
+}
+
 fn collect(io: Io, allocator: Allocator, names: []const []const u8, seconds: u64) ![]Sample {
 	const before = try proc.listProcesses(io, allocator);
 	const self_pid = std.os.linux.getpid();
 	const spawns_before = spawns(io, allocator);
 	var wakes: std.ArrayList(Wake) = .empty;
 	for (before) |old| {
-		if (old.pid == self_pid or !wanted(old.name(), names)) continue;
-		if (std.mem.eql(u8, old.name(), "yudaemond") and !mainDaemon(io, allocator, old.pid)) continue;
+		if (!tracked(io, allocator, old, names, self_pid)) continue;
 		try wakes.append(allocator, .{ .pid = old.pid, .count = proc.wakeups(io, allocator, old.pid) });
 	}
 	if (seconds > 0) sleep.ms(seconds * 1000);
@@ -205,8 +208,7 @@ fn collect(io: Io, allocator: Allocator, names: []const []const u8, seconds: u64
 
 	var out: std.ArrayList(Sample) = .empty;
 	for (after) |info| {
-		if (info.pid == self_pid or !wanted(info.name(), names)) continue;
-		if (std.mem.eql(u8, info.name(), "yudaemond") and !mainDaemon(io, allocator, info.pid)) continue;
+		if (!tracked(io, allocator, info, names, self_pid)) continue;
 
 		var sample = measure(io, allocator, info);
 		for (before) |old| {
@@ -223,7 +225,7 @@ fn collect(io: Io, allocator: Allocator, names: []const []const u8, seconds: u64
 				if (b.pid == info.pid and a.pid == info.pid) sample.spawns = @max(0, a.value - b.value);
 			};
 		}
-		if (std.mem.eql(u8, info.name(), "yudaemond")) {
+		if (std.mem.eql(u8, info.name(), "dome")) {
 			if (try readService(io, allocator, info.pid)) |service| {
 				sample.cgroup = service.cgroup;
 				sample.events = service.events;
@@ -327,6 +329,8 @@ fn writeTable(w: *Io.Writer, samples: []const Sample, maps: usize) !void {
 	}
 }
 
+const Verb = enum { measure, check, leak, blame, cpu };
+
 const Options = struct {
 	verb: []const u8 = "",
 	as_json: bool = false,
@@ -359,7 +363,7 @@ fn parseArgs(allocator: Allocator, args: []const []const u8) !Options {
 		} else if (std.mem.eql(u8, arg, "--budget")) {
 			options.budget = next;
 			index += 1;
-		} else if (options.verb.len == 0 and options.names.items.len == 0 and (std.mem.eql(u8, arg, "measure") or std.mem.eql(u8, arg, "check") or std.mem.eql(u8, arg, "leak") or std.mem.eql(u8, arg, "blame") or std.mem.eql(u8, arg, "cpu"))) {
+		} else if (options.verb.len == 0 and options.names.items.len == 0 and std.meta.stringToEnum(Verb, arg) != null) {
 			options.verb = arg;
 		} else if (std.mem.startsWith(u8, arg, "-")) {
 			return error.Usage;
@@ -457,7 +461,7 @@ fn gate(w: *Io.Writer, name: []const u8, what: []const u8, value: f64, limit: f6
 
 fn leak(io: Io, allocator: Allocator, w: *Io.Writer, spec: json.Value) !bool {
 	const pid = shellPid(io, allocator) orelse return error.NoShell;
-	const shell = try shellPath(allocator, pid);
+	const shell = try std.fmt.allocPrint(allocator, "/proc/{d}/exe", .{pid});
 	const warmup: usize = @intCast(@max(1, json.integer(json.field(spec, "warmup"))));
 	const rounds: usize = @intCast(@max(2, json.integer(json.field(spec, "rounds"))));
 	const settle: u64 = @intCast(@max(500, json.integer(json.field(spec, "settleMs"))));
@@ -552,7 +556,7 @@ fn probe(io: Io, pid: i32, detailed: bool) !Probe {
 			}
 		}
 		if (std.mem.eql(u8, info.name(), "Hyprland")) out.hypr = (out.hypr orelse 0) + info.ticks;
-		if (std.mem.eql(u8, info.name(), "yudaemond")) out.daemon = (out.daemon orelse 0) + info.ticks;
+		if (std.mem.eql(u8, info.name(), "dome")) out.daemon = (out.daemon orelse 0) + info.ticks;
 	}
 	return out;
 }
@@ -590,6 +594,10 @@ const Blame = struct {
 		if (cpu) return a.extraCpu.total() > b.extraCpu.total();
 		if (a.keptRssKb == b.keptRssKb) return a.openRssKb > b.openRssKb;
 		return a.keptRssKb > b.keptRssKb;
+	}
+
+	fn byOpenRss(_: void, a: Blame, b: Blame) bool {
+		return a.openRssKb > b.openRssKb;
 	}
 };
 
@@ -632,11 +640,7 @@ fn report(w: *Io.Writer, rows: []Blame, cpu: bool, as_json: bool) !void {
 		try w.writeAll("\n");
 	}
 	if (rows[0].keptRssKb > 0) try w.print("Repeat with 'nix run .#blame -- mem {s}' to check for cache warmup.\n", .{rows[0].surface});
-	sortmod.stable(Blame, rows, {}, struct {
-		fn more(_: void, a: Blame, b: Blame) bool {
-			return a.openRssKb > b.openRssKb;
-		}
-	}.more);
+	sortmod.stable(Blame, rows, {}, Blame.byOpenRss);
 	try w.writeAll("\nWhile open      total RSS  RSS delta  anon delta    PSS growth\n");
 	for (rows) |r| {
 		try w.print("{s:<15} {d:>9.1} {d:>10.1} {d:>10.1}", .{ r.surface, mb(r.rssKbWhileOpen), mb(r.openRssKb), mb(r.openKb) });
@@ -660,7 +664,7 @@ fn blame(io: Io, allocator: Allocator, w: *Io.Writer, spec: json.Value, options:
 		}
 	}
 	const pid = shellPid(io, allocator) orelse return error.NoShell;
-	const shell = try shellPath(allocator, pid);
+	const shell = try std.fmt.allocPrint(allocator, "/proc/{d}/exe", .{pid});
 	const settle: u64 = @intCast(@max(500, json.integer(json.field(spec, "settleMs"))));
 	const hold: u64 = @intCast(@max(500, 3 * json.integer(json.field(spec, "stepMs"))));
 	var rows: std.ArrayList(Blame) = .empty;
@@ -733,7 +737,7 @@ const Memory = struct { rss_kb: i64, anon_kb: i64, shared_kb: i64 };
 
 fn parseMemory(status: []const u8) !Memory {
 	const rss = field(status, "VmRSS");
-	if (rss <= 0 or std.mem.indexOf(u8, status, "RssAnon:") == null or std.mem.indexOf(u8, status, "RssShmem:") == null) return error.MissingMemoryCounters;
+	if (rss <= 0 or std.mem.find(u8, status, "RssAnon:") == null or std.mem.find(u8, status, "RssShmem:") == null) return error.MissingMemoryCounters;
 	return .{ .rss_kb = rss, .anon_kb = field(status, "RssAnon"), .shared_kb = field(status, "RssShmem") };
 }
 
@@ -744,10 +748,6 @@ fn shellMemory(io: Io, allocator: Allocator, pid: i32) !Memory {
 	return parseMemory(status);
 }
 
-fn shellPath(allocator: Allocator, pid: i32) ![]const u8 {
-	return std.fmt.allocPrint(allocator, "/proc/{d}/exe", .{pid});
-}
-
 test "kindOf sorts mappings into buckets" {
 	try std.testing.expectEqual(Kind.heap, kindOf(""));
 	try std.testing.expectEqual(Kind.heap, kindOf("[heap]"));
@@ -756,7 +756,7 @@ test "kindOf sorts mappings into buckets" {
 	try std.testing.expectEqual(Kind.gpu, kindOf("/dev/nvidiactl"));
 	try std.testing.expectEqual(Kind.driver, kindOf("/usr/lib/libnvidia-eglcore.so.620.73.04"));
 	try std.testing.expectEqual(Kind.driver, kindOf("/usr/lib/libLLVM.so.21.1"));
-	try std.testing.expectEqual(Kind.shm, kindOf("/memfd:yudae-wallpaper (deleted)"));
+	try std.testing.expectEqual(Kind.shm, kindOf("/memfd:dome-wallpaper (deleted)"));
 	try std.testing.expectEqual(Kind.code, kindOf("/usr/lib/libQt6Quick.so.6.12.1"));
 	try std.testing.expectEqual(Kind.files, kindOf("/usr/share/fonts/TTF/Font.ttf"));
 }
@@ -801,7 +801,7 @@ test "shell memory separates shared buffers from anonymous allocations" {
 	try std.testing.expectError(error.MissingMemoryCounters, parseMemory("VmRSS: 1000 kB\n"));
 }
 
-test "only the service daemon is reported as yudaemond" {
+test "only the service daemon is reported as dome" {
 	const io = std.testing.io;
 	var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
 	defer arena_state.deinit();

@@ -32,6 +32,29 @@ pub const PlanSource = struct {
 	}
 };
 
+pub fn clearLimits(allocator: Allocator, list: *std.ArrayListUnmanaged(limits.Limit)) void {
+	for (list.items) |entry| {
+		allocator.free(entry.title);
+		allocator.free(entry.resetsAt);
+	}
+	list.deinit(allocator);
+	list.* = .empty;
+}
+
+pub fn appendLimit(allocator: Allocator, list: *std.ArrayListUnmanaged(limits.Limit), title: []const u8, percent: f64, resets: []const u8) !void {
+	const title_copy = try allocator.dupe(u8, title);
+	errdefer allocator.free(title_copy);
+	const resets_copy = try allocator.dupe(u8, resets);
+	errdefer allocator.free(resets_copy);
+	try list.append(allocator, .{ .title = title_copy, .percent = percent, .resetsAt = resets_copy });
+}
+
+pub fn planOut(io: std.Io, mutex: *std.Io.Mutex, arena: Allocator, title: *const []u8, failure: *const []u8, list: *const std.ArrayListUnmanaged(limits.Limit)) limits.Plan {
+	mutex.lockUncancelable(io);
+	defer mutex.unlock(io);
+	return limits.copy(arena, title.*, failure.*, list.items) catch .{};
+}
+
 test "a source refreshes and reports through its interface" {
 	const Fake = struct {
 		refreshed: u32 = 0,
@@ -52,4 +75,13 @@ test "a source refreshes and reports through its interface" {
 	try std.testing.expectEqual(@as(u32, 1), fake.refreshed);
 	try std.testing.expectEqualStrings("Plus", source.planOut(std.testing.allocator).title);
 	try std.testing.expectEqualStrings("fake", source.id);
+}
+
+test "limits are copied into a list and freed together" {
+	var list: std.ArrayListUnmanaged(limits.Limit) = .empty;
+	try appendLimit(std.testing.allocator, &list, "Weekly", 40, "soon");
+	try std.testing.expectEqualStrings("Weekly", list.items[0].title);
+	try std.testing.expectEqualStrings("soon", list.items[0].resetsAt);
+	clearLimits(std.testing.allocator, &list);
+	try std.testing.expectEqual(@as(usize, 0), list.items.len);
 }

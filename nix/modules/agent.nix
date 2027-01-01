@@ -8,7 +8,13 @@ let
   cfg = config.dome;
   agents = cfg.agent.accounts;
   uidOf = name: 2000 + lib.mod (lib.fromHexString (lib.substring 0 6 (builtins.hashString "sha256" name))) 2000;
-  each = f: lib.listToAttrs (map f agents);
+  each =
+    key: f: lib.listToAttrs (map (name: lib.nameValuePair (key name) (f name)) agents);
+  diskTools = [ pkgs.e2fsprogs pkgs.util-linux ];
+  oneshot = {
+    Type = "oneshot";
+    RemainAfterExit = true;
+  };
   enter = pkgs.writeShellApplication {
     name = "as-agent";
     text = ''
@@ -112,16 +118,13 @@ in
           }
         '';
       };
-      systemd.slices = each (name: {
-        name = "user-${toString (uidOf name)}";
-        value = {
-          overrideStrategy = "asDropin";
-          sliceConfig = {
-            MemoryMax = cfg.agent.memory;
-            MemorySwapMax = "2G";
-            CPUWeight = 50;
-            TasksMax = 8192;
-          };
+      systemd.slices = each (name: "user-${toString (uidOf name)}") (name: {
+        overrideStrategy = "asDropin";
+        sliceConfig = {
+          MemoryMax = cfg.agent.memory;
+          MemorySwapMax = "2G";
+          CPUWeight = 50;
+          TasksMax = 8192;
         };
       });
       systemd.mounts = map (name: {
@@ -136,72 +139,54 @@ in
         before = [ "umount.target" ];
       }) agents;
       systemd.services =
-        each (name: {
-          name = "dome-agent-disk-${name}";
-          value = {
-            description = "Prepare disk for agent ${name}";
-            unitConfig.RequiresMountsFor = [
-              "/home"
-              "/var/lib/dome/agents"
-            ];
-            restartIfChanged = false;
-            path = [
-              pkgs.e2fsprogs
-              pkgs.util-linux
-            ];
-            serviceConfig = {
-              Type = "oneshot";
-              RemainAfterExit = true;
-            };
-            script = ''
-              home=/home/${name} disk=/var/lib/dome/agents/${name}.img
-              if mountpoint -q "$home"; then exit 0; fi
-              if [ ! -e "$disk" ]; then
-                if [ -n "$(ls -A "$home" 2>/dev/null)" ]; then
-                  echo "$home has files already; move them away first" >&2
-                  exit 1
-                fi
-                install -d -m 0700 /var/lib/dome/agents
-                rm -f "$disk.new"
-                touch "$disk.new"
-                chattr +C "$disk.new" 2>/dev/null || true
-                fallocate -l ${cfg.agent.disk} "$disk.new"
-                mkfs.ext4 -q -m 0 -E nodiscard "$disk.new"
-                mv "$disk.new" "$disk"
+        each (name: "dome-agent-disk-${name}") (name: {
+          description = "Prepare disk for agent ${name}";
+          unitConfig.RequiresMountsFor = [
+            "/home"
+            "/var/lib/dome/agents"
+          ];
+          restartIfChanged = false;
+          path = diskTools;
+          serviceConfig = oneshot;
+          script = ''
+            home=/home/${name} disk=/var/lib/dome/agents/${name}.img
+            if mountpoint -q "$home"; then exit 0; fi
+            if [ ! -e "$disk" ]; then
+              if [ -n "$(ls -A "$home" 2>/dev/null)" ]; then
+                echo "$home has files already; move them away first" >&2
+                exit 1
               fi
-              fallocate -l ${cfg.agent.disk} "$disk"
-            '';
-          };
+              install -d -m 0700 /var/lib/dome/agents
+              rm -f "$disk.new"
+              touch "$disk.new"
+              chattr +C "$disk.new" 2>/dev/null || true
+              fallocate -l ${cfg.agent.disk} "$disk.new"
+              mkfs.ext4 -q -m 0 -E nodiscard "$disk.new"
+              mv "$disk.new" "$disk"
+            fi
+            fallocate -l ${cfg.agent.disk} "$disk"
+          '';
         })
-        // each (name: {
-          name = "dome-agent-home-${name}";
-          value = {
-            description = "Home of the agent account ${name}";
-            wantedBy = [ "multi-user.target" ];
-            unitConfig.RequiresMountsFor = [ "/home/${name}" ];
-            restartIfChanged = false;
-            path = [ pkgs.e2fsprogs pkgs.util-linux ];
-            serviceConfig = {
-              Type = "oneshot";
-              RemainAfterExit = true;
-            };
-            script = ''
-              home=/home/${name}
-              mountpoint -q "$home"
-              resize2fs "$(findmnt -no SOURCE "$home")"
-              chown ${toString (uidOf name)}:users "$home"
-              chmod 0700 "$home"
-            '';
-          };
+        // each (name: "dome-agent-home-${name}") (name: {
+          description = "Home of the agent account ${name}";
+          wantedBy = [ "multi-user.target" ];
+          unitConfig.RequiresMountsFor = [ "/home/${name}" ];
+          restartIfChanged = false;
+          path = diskTools;
+          serviceConfig = oneshot;
+          script = ''
+            home=/home/${name}
+            mountpoint -q "$home"
+            resize2fs "$(findmnt -no SOURCE "$home")"
+            chown ${toString (uidOf name)}:users "$home"
+            chmod 0700 "$home"
+          '';
         })
-        // each (name: {
-          name = "user@${toString (uidOf name)}";
-          value = {
-            overrideStrategy = "asDropin";
-            restartIfChanged = false;
-            requires = [ "dome-agent-home-${name}.service" ];
-            after = [ "dome-agent-home-${name}.service" ];
-          };
+        // each (name: "user@${toString (uidOf name)}") (name: {
+          overrideStrategy = "asDropin";
+          restartIfChanged = false;
+          requires = [ "dome-agent-home-${name}.service" ];
+          after = [ "dome-agent-home-${name}.service" ];
         });
       assertions = [
         {

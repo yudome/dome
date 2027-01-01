@@ -1,6 +1,6 @@
 load("//build:rust.bzl", "dome_rust")
 
-_DATA = {file: "desktop/shell/" + file for file in glob(["assets/**", "effects/**", "src/fake.json", "theme.toml"])} | {
+_DATA = {file: "desktop/shell/" + file for file in glob(["assets/**", "effects/**", "theme.toml"])} | {
     "//desktop/kit:theme_files": "desktop/kit",
 }
 _STILL = select({

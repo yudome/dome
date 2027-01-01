@@ -74,31 +74,23 @@ const fmt = @import("lib/text/fmt.zig");
 const sleep = @import("lib/sys/sleep.zig");
 const vsock = @import("providers/vms/vsock.zig");
 const environ = @import("lib/sys/environ.zig");
-const exec = @import("lib/sys/exec.zig");
 
 pub const allocator = std.heap.c_allocator;
 
 const Context = struct {
-	allocator: std.mem.Allocator,
-	io: std.Io,
 	hub: *hubmod.Hub,
 	opencode: *opencode.Opencode,
 	github: *github.Github,
-	plugins: *plugins.Plugins,
 	weather: *weather.Weather,
-	config: *config_provider.Config,
-	wallpaper: *wallpaper.Wallpaper,
-	ink: *ink.Ink,
-	terminal: *terminal.Terminal,
 	subscriptions: *subscriptions.Subscriptions,
 	control: wallpaper.Control,
 	vms: *vms.Vms,
 	lockscreen: *lockscreen.Lockscreen,
 	windows: *windows.Windows,
 	screen: *screen.Screen,
+	system: *system.System,
 	actions: *actions.Actions = undefined,
 	boot: u64,
-	socket_path: []const u8,
 };
 
 fn desktopChanged(ctx: *anyopaque, pending: workspaces.Changes) void {
@@ -345,21 +337,19 @@ fn remoteProbe(ctx: *anyopaque, a: std.mem.Allocator) anyerror!@import("provider
 	return source.resources.glance(source.io, a);
 }
 
-const RemoteGuard = struct { lockscreen: *lockscreen.Lockscreen, system: *system.System };
-
 fn remoteLock(ctx: *anyopaque) void {
-	const source: *RemoteGuard = @ptrCast(@alignCast(ctx));
-	source.lockscreen.lock();
+	const context: *Context = @ptrCast(@alignCast(ctx));
+	context.lockscreen.lock();
 }
 
 fn remoteLeave(ctx: *anyopaque) void {
-	const source: *RemoteGuard = @ptrCast(@alignCast(ctx));
-	source.system.logout();
+	const context: *Context = @ptrCast(@alignCast(ctx));
+	context.system.logout();
 }
 
 fn remoteBrace(ctx: *anyopaque, on: bool) void {
-	const source: *RemoteGuard = @ptrCast(@alignCast(ctx));
-	source.lockscreen.brace(on);
+	const context: *Context = @ptrCast(@alignCast(ctx));
+	context.lockscreen.brace(on);
 }
 
 fn remoteWanted(ctx: *anyopaque) bool {
@@ -431,7 +421,7 @@ const verbs = [_]Verb{
 	.{ .name = "sound", .run = soundVerb },
 	.{ .name = "clip", .run = clipVerb },
 	.{ .name = "fsd", .run = fsdVerb },
-	.{ .name = "yudae-fsd", .run = fsdVerb },
+	.{ .name = "dome-fsd", .run = fsdVerb },
 	.{ .name = "seat", .run = seatVerb },
 	.{ .name = "files-index", .run = files.command },
 };
@@ -521,7 +511,7 @@ pub fn main() !void {
 	if (std.mem.eql(u8, command, "--version")) {
 		var out: [128]u8 = undefined;
 		var writer = std.Io.File.stdout().writer(io, &out);
-		try writer.interface.print("yudaemond {s}\n", .{version.value});
+		try writer.interface.print("dome {s}\n", .{version.value});
 		try writer.interface.flush();
 		return;
 	}
@@ -531,7 +521,7 @@ pub fn main() !void {
 	}
 
 	if (!std.mem.eql(u8, command, "run")) {
-		std.debug.print("usage: yudae [--json] [run{s}]\n", .{usage});
+		std.debug.print("usage: dome [--json] [run{s}]\n", .{usage});
 		return;
 	}
 
@@ -560,7 +550,7 @@ fn agent(io: std.Io, gpa: std.mem.Allocator) !void {
 	self.* = .{ .io = io, .session = try proc.socketPath(io, gpa) };
 	const server = try ipc.Ipc.initAgent(gpa, io, .{ .ctx = self, .snapshot = Agent.snapshot }, try vmKey(io, gpa));
 	try server.startVsock(vsock.port);
-	std.debug.print("yudaemond agent on vsock {d}, session {s}\n", .{ vsock.port, self.session });
+	std.debug.print("dome agent on vsock {d}, session {s}\n", .{ vsock.port, self.session });
 	sleep.forever();
 }
 
@@ -580,12 +570,17 @@ fn beat(hub: *hubmod.Hub) void {
 	loop.run(Beat, &runner, Beat.step);
 }
 
+fn add(hub: *hubmod.Hub, provider: anytype) !@TypeOf(provider) {
+	try hub.add(provider.provider());
+	return provider;
+}
+
 fn run(io: std.Io) !void {
 	const socket_path = try proc.socketPath(io, allocator);
 	const lock_path = try std.fmt.allocPrint(allocator, "{s}.lock", .{socket_path});
 
 	var guard = (try sock.Lock.take(lock_path)) orelse {
-		std.debug.print("yudaemond already serves {s}\n", .{socket_path});
+		std.debug.print("dome already serves {s}\n", .{socket_path});
 		return;
 	};
 	defer guard.release();
@@ -596,80 +591,58 @@ fn run(io: std.Io) !void {
 	const client = try allocator.create(http.Client);
 	client.* = http.Client.init(allocator, io);
 
-	const opencode_provider = try opencode.Opencode.create(allocator, io, hub, client);
-	try hub.add(opencode_provider.provider());
+	const opencode_provider = try add(hub, try opencode.Opencode.create(allocator, io, hub, client));
 
-	const codex_provider = try codex.Codex.create(allocator, io, hub, client);
-	try hub.add(codex_provider.provider());
+	const codex_provider = try add(hub, try codex.Codex.create(allocator, io, hub, client));
 
-	const cursor_provider = try cursor.Cursor.create(allocator, io, hub);
-	try hub.add(cursor_provider.provider());
+	const cursor_provider = try add(hub, try cursor.Cursor.create(allocator, io, hub));
 
-	const lupa_provider = try lupa.Lupa.create(allocator, io, hub);
-	try hub.add(lupa_provider.provider());
+	const lupa_provider = try add(hub, try lupa.Lupa.create(allocator, io, hub));
 
-	const daemon_provider = try daemon.Daemon.create(allocator, io, hub);
-	try hub.add(daemon_provider.provider());
+	const daemon_provider = try add(hub, try daemon.Daemon.create(allocator, io, hub));
 
-	const agent_name_provider = try agentname.AgentName.create(allocator, io, hub);
-	try hub.add(agent_name_provider.provider());
+	_ = try add(hub, try agentname.AgentName.create(allocator, io, hub));
 
-	const notify_provider = try notifications.Notifications.create(allocator, io, hub);
-	try hub.add(notify_provider.provider());
+	const notify_provider = try add(hub, try notifications.Notifications.create(allocator, io, hub));
 	opencode_provider.attach(.{ .ctx = notify_provider, .run = notifyPost });
 
-	const plugins_provider = try plugins.Plugins.create(allocator, io, hub, .{ .ctx = notify_provider, .run = notifyPost });
-	try hub.add(plugins_provider.provider());
+	const plugins_provider = try add(hub, try plugins.Plugins.create(allocator, io, hub, .{ .ctx = notify_provider, .run = notifyPost }));
 
-	const workspaces_provider = try workspaces.Workspaces.create(allocator, io, hub);
-	try hub.add(workspaces_provider.provider());
+	const workspaces_provider = try add(hub, try workspaces.Workspaces.create(allocator, io, hub));
 
 	const icon_resolver = try iconsmod.Icons.create(allocator, io);
-	const tray_provider = try tray.Tray.create(allocator, io, hub, icon_resolver);
-	try hub.add(tray_provider.provider());
+	const tray_provider = try add(hub, try tray.Tray.create(allocator, io, hub, icon_resolver));
 
-	const github_provider = try github.Github.create(allocator, io, hub, client);
-	try hub.add(github_provider.provider());
+	const github_provider = try add(hub, try github.Github.create(allocator, io, hub, client));
 
-	const tailscale_provider = try tailscale.Tailscale.create(allocator, io, hub, client);
-	try hub.add(tailscale_provider.provider());
+	const tailscale_provider = try add(hub, try tailscale.Tailscale.create(allocator, io, hub, client));
 
-	const weather_provider = try weather.Weather.create(allocator, io, hub);
-	try hub.add(weather_provider.provider());
+	const weather_provider = try add(hub, try weather.Weather.create(allocator, io, hub));
 
-	const system_provider = try system.System.create(allocator, io, hub, .{ .ctx = opencode_provider, .run = opencodeWorking });
+	const system_provider = try add(hub, try system.System.create(allocator, io, hub, .{ .ctx = opencode_provider, .run = opencodeWorking }));
 	system_provider.resolver = icon_resolver;
 	notify_provider.resolver = icon_resolver;
 	system_provider.attachNotifications(.{ .ctx = notify_provider, .run = notifyPost });
-	try hub.add(system_provider.provider());
 
-	const apps_provider = try apps.Apps.create(allocator, io, hub);
-	try hub.add(apps_provider.provider());
+	const apps_provider = try add(hub, try apps.Apps.create(allocator, io, hub));
 
-	const screen_provider = try screen.Screen.create(allocator, io, hub);
-	try hub.add(screen_provider.provider());
+	const screen_provider = try add(hub, try screen.Screen.create(allocator, io, hub));
 
-	const screenshot_provider = try screenshot.Screenshot.create(allocator, io, hub);
-	try hub.add(screenshot_provider.provider());
+	const screenshot_provider = try add(hub, try screenshot.Screenshot.create(allocator, io, hub));
 	screenshot_provider.attachNotes(.{ .ctx = notify_provider, .show = shotNote });
 	settings_service.onChange(.{ .ctx = screenshot_provider, .run = screenshot.Screenshot.reloadThunk });
 
-	const settings_provider = try settings.Settings.create(allocator, io, hub);
-	try hub.add(settings_provider.provider());
+	const settings_provider = try add(hub, try settings.Settings.create(allocator, io, hub));
 
-	const config_settings = try config_provider.Config.create(allocator, io, hub);
+	const config_settings = try add(hub, try config_provider.Config.create(allocator, io, hub));
 	plugins_provider.attachConfig(.{ .ctx = config_settings, .run = config_provider.Config.reloadThunk });
-	try hub.add(config_settings.provider());
 
-	const network_provider = try network.Network.create(allocator, io, hub);
+	const network_provider = try add(hub, try network.Network.create(allocator, io, hub));
 	weather_provider.attachNetwork(.{ .ctx = network_provider, .online = networkOnline });
-	try hub.add(network_provider.provider());
 
-	const audio_provider = try audio.Audio.create(allocator, io, hub, icon_resolver);
-	try hub.add(audio_provider.provider());
+	const audio_provider = try add(hub, try audio.Audio.create(allocator, io, hub, icon_resolver));
 
-	const wallpaper_provider = try wallpaper.Wallpaper.create(allocator, io, hub);
-	try hub.add(wallpaper_provider.provider());
+	const wallpaper_provider = try add(hub, try wallpaper.Wallpaper.create(allocator, io, hub));
 	terminal.plugins = .{ .find = wallpaperLookup, .atlases = &plugins.atlases };
 	const terminal_engine = try terminal.Terminal.create(allocator, io);
 	terminal_engine.hub = hub;
@@ -677,16 +650,15 @@ fn run(io: std.Io) !void {
 	wallpaper_provider.finder = plugins.wallpapers;
 	plugins_provider.reloaded = .{ .ctx = wallpaper_provider, .run = wallpaper.Wallpaper.reloadThunk };
 
-	const ink_provider = try ink.Ink.create(allocator, io, hub);
+	const ink_provider = try add(hub, try ink.Ink.create(allocator, io, hub));
 	ink_provider.attach(.{ .ctx = wallpaper_provider, .active = wallpaperActive, .list = wallpaperList, .still_path = wallpaper.stillPath });
 	ink_provider.engine = terminal_engine;
 	terminal_engine.onInk(.{ .ctx = ink_provider, .run = ink.Ink.sceneInk });
 	const stills_store = try stills.Stills.create(allocator, io);
 	ink_provider.stills = .{ .ctx = stills_store, .get = stillsGet, .set_active = stillsActive, .set_rest = stillsRest, .scan = stillsScan };
 	wallpaper_provider.onRescan(.{ .ctx = ink_provider, .run = ink.Ink.rescanned });
-	try hub.add(ink_provider.provider());
 
-	const lockscreen_provider = try lockscreen.Lockscreen.create(allocator, io, hub);
+	const lockscreen_provider = try add(hub, try lockscreen.Lockscreen.create(allocator, io, hub));
 	lockscreen_provider.wallpaper = wallpaper_provider;
 	lockscreen_provider.stills = stills_store;
 	lockscreen_provider.terminal = terminal_engine;
@@ -697,59 +669,41 @@ fn run(io: std.Io) !void {
 	stills_store.analysed = refresh_lock;
 	stills_store.followed = .{ .ctx = ink_provider, .run = ink.Ink.restill };
 	config_settings.changed = .{ .ctx = refresh_lock.ctx, .run = refresh_lock.run };
-	try hub.add(lockscreen_provider.provider());
 
-	const bar_provider = try bar.Bar.create(allocator, io, hub);
-	try hub.add(bar_provider.provider());
+	const bar_provider = try add(hub, try bar.Bar.create(allocator, io, hub));
 
-	const windows_provider = try windows.Windows.create(allocator, io, hub);
+	const windows_provider = try add(hub, try windows.Windows.create(allocator, io, hub));
 	windows_provider.icons = icon_resolver;
 	apps_provider.onLaunch(.{ .ctx = windows_provider, .run = launcherLaunch });
-	try hub.add(windows_provider.provider());
 
 	const claude_provider = try claude.Claude.create(allocator, io, client);
-	const subscriptions_provider = try subscriptions.Subscriptions.create(allocator, io, hub, opencode_provider, codex_provider, claude_provider);
-	try hub.add(subscriptions_provider.provider());
+	const subscriptions_provider = try add(hub, try subscriptions.Subscriptions.create(allocator, io, hub, opencode_provider, codex_provider, claude_provider));
 
-	const icons_provider = try icons.Icons.create(allocator, io, hub, icon_resolver);
+	const icons_provider = try add(hub, try icons.Icons.create(allocator, io, hub, icon_resolver));
 	icons_provider.attach(apps_provider);
-	try hub.add(icons_provider.provider());
 
-	const launcher_provider = try launcher.Launcher.create(allocator, io, hub);
-	try hub.add(launcher_provider.provider());
-	const features_provider = try features.Features.create(allocator, io, hub);
-	try hub.add(features_provider.provider());
+	const launcher_provider = try add(hub, try launcher.Launcher.create(allocator, io, hub));
+	const features_provider = try add(hub, try features.Features.create(allocator, io, hub));
 	features_provider.notify = .{ .ctx = notify_provider, .post = notifyPost };
 	hub.idle = .{ .ctx = launcher_provider, .run = idleThunk };
 
-	const media_provider = try media.Media.create(allocator, io, hub);
+	const media_provider = try add(hub, try media.Media.create(allocator, io, hub));
 	media_provider.http = client;
-	try hub.add(media_provider.provider());
 
-	const calendar_provider = try calendar.Calendar.create(allocator, io, hub);
-	try hub.add(calendar_provider.provider());
+	_ = try add(hub, try calendar.Calendar.create(allocator, io, hub));
 
-	const vms_provider = try vms.Vms.create(allocator, io, hub);
+	const vms_provider = try add(hub, try vms.Vms.create(allocator, io, hub));
 	vms_provider.attachNotifications(.{ .ctx = notify_provider, .run = notifyPostKind });
 	vms_provider.attachTitles(.{ .ctx = opencode_provider, .run = opencodeTitle });
-	try hub.add(vms_provider.provider());
 
-	const disk_provider = try disk.Disk.create(allocator, io, hub);
-	try hub.add(disk_provider.provider());
+	const disk_provider = try add(hub, try disk.Disk.create(allocator, io, hub));
 
 	const context = try allocator.create(Context);
 	context.* = .{
-		.allocator = allocator,
-		.io = io,
 		.hub = hub,
 		.opencode = opencode_provider,
 		.github = github_provider,
-		.plugins = plugins_provider,
 		.weather = weather_provider,
-		.config = config_settings,
-		.wallpaper = wallpaper_provider,
-		.ink = ink_provider,
-		.terminal = terminal_engine,
 		.subscriptions = subscriptions_provider,
 		.control = .{
 			.allocator = allocator,
@@ -764,45 +718,37 @@ fn run(io: std.Io) !void {
 		.lockscreen = lockscreen_provider,
 		.windows = windows_provider,
 		.screen = screen_provider,
+		.system = system_provider,
 		.boot = @intCast(fmt.nowMs(io)),
-		.socket_path = socket_path,
 	};
-	context.actions = try actions.Actions.create(allocator, io, hub, .{ .ctx = context, .state = targetState }, .{ .ctx = context, .of = targetOf });
-	try hub.add(context.actions.provider());
+	context.actions = try add(hub, try actions.Actions.create(allocator, io, hub, .{ .ctx = context, .state = targetState }, .{ .ctx = context, .of = targetOf }));
 
-	const input_provider = try host_input.Input.create(allocator, io, hub, windows_provider, &lockscreen_provider.locked);
-	try hub.add(input_provider.provider());
+	const input_provider = try add(hub, try host_input.Input.create(allocator, io, hub, windows_provider, &lockscreen_provider.locked));
 	context.actions.halt = .{ .ctx = input_provider, .run = host_input.Input.halt };
 	lupa_provider.hands = input_provider;
 	input_provider.held = .{ .ctx = lupa_provider, .run = lupa.Lupa.repaint };
 	lupa_provider.harness = .{ .ctx = opencode_provider, .run = harnessFace };
 	lupa_provider.save = .{ .ctx = config_settings, .run = config_provider.Config.save };
 	settings_service.onChange(.{ .ctx = lupa_provider, .run = lupa.Lupa.relook });
-	const remote_provider = try remote.Remote.create(allocator, io, hub);
+	const remote_provider = try add(hub, try remote.Remote.create(allocator, io, hub));
 	remote_provider.save = lupa_provider.save;
 	remote_provider.notes = .{ .ctx = notify_provider, .show = remoteNote };
 	remote_provider.probe = .{ .ctx = system_provider, .read = remoteProbe };
 	lockscreen_provider.reachable = .{ .ctx = remote_provider, .wanted = remoteWanted };
-	const remote_guard = try allocator.create(RemoteGuard);
-	remote_guard.* = .{ .lockscreen = lockscreen_provider, .system = system_provider };
-	remote_provider.guard = .{ .ctx = remote_guard, .lock = remoteLock, .brace = remoteBrace, .leave = remoteLeave };
+	remote_provider.guard = .{ .ctx = context, .lock = remoteLock, .brace = remoteBrace, .leave = remoteLeave };
 	remote_provider.stands = true;
 	lockscreen_provider.on_unlock = .{ .ctx = remote_provider, .run = remote.Remote.unlocked };
 	settings_service.onChange(.{ .ctx = remote_provider, .run = remote.Remote.changed });
-	try hub.add(remote_provider.provider());
 	const ears = try allocator.create(speech_service.Speech);
 	ears.* = .{ .allocator = allocator, .io = io };
 	try ears.start();
-	const speech_provider = try speech.Speech.create(allocator, io, hub, ears, audio_provider, input_provider, launcher_provider);
-	try hub.add(speech_provider.provider());
+	const speech_provider = try add(hub, try speech.Speech.create(allocator, io, hub, ears, audio_provider, input_provider, launcher_provider));
 	lupa_provider.speech = ears;
 	lupa_provider.locked = &lockscreen_provider.locked;
-	const memory_provider = try memory.Memory.create(allocator, io);
-	try hub.add(memory_provider.provider());
+	const memory_provider = try add(hub, try memory.Memory.create(allocator, io));
 	try memory_provider.start();
 	lupa_provider.store = memory_provider.store;
-	const files_provider = try file_ops.Files.create(allocator, io, memory_provider.store);
-	try hub.add(files_provider.provider());
+	const files_provider = try add(hub, try file_ops.Files.create(allocator, io, memory_provider.store));
 	disk_provider.files = files_provider;
 	files_provider.launcher = launcher_provider;
 	apps_provider.files = files_provider;
@@ -817,9 +763,9 @@ fn run(io: std.Io) !void {
 	} else |err| std.debug.print("lupa: the planned jobs could not be read: {s}\n", .{@errorName(err)});
 	lockscreen_provider.on_lock = .{ .ctx = lupa_provider, .run = lupa.Lupa.interrupt };
 
-	std.debug.print("yudaemond listening on {s}\n", .{context.socket_path});
+	std.debug.print("dome listening on {s}\n", .{socket_path});
 
-	hub.ipc = try ipc.Ipc.init(allocator, io, context.socket_path, .{
+	hub.ipc = try ipc.Ipc.init(allocator, io, socket_path, .{
 		.ctx = context,
 		.snapshots = hub.snapshots(),
 		.dismiss = dismissThunk,

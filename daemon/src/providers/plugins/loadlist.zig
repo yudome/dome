@@ -3,7 +3,6 @@ const configmod = @import("../../lib/config/config.zig");
 const proc = @import("../../lib/sys/proc.zig");
 const emit = @import("emit.zig");
 const escape = @import("../../lib/text/escape.zig");
-const manifest_mod = @import("../../lib/text/manifest.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -24,7 +23,7 @@ pub fn read(io: Io, allocator: Allocator, arena: Allocator, path: []const u8) !S
 	};
 	defer if (body.len > 0) allocator.free(body);
 
-	const parsed = configmod.Config.parse(allocator, body) catch {
+	const config = configmod.Config.parse(arena, body) catch {
 		return .{
 			.config = try configmod.Config.parse(arena, ""),
 			.ids = &.{},
@@ -32,10 +31,8 @@ pub fn read(io: Io, allocator: Allocator, arena: Allocator, path: []const u8) !S
 		};
 	};
 
-	const ids = try parsed.strings("load", arena);
-	parsed.deinit();
-
-	return .{ .config = try configmod.Config.parse(arena, body), .ids = ids, .error_text = "" };
+	const ids = try config.strings("load", arena);
+	return .{ .config = config, .ids = ids, .error_text = "" };
 }
 
 pub fn write(io: Io, allocator: Allocator, arena: Allocator, path: []const u8, load_config: configmod.Config, ids: []const []const u8) !void {
@@ -76,8 +73,10 @@ pub fn edit(io: Io, allocator: Allocator, arena: Allocator, path: []const u8, id
 
 	var ids: std.ArrayListUnmanaged([]const u8) = .empty;
 	for (state.ids) |existing| {
-		if (add and std.mem.eql(u8, existing, id)) return;
-		if (!add and std.mem.eql(u8, existing, id)) continue;
+		if (std.mem.eql(u8, existing, id)) {
+			if (add) return;
+			continue;
+		}
 		ids.append(arena, existing) catch return error.OutOfMemory;
 	}
 

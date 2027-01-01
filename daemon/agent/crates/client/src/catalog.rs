@@ -50,10 +50,9 @@ impl Arg {
             Kind::String => v.is_string(), Kind::Integer => v.is_i64() || v.is_u64(), Kind::Number => v.is_number(), Kind::Boolean => v.is_boolean(),
             Kind::Object => v.is_object(), Kind::Array => v.is_array(), Kind::Any => !v.is_null(),
         };
-        if !fits { return Err(format!("needs {}", self.describe())) }
         let listed = self.values.is_empty() || v.as_str().is_some_and(|s| self.values.iter().any(|(x, _)| x == s));
         let ranged = v.as_f64().is_none_or(|n| self.min.is_none_or(|m| n >= m) && self.max.is_none_or(|m| n <= m));
-        if listed && ranged { Ok(()) } else { Err(format!("needs {}", self.describe())) }
+        if fits && listed && ranged { Ok(()) } else { Err(format!("needs {}", self.describe())) }
     }
 
     fn describe(&self) -> String {
@@ -85,7 +84,7 @@ impl Command {
     pub fn check(&self, args: &Value) -> Result<()> {
         let bad = |e: String| Error::Invalid(format!("{}: {e}", self.name()));
         let m = args.as_object().ok_or_else(|| bad("arguments must be an object".into()))?;
-        if let Some(k) = m.keys().find(|k| !self.args.contains_key(*k)) { return Err(bad(format!("unknown argument {k}, it takes {}", self.args.keys().cloned().collect::<Vec<_>>().join(", ")))) }
+        if let Some(k) = m.keys().find(|k| !self.args.contains_key(*k)) { return Err(bad(format!("unknown argument {k}, it takes {}", self.args.keys().map(String::as_str).collect::<Vec<_>>().join(", ")))) }
         for (k, a) in &self.args {
             match m.get(k) {
                 Some(v) => a.check(v).map_err(|e| bad(format!("{k} {e}")))?,
@@ -97,11 +96,10 @@ impl Command {
     }
 
     pub fn needs_confirm(&self, args: &Value) -> bool {
-        let marks: Vec<bool> = self.args.iter().filter_map(|(k, a)| {
+        self.args.iter().filter_map(|(k, a)| {
             let v = args.get(k)?.as_str()?;
             a.values.iter().find(|(x, _)| x == v)?.1
-        }).collect();
-        if marks.is_empty() { self.confirm } else { marks.contains(&true) }
+        }).reduce(|a, b| a || b).unwrap_or(self.confirm)
     }
 
     pub fn help(&self) -> Value {

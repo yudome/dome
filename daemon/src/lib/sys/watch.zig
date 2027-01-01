@@ -38,12 +38,14 @@ pub const Watcher = struct {
 	/// True when an event is already queued, so a debounce can tell a burst that is still
 	/// arriving from one that has stopped.
 	pub fn pending(self: *Watcher) bool {
-		if (self.pos < self.len) return true;
-		var fds = [_]linux.pollfd{.{ .fd = self.fd, .events = linux.POLL.IN, .revents = 0 }};
-		return linux.poll(&fds, 1, 0) > 0;
+		return self.pos < self.len or self.ready(0);
 	}
 
 	pub fn wait(self: *Watcher, ms: i32) bool {
+		return self.ready(ms);
+	}
+
+	fn ready(self: *Watcher, ms: i32) bool {
 		var fds = [_]linux.pollfd{.{ .fd = self.fd, .events = linux.POLL.IN, .revents = 0 }};
 		return linux.poll(&fds, 1, ms) > 0;
 	}
@@ -109,8 +111,7 @@ pub fn watchFile(io: Io, allocator: Allocator, path: []const u8, ctx: *anyopaque
 	defer watcher.close();
 
 	const dir_path = std.fs.path.dirname(path) orelse ".";
-	const dir = try allocator.allocSentinel(u8, dir_path.len, 0);
-	@memcpy(dir, dir_path);
+	const dir = try allocator.dupeSentinel(u8, dir_path, 0);
 	defer allocator.free(dir);
 
 	try watcher.add(dir);

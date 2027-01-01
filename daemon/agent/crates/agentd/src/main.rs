@@ -1,11 +1,7 @@
 use agentd::{Daemon, Parts, config::Config};
 use dome_core::*;
-use std::{path::PathBuf, sync::Arc};
+use std::sync::Arc;
 use tokio::net::UnixListener;
-
-fn expand(p: &std::path::Path) -> PathBuf {
-    p.strip_prefix("~").map(|r| home().join(r)).unwrap_or_else(|_| p.to_path_buf())
-}
 
 fn listener() -> anyhow::Result<UnixListener> {
     if std::env::var("LISTEN_FDS").is_ok_and(|n| n == "1") {

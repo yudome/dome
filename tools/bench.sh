@@ -25,8 +25,8 @@ case "${rest[*]}" in
 esac
 
 cd "$ROOT"
-daemon=$BIN/daemon/yudaemond headless=$BIN/daemon/yudaemond-headless failed=0
-dome build --release //daemon:yudaemond
+daemon=$BIN/daemon/dome headless=$BIN/daemon/dome-headless failed=0
+dome build --release //daemon:dome
 if [ "${rest[0]:-}" = mem ]; then
 	"$daemon" mem check --profile host || failed=1
 	[ "${rest[1]:-}" = host ] || "$daemon" vm scenario mem-budget || failed=1
@@ -37,7 +37,7 @@ fi
 
 idle=$("$daemon" bench --json --seconds "$seconds" | jq .idleRssKb)
 started=${EPOCHREALTIME/[.,]/}
-dome build --release //daemon:yudaemond-headless
+dome build --release //daemon:dome-headless
 cold=$(((${EPOCHREALTIME/[.,]/} - started) / 1000))
 XDG_RUNTIME_DIR=$(mktemp -d /tmp/ydheadless-XXXXXX)
 export XDG_RUNTIME_DIR
@@ -57,10 +57,10 @@ gate() {
 }
 
 for _ in {1..500}; do
-	[ ! -S "$XDG_RUNTIME_DIR/yudaemond.sock" ] || break
+	[ ! -S "$XDG_RUNTIME_DIR/dome.sock" ] || break
 	sleep 0.02
 done
-if [ -S "$XDG_RUNTIME_DIR/yudaemond.sock" ]; then
+if [ -S "$XDG_RUNTIME_DIR/dome.sock" ]; then
 	probe=$("$daemon" bench --json --seconds "$seconds")
 	gate 'cold build' $cold 20000 ms
 	gate 'headless binary' "$(stat -Lc %s "$headless")" $((3 * 1024 * 1024)) B

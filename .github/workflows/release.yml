@@ -68,7 +68,7 @@ jobs:
         run: |
           nix run .#build -- --release -c "dome.version=$VERSION"
           mkdir -p dist
-          tar -czhf "dist/dome-$VERSION-linux-x86_64.tar.gz" -C target/bin daemon/yudaemond desktop/shell/dome-shell daemon/agent/crates/lupa/lupa
+          tar -czhf "dist/dome-$VERSION-linux-x86_64.tar.gz" -C target/bin daemon/dome desktop/shell/dome-shell daemon/agent/crates/lupa/lupa
       - uses: actions/upload-artifact@v7
         with:
           name: linux

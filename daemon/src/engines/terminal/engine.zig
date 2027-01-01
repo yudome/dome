@@ -83,20 +83,18 @@ pub const Sync = struct {
 	const prefix = "\x1b[?2026";
 
 	pub fn step(self: *Sync, byte: u8) enum { none, begin, end } {
-		if (self.at == prefix.len) {
-			self.at = if (byte == prefix[0]) 1 else 0;
-			return switch (byte) {
-				'h' => .begin,
-				'l' => .end,
-				else => .none,
-			};
-		}
-		if (byte == prefix[self.at]) {
+		const ready = self.at == prefix.len;
+		if (!ready and byte == prefix[self.at]) {
 			self.at += 1;
-		} else {
-			self.at = if (byte == prefix[0]) 1 else 0;
+			return .none;
 		}
-		return .none;
+		self.at = if (byte == prefix[0]) 1 else 0;
+		if (!ready) return .none;
+		return switch (byte) {
+			'h' => .begin,
+			'l' => .end,
+			else => .none,
+		};
 	}
 };
 
@@ -125,7 +123,7 @@ pub fn sceneTime(mode: Clock.Mode, w: f64, t: f64, dur: f64, k: f64, now: f64) f
 	};
 }
 
-/// The scene clock the program's time calls read through `yudae-clock.so` (`src/c/clockshim.c`):
+/// The scene clock the program's time calls read through `dome-clock.so` (`src/c/clockshim.c`):
 /// 48 bytes, little-endian, `seq u32` (odd while written), `mode u32` (0 still, 1 playing,
 /// 2 easing), then `w`, `t`, `dur`, `k`, `base` as f64, `w` and `base` on CLOCK_MONOTONIC in
 /// seconds. The program sees `base + t`. A halted program sees a still clock, so it resumes on the
@@ -147,7 +145,7 @@ pub const Clock = struct {
 		return sceneTime(self.mode, self.w, self.t, self.dur, self.k, self.halted orelse now);
 	}
 
-	fn set(self: *Clock, now: f64, mode: Mode, dur: f64) void {
+	pub fn set(self: *Clock, now: f64, mode: Mode, dur: f64) void {
 		self.t = self.time(now);
 		self.w = now;
 		self.mode = mode;
@@ -159,22 +157,6 @@ pub const Clock = struct {
 	pub fn reset(self: *Clock, now: f64) void {
 		self.* = .{ .page = self.page, .seq = self.seq, .k = self.k, .base = now };
 		self.write();
-	}
-
-	pub fn play(self: *Clock, now: f64) void {
-		self.set(now, .playing, 0);
-	}
-
-	pub fn ramp(self: *Clock, now: f64, dur: f64) void {
-		self.set(now, .ramping, dur);
-	}
-
-	pub fn ease(self: *Clock, now: f64, dur: f64) void {
-		self.set(now, .easing, dur);
-	}
-
-	pub fn still(self: *Clock, now: f64) void {
-		self.set(now, .still, 0);
 	}
 
 	pub fn halt(self: *Clock, now: f64) void {
@@ -351,13 +333,13 @@ pub const Terminal = struct {
 		self.wake_fd = @intCast(efd);
 		self.socket = try socketPath(self.io, self.allocator);
 		self.server = try sock.Server.init(self.socket);
-		self.openClock(proc.runtimeDir(self.io, self.allocator)) catch |err| std.debug.print("yudaemond: scene clock: {s}\n", .{@errorName(err)});
+		self.openClock(proc.runtimeDir(self.io, self.allocator)) catch |err| std.debug.print("dome: scene clock: {s}\n", .{@errorName(err)});
 		const thread = try std.Thread.spawn(.{}, loop, .{self});
 		thread.detach();
 	}
 
 	fn openClock(self: *Terminal, dir: []const u8) !void {
-		self.clock_path = try std.fmt.allocPrint(self.allocator, "{s}/yudaemond-clock", .{dir});
+		self.clock_path = try std.fmt.allocPrint(self.allocator, "{s}/dome-clock", .{dir});
 		const path = try self.allocator.dupeSentinel(u8, self.clock_path, 0);
 		defer self.allocator.free(path);
 		const opened = linux.open(path, .{ .ACCMODE = .RDWR, .CREAT = true, .CLOEXEC = true }, 0o644);
@@ -370,7 +352,7 @@ pub const Terminal = struct {
 		self.clock.page = @ptrFromInt(mapped);
 		self.clock.reset(nowSec());
 		if (self.shim.len == 0) self.shim = shimPath(self.allocator) catch "";
-		if (self.shim.len == 0) std.debug.print("yudaemond: no yudae-clock.so next to the daemon; terminal wallpapers stop without easing\n", .{});
+		if (self.shim.len == 0) std.debug.print("dome: no dome-clock.so next to the daemon; terminal wallpapers stop without easing\n", .{});
 	}
 
 	pub fn onInk(self: *Terminal, hook: InkHook) void {
@@ -415,21 +397,21 @@ pub const Terminal = struct {
 		self.frozen = false;
 		self.settle_at = 0;
 		self.easing_until = 0;
-		self.clock.play(nowSec());
+		self.clock.set(nowSec(), .playing, 0);
 	}
 
 	fn beginEase(self: *Terminal, now: i64) void {
 		self.settle_at = 0;
 		if (!self.playing or self.easing_until > 0) return;
 		if (self.ease_ms <= 0) return self.stopScene();
-		self.clock.ease(nowSec(), @as(f64, @floatFromInt(self.ease_ms)) / 1000.0);
+		self.clock.set(nowSec(), .easing, @as(f64, @floatFromInt(self.ease_ms)) / 1000.0);
 		self.easing_until = now + self.ease_ms;
 	}
 
 	fn stopScene(self: *Terminal) void {
 		self.easing_until = 0;
 		self.playing = false;
-		self.clock.still(nowSec());
+		self.clock.set(nowSec(), .still, 0);
 		self.snapshot_due = true;
 		self.publish_due = true;
 		if (self.ink_candidate) |verdict| self.sendInk(verdict);
@@ -466,7 +448,7 @@ pub const Terminal = struct {
 		self.locked = locked;
 		if (locked and !was and self.plugin != null) {
 			self.resumeScene();
-			if (self.ease_ms > 0) self.clock.ramp(nowSec(), @as(f64, @floatFromInt(self.ease_ms)) / 1000.0);
+			if (self.ease_ms > 0) self.clock.set(nowSec(), .ramping, @as(f64, @floatFromInt(self.ease_ms)) / 1000.0);
 		}
 		if (was and !locked) self.beginEase(nowMs());
 		self.mutex.unlock(self.io);
@@ -756,23 +738,11 @@ pub const Terminal = struct {
 		const term = self.term orelse return;
 		const plugin = self.plugin orelse return;
 		const cell_count = @as(usize, self.cols) * self.rows;
-		if (self.cells.len != cell_count * 3) {
-			self.allocator.free(self.cells);
-			self.cells = self.allocator.alloc(u32, cell_count * 3) catch {
-				self.cells = &.{};
-				return;
-			};
-		}
+		if (!resizeBuf(u32, self.allocator, &self.cells, cell_count * 3)) return;
 		tm_cells(term, self.cells.ptr, self.fg, self.bg);
 
 		const len = header_len + cell_count * cell_len;
-		if (self.frame.len != len) {
-			self.allocator.free(self.frame);
-			self.frame = self.allocator.alloc(u8, len) catch {
-				self.frame = &.{};
-				return;
-			};
-		}
+		if (!resizeBuf(u8, self.allocator, &self.frame, len)) return;
 		self.seq +%= 1;
 		encodeHeader(self.frame[0..header_len], .{ .seq = self.seq, .cols = self.cols, .rows = self.rows, .atlas = atlasId(plugin.atlas), .bg = self.bg });
 		for (self.cells, 0..) |word, at| std.mem.writeInt(u32, self.frame[header_len + at * 4 ..][0..4], word, .little);
@@ -848,7 +818,7 @@ pub const Terminal = struct {
 
 		const arena = self.plugin_arena.allocator();
 		const found = self.find(self.io, arena, id) orelse {
-			std.debug.print("yudaemond: wallpaper plugin {s} not found\n", .{id});
+			std.debug.print("dome: wallpaper plugin {s} not found\n", .{id});
 			return;
 		};
 		self.plugin = found;
@@ -869,7 +839,7 @@ pub const Terminal = struct {
 		self.easing_until = 0;
 		self.settle_pending = self.settle_ms > 0;
 		self.clock.reset(nowSec());
-		self.clock.play(nowSec());
+		self.clock.set(nowSec(), .playing, 0);
 		self.ink_sent = null;
 		self.ink_candidate = null;
 	}
@@ -886,13 +856,13 @@ pub const Terminal = struct {
 		try added.appendSlice(arena, &.{ "TERM=xterm-256color", "COLORTERM=truecolor" });
 		try added.append(arena, try std.fmt.allocPrint(arena, "COLUMNS={d}", .{self.cols}));
 		try added.append(arena, try std.fmt.allocPrint(arena, "LINES={d}", .{self.rows}));
-		try added.append(arena, try std.fmt.allocPrint(arena, "YUDAE_WALLPAPER={s}", .{plugin.id}));
+		try added.append(arena, try std.fmt.allocPrint(arena, "DOME_WALLPAPER={s}", .{plugin.id}));
 		if (self.clock.page != null and self.shim.len > 0) {
-			try added.append(arena, try std.fmt.allocPrint(arena, "YUDAE_CLOCK={s}", .{self.clock_path}));
+			try added.append(arena, try std.fmt.allocPrint(arena, "DOME_CLOCK={s}", .{self.clock_path}));
 			const preload = proc.env(self.io, arena, "LD_PRELOAD") orelse "";
 			try added.append(arena, try std.fmt.allocPrint(arena, "LD_PRELOAD={s}{s}{s}", .{ self.shim, if (preload.len > 0) ":" else "", preload }));
 		}
-		const envp = try proc.childEnviron(self.io, arena, &.{ "TERM", "COLORTERM", "COLUMNS", "LINES", "YUDAE_WALLPAPER", "YUDAE_CLOCK", "LD_PRELOAD" }, added.items);
+		const envp = try proc.childEnviron(self.io, arena, &.{ "TERM", "COLORTERM", "COLUMNS", "LINES", "DOME_WALLPAPER", "DOME_CLOCK", "LD_PRELOAD" }, added.items);
 
 		const cwd = try arena.dupeSentinel(u8, plugin.dir, 0);
 
@@ -924,7 +894,7 @@ pub const Terminal = struct {
 			self.frozen = true;
 			self.crashes = 0;
 		} else {
-			if (self.crashes == 0) std.debug.print("yudaemond: wallpaper program {s} exited; restarting\n", .{if (self.plugin) |p| p.id else "?"});
+			if (self.crashes == 0) std.debug.print("dome: wallpaper program {s} exited; restarting\n", .{if (self.plugin) |p| p.id else "?"});
 			self.crashes +|= 1;
 			self.restart_at = nowMs() + restart_ms;
 		}
@@ -984,13 +954,13 @@ pub const Terminal = struct {
 	}
 };
 
-/// `yudae-clock.so` lives in `../lib/yudae/` when installed and `../tools/` in the build.
+/// `dome-clock.so` lives in `../lib/dome/` when installed and `../tools/` in the build.
 fn shimPath(allocator: Allocator) ![]u8 {
 	var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
 	const got = linux.readlink("/proc/self/exe", &buffer, buffer.len);
 	if (sock.failed(got)) return error.NoExe;
 	const bin = std.fs.path.dirname(buffer[0..got]) orelse return error.NoExe;
-	for ([_][]const u8{ "../lib/yudae/yudae-clock.so", "../tools/yudae-clock.so" }) |relative| {
+	for ([_][]const u8{ "../lib/dome/dome-clock.so", "../tools/dome-clock.so" }) |relative| {
 		const path = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ bin, relative });
 		const z = try allocator.dupeSentinel(u8, path, 0);
 		const missing = sock.failed(linux.access(z, linux.R_OK));
@@ -1020,7 +990,8 @@ fn reap(pid: i32, block: bool) bool {
 
 fn primarySize(io: Io, arena: Allocator) [2]u16 {
 	const raw = hypr.request(io, arena, "j/monitors") catch return gridFor(0, 0);
-	return gridFor(monitorLogical(arena, raw)[0], monitorLogical(arena, raw)[1]);
+	const size = monitorLogical(arena, raw);
+	return gridFor(size[0], size[1]);
 }
 
 /// Logical size of the focused output (the first one when none is focused).
@@ -1030,10 +1001,10 @@ pub fn monitorLogical(arena: Allocator, raw: []const u8) [2]i64 {
 	if (monitors.len == 0) return .{ 0, 0 };
 	var pick = monitors[0];
 	for (monitors) |monitor| {
-		if (json.field(monitor, "focused")) |focused| if (focused == .bool and focused.bool) {
+		if (json.flag(monitor, "focused")) {
 			pick = monitor;
 			break;
-		};
+		}
 	}
 	const scale = @max(0.25, json.numberAt(pick, "scale"));
 	var width: i64 = @intFromFloat(json.numberAt(pick, "width") / scale);
@@ -1045,6 +1016,16 @@ pub fn monitorLogical(arena: Allocator, raw: []const u8) [2]i64 {
 fn minTimeout(current: i64, candidate: i64) i64 {
 	const next = @max(0, candidate);
 	return if (current < 0) next else @min(current, next);
+}
+
+fn resizeBuf(comptime T: type, allocator: Allocator, buf: *[]T, len: usize) bool {
+	if (buf.len == len) return true;
+	allocator.free(buf.*);
+	buf.* = allocator.alloc(T, len) catch {
+		buf.* = &.{};
+		return false;
+	};
+	return true;
 }
 
 fn errno(result: usize) linux.E {
@@ -1091,12 +1072,12 @@ test "the scene clock eases to a stop and resumes on the frame it stopped" {
 
 	var words: [1024]u32 align(4096) = @splat(0);
 	var clock: Clock = .{ .page = words[0 .. clock_len / 4] };
-	clock.play(100);
-	clock.ease(102, 1.5);
-	clock.still(110);
+	clock.set(100, .playing, 0);
+	clock.set(102, .easing, 1.5);
+	clock.set(110, .still, 0);
 	try std.testing.expectApproxEqAbs(@as(f64, 2.5), clock.time(200), eps);
 
-	clock.play(200);
+	clock.set(200, .playing, 0);
 	clock.halt(201);
 	try std.testing.expectApproxEqAbs(@as(f64, 3.5), clock.time(250), eps);
 	const bytes = std.mem.sliceAsBytes(words[0 .. clock_len / 4]);
@@ -1143,19 +1124,31 @@ test "the grid fills the logical output with whole cells" {
 	try std.testing.expectEqual([2]i64{ 1920, 1080 }, monitorLogical(arena.allocator(), raw));
 }
 
-fn testFrame(io: Io, terminal: *Terminal, want: []const u8, running: ?*bool) ![]u8 {
-	var buffer: [64]u8 = undefined;
-	var connection = try sock.Connection.connect(terminal.socket, &buffer);
-	defer connection.close();
+fn testConnect(terminal: *Terminal, buffer: []u8) !sock.Connection {
+	const connection = try sock.Connection.connect(terminal.socket, buffer);
 	const timeout: linux.timeval = .{ .sec = 5, .usec = 0 };
 	_ = linux.setsockopt(connection.fd, linux.SOL.SOCKET, linux.SO.RCVTIMEO, std.mem.asBytes(&timeout), @sizeOf(linux.timeval));
-	_ = io;
+	return connection;
+}
+
+fn frameWord(frame: []const u8, at: usize, field: usize) u32 {
+	return std.mem.readInt(u32, frame[header_len + at * cell_len + field * 4 ..][0..4], .little);
+}
+
+fn nextText(fd: i32) ![]u8 {
+	const frame = try readFrame(std.testing.allocator, fd);
+	defer std.testing.allocator.free(frame);
+	return frameText(std.testing.allocator, frame);
+}
+
+fn testFrame(terminal: *Terminal, want: []const u8, running: ?*bool) ![]u8 {
+	var buffer: [64]u8 = undefined;
+	var connection = try testConnect(terminal, &buffer);
+	defer connection.close();
 
 	var frames: u32 = 0;
 	while (frames < 200) : (frames += 1) {
-		const frame = try readFrame(std.testing.allocator, connection.fd);
-		const text = try frameText(std.testing.allocator, frame);
-		std.testing.allocator.free(frame);
+		const text = try nextText(connection.fd);
 		if (std.mem.indexOf(u8, text, want) != null) {
 			if (running) |out| {
 				terminal.mutex.lockUncancelable(terminal.io);
@@ -1190,6 +1183,28 @@ const TestDir = struct {
 	}
 };
 
+const Scene = struct {
+	tmp: TestDir,
+	script: []u8,
+
+	fn init(allocator: Allocator, io: Io, name: []const u8, body: []const u8) !Scene {
+		const tmp = try TestDir.init(allocator, io);
+		errdefer tmp.cleanup(io, allocator);
+		const dir = try std.fmt.allocPrint(allocator, "{s}/scene", .{tmp.path});
+		defer allocator.free(dir);
+		try std.Io.Dir.cwd().createDirPath(io, dir);
+		const script = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ dir, name });
+		errdefer allocator.free(script);
+		try proc.writeFile(io, script, body);
+		return .{ .tmp = tmp, .script = script };
+	}
+
+	fn deinit(self: Scene, io: Io, allocator: Allocator) void {
+		allocator.free(self.script);
+		self.tmp.cleanup(io, allocator);
+	}
+};
+
 fn findTest(io: Io, arena: Allocator, id: []const u8) ?Wallpaper {
 	_ = io;
 	return .{
@@ -1211,7 +1226,6 @@ const Harness = struct {
 	fn begin(self: *Harness) !void {
 		const allocator = std.testing.allocator;
 		plugins = .{ .find = findTest, .atlases = &.{ "ascii8", "mono" } };
-		plugins.atlases = &.{ "ascii8", "mono" };
 		self.terminal = .{ .allocator = allocator, .io = std.testing.io, .plugin_arena = .init(allocator), .spawn_arena = .init(allocator), .find = findTest };
 		self.terminal.wake_fd = @intCast(linux.eventfd(0, linux.EFD.CLOEXEC | linux.EFD.NONBLOCK));
 		self.terminal.socket = try std.fmt.allocPrint(allocator, "{s}/grid.sock", .{test_root});
@@ -1264,15 +1278,9 @@ const Harness = struct {
 test "a program printing ANSI ends up as the grid a terminal shows" {
 	const io = std.testing.io;
 	const allocator = std.testing.allocator;
-	const tmp = try TestDir.init(allocator, io);
-	defer tmp.cleanup(io, allocator);
-	const scene = try std.fmt.allocPrint(allocator, "{s}/scene", .{tmp.path});
-	defer allocator.free(scene);
-	try std.Io.Dir.cwd().createDirPath(io, scene);
-	const script = try std.fmt.allocPrint(allocator, "{s}/run.sh", .{scene});
-	defer allocator.free(script);
-	try @import("../../lib/sys/proc.zig").writeFile(io, script, "printf '\\033[?1049h\\033[2J\\033[H\\033[38;2;255;0;0mhello\\033[0m\\033[1;10Hworld\\033[2;3H%sx%s|' \"$COLUMNS\" \"$LINES\"\nexec sleep 30\n");
-	test_root = tmp.path;
+	const scene = try Scene.init(allocator, io, "run.sh", "printf '\\033[?1049h\\033[2J\\033[H\\033[38;2;255;0;0mhello\\033[0m\\033[1;10Hworld\\033[2;3H%sx%s|' \"$COLUMNS\" \"$LINES\"\nexec sleep 30\n");
+	defer scene.deinit(io, allocator);
+	test_root = scene.tmp.path;
 	test_command = &.{ "sh", "run.sh" };
 
 	var harness: Harness = undefined;
@@ -1282,7 +1290,7 @@ test "a program printing ANSI ends up as the grid a terminal shows" {
 	terminal.apply("scene");
 
 	var running = false;
-	const text = try testFrame(io, terminal, "|", &running);
+	const text = try testFrame(terminal, "|", &running);
 	defer allocator.free(text);
 	var lines = std.mem.splitScalar(u8, text, '\n');
 	try std.testing.expectEqualStrings("hello    world", lines.next().?);
@@ -1293,10 +1301,10 @@ test "a program printing ANSI ends up as the grid a terminal shows" {
 	const frame = terminal.latest(allocator).?;
 	defer allocator.free(frame);
 	try std.testing.expectEqual(@as(u8, 1), frame[13]);
-	try std.testing.expectEqual(@as(u32, 'h'), std.mem.readInt(u32, frame[header_len..][0..4], .little));
-	try std.testing.expectEqual(@as(u32, 0xff0000), std.mem.readInt(u32, frame[header_len + 4 ..][0..4], .little));
-	try std.testing.expectEqual(default_bg, std.mem.readInt(u32, frame[header_len + 8 ..][0..4], .little));
-	try std.testing.expectEqual(default_fg, std.mem.readInt(u32, frame[header_len + 9 * cell_len + 4 ..][0..4], .little));
+	try std.testing.expectEqual(@as(u32, 'h'), frameWord(frame, 0, 0));
+	try std.testing.expectEqual(@as(u32, 0xff0000), frameWord(frame, 0, 1));
+	try std.testing.expectEqual(default_bg, frameWord(frame, 0, 2));
+	try std.testing.expectEqual(default_fg, frameWord(frame, 9, 1));
 
 	try std.testing.expect(running);
 }
@@ -1304,15 +1312,9 @@ test "a program printing ANSI ends up as the grid a terminal shows" {
 test "reverse video, wide characters and graphemes land in the right cells" {
 	const io = std.testing.io;
 	const allocator = std.testing.allocator;
-	const tmp = try TestDir.init(allocator, io);
-	defer tmp.cleanup(io, allocator);
-	const scene = try std.fmt.allocPrint(allocator, "{s}/scene", .{tmp.path});
-	defer allocator.free(scene);
-	try std.Io.Dir.cwd().createDirPath(io, scene);
-	const script = try std.fmt.allocPrint(allocator, "{s}/run.sh", .{scene});
-	defer allocator.free(script);
-	try @import("../../lib/sys/proc.zig").writeFile(io, script, "printf '\\033[2J\\033[H\\033[7mR\\033[0m\\347\\225\\214x\\360\\237\\221\\215\\360\\237\\217\\275y|'\nexec sleep 30\n");
-	test_root = tmp.path;
+	const scene = try Scene.init(allocator, io, "run.sh", "printf '\\033[2J\\033[H\\033[7mR\\033[0m\\347\\225\\214x\\360\\237\\221\\215\\360\\237\\217\\275y|'\nexec sleep 30\n");
+	defer scene.deinit(io, allocator);
+	test_root = scene.tmp.path;
 	test_command = &.{ "sh", "run.sh" };
 
 	var harness: Harness = undefined;
@@ -1321,24 +1323,19 @@ test "reverse video, wide characters and graphemes land in the right cells" {
 	const terminal = &harness.terminal;
 	terminal.apply("scene");
 
-	const text = try testFrame(io, terminal, "|", null);
+	const text = try testFrame(terminal, "|", null);
 	defer allocator.free(text);
 	const frame = terminal.latest(allocator).?;
 	defer allocator.free(frame);
-	const cell = struct {
-		fn word(bytes: []const u8, at: usize, field: usize) u32 {
-			return std.mem.readInt(u32, bytes[header_len + at * cell_len + field * 4 ..][0..4], .little);
-		}
-	};
-	try std.testing.expectEqual(@as(u32, 'R'), cell.word(frame, 0, 0));
-	try std.testing.expectEqual(default_back, cell.word(frame, 0, 1));
-	try std.testing.expectEqual(default_fg, cell.word(frame, 0, 2));
-	try std.testing.expectEqual(@as(u32, 0x754c), cell.word(frame, 1, 0));
-	try std.testing.expectEqual(@as(u32, 0), cell.word(frame, 2, 0));
-	try std.testing.expectEqual(@as(u32, 'x'), cell.word(frame, 3, 0));
-	try std.testing.expectEqual(@as(u32, 0x1f44d), cell.word(frame, 4, 0));
-	try std.testing.expectEqual(@as(u32, 0), cell.word(frame, 5, 0));
-	try std.testing.expectEqual(@as(u32, 'y'), cell.word(frame, 6, 0));
+	try std.testing.expectEqual(@as(u32, 'R'), frameWord(frame, 0, 0));
+	try std.testing.expectEqual(default_back, frameWord(frame, 0, 1));
+	try std.testing.expectEqual(default_fg, frameWord(frame, 0, 2));
+	try std.testing.expectEqual(@as(u32, 0x754c), frameWord(frame, 1, 0));
+	try std.testing.expectEqual(@as(u32, 0), frameWord(frame, 2, 0));
+	try std.testing.expectEqual(@as(u32, 'x'), frameWord(frame, 3, 0));
+	try std.testing.expectEqual(@as(u32, 0x1f44d), frameWord(frame, 4, 0));
+	try std.testing.expectEqual(@as(u32, 0), frameWord(frame, 5, 0));
+	try std.testing.expectEqual(@as(u32, 'y'), frameWord(frame, 6, 0));
 }
 
 test "the torus example draws the same grid its own text mode prints" {
@@ -1360,7 +1357,7 @@ test "the torus example draws the same grid its own text mode prints" {
 	const terminal = &harness.terminal;
 	terminal.apply("ascii-torus");
 
-	const drawn = try testFrame(io, terminal, "@", null);
+	const drawn = try testFrame(terminal, "@", null);
 	defer allocator.free(drawn);
 
 	const exec = @import("../../lib/sys/exec.zig");
@@ -1380,19 +1377,13 @@ test "a settled scene eases to a stop and the lock resumes it from the same mome
 	const io = std.testing.io;
 	const allocator = std.testing.allocator;
 	var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-	const shim_len = std.Io.Dir.cwd().realPathFile(io, "tools/yudae-clock.so", &buffer) catch return error.SkipZigTest;
+	const shim_len = std.Io.Dir.cwd().realPathFile(io, "tools/dome-clock.so", &buffer) catch return error.SkipZigTest;
 	const shim = try allocator.dupe(u8, buffer[0..shim_len]);
 	defer allocator.free(shim);
 
-	const tmp = try TestDir.init(allocator, io);
-	defer tmp.cleanup(io, allocator);
-	const scene = try std.fmt.allocPrint(allocator, "{s}/scene", .{tmp.path});
-	defer allocator.free(scene);
-	try std.Io.Dir.cwd().createDirPath(io, scene);
-	const script = try std.fmt.allocPrint(allocator, "{s}/run.lua", .{scene});
-	defer allocator.free(script);
-	try @import("../../lib/sys/proc.zig").writeFile(io, script, "local ffi = require('ffi')\nffi.cdef('typedef struct { long s, n; } ts; int clock_gettime(int, ts *); int usleep(unsigned);')\nlocal t = ffi.new('ts')\nwhile true do\n\tffi.C.clock_gettime(1, t)\n\tio.write(string.format('\\27[H%.3f|', tonumber(t.s) + tonumber(t.n) * 1e-9))\n\tio.flush()\n\tffi.C.usleep(20000)\nend\n");
-	test_root = tmp.path;
+	const scene = try Scene.init(allocator, io, "run.lua", "local ffi = require('ffi')\nffi.cdef('typedef struct { long s, n; } ts; int clock_gettime(int, ts *); int usleep(unsigned);')\nlocal t = ffi.new('ts')\nwhile true do\n\tffi.C.clock_gettime(1, t)\n\tio.write(string.format('\\27[H%.3f|', tonumber(t.s) + tonumber(t.n) * 1e-9))\n\tio.flush()\n\tffi.C.usleep(20000)\nend\n");
+	defer scene.deinit(io, allocator);
+	test_root = scene.tmp.path;
 	test_command = &.{ "luajit", "run.lua" };
 
 	var harness: Harness = undefined;
@@ -1406,10 +1397,8 @@ test "a settled scene eases to a stop and the lock resumes it from the same mome
 	terminal.apply("scene");
 
 	var connection_buffer: [16]u8 = undefined;
-	var connection = try sock.Connection.connect(terminal.socket, &connection_buffer);
+	var connection = try testConnect(terminal, &connection_buffer);
 	defer connection.close();
-	const timeout: linux.timeval = .{ .sec = 5, .usec = 0 };
-	_ = linux.setsockopt(connection.fd, linux.SOL.SOCKET, linux.SO.RCVTIMEO, std.mem.asBytes(&timeout), @sizeOf(linux.timeval));
 
 	allocator.free(try readFrame(allocator, connection.fd));
 	terminal.mutex.lockUncancelable(io);
@@ -1436,9 +1425,7 @@ test "a settled scene eases to a stop and the lock resumes it from the same mome
 fn sceneValue(fd: i32, base: f64, after: f64) !f64 {
 	var tries: u32 = 0;
 	while (tries < 400) : (tries += 1) {
-		const frame = try readFrame(std.testing.allocator, fd);
-		defer std.testing.allocator.free(frame);
-		const text = try frameText(std.testing.allocator, frame);
+		const text = try nextText(fd);
 		defer std.testing.allocator.free(text);
 		const bar = std.mem.indexOfScalar(u8, text, '|') orelse continue;
 		const value = std.fmt.parseFloat(f64, std.mem.trim(u8, text[0..bar], " \n")) catch continue;

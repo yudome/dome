@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-STATE=/run/yudae-state
+STATE=/run/dome-state
 
 systemd-detect-virt -q --vm || exit 0
 
 sudo -n mkdir -p "$STATE"
-mountpoint -q "$STATE" || sudo -n mount -t virtiofs -o ro yudae-state "$STATE" 2>/dev/null || true
+mountpoint -q "$STATE" || sudo -n mount -t virtiofs -o ro dome-state "$STATE" 2>/dev/null || true
 
 timezone=$(cat "$STATE/timezone" 2>/dev/null || true)
 if [ -n "$timezone" ] && [ "$(timedatectl show -p Timezone --value 2>/dev/null)" != "$timezone" ]; then

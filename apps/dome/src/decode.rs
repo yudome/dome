@@ -70,9 +70,7 @@ extern "C" fn ready(ctx: *mut c_void, _: *mut c_void, status: i32, _: u32, image
 }
 
 pub fn pieces(all: &[u8]) -> Vec<&[u8]> {
-    let mut starts = vec![];
-    let mut i = 0;
-    while i + 3 <= all.len() { if all[i..i + 3] == [0, 0, 1] { starts.push(i); i += 3 } else { i += 1 } }
+    let starts: Vec<_> = all.windows(3).enumerate().filter(|&(_, w)| w == b"\x00\x00\x01").map(|(i, _)| i).collect();
     starts.iter().enumerate().map(|(k, s)| {
         let end = starts.get(k + 1).copied().unwrap_or(all.len());
         let mut p = &all[s + 3..end];

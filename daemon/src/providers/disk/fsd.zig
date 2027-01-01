@@ -15,11 +15,11 @@ const files = @import("../../lib/fs/build.zig");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
-const scan_action = "org.yudae.fs.scan";
-const remove_action = "org.yudae.fs.remove";
-const bench_action = "org.yudae.fs.bench";
-const packages_action = "org.yudae.packages.manage";
-const follow_action = "org.yudae.fs.follow";
+const scan_action = "org.dome.fs.scan";
+const remove_action = "org.dome.fs.remove";
+const bench_action = "org.dome.fs.bench";
+const packages_action = "org.dome.packages.manage";
+const follow_action = "org.dome.fs.follow";
 
 const Peer = extern struct {
 	pid: i32,
@@ -27,16 +27,16 @@ const Peer = extern struct {
 	gid: u32,
 };
 
-extern fn yudae_polkit_check(pidfd: c_int, uid: c_int, gid: c_int, action: [*:0]const u8, detail: [*:0]const u8, error_out: [*]u8, error_len: c_ulong) c_int;
+extern fn dome_polkit_check(pidfd: c_int, uid: c_int, gid: c_int, action: [*:0]const u8, detail: [*:0]const u8, error_out: [*]u8, error_len: c_ulong) c_int;
 
 pub fn run(io: Io) !void {
 	if (linux.geteuid() != 0) return error.RootRequired;
 	const allocator = std.heap.smp_allocator;
 	const socket_path = guardmod.fsdSocket();
-	const socket_dir = std.fs.path.dirname(socket_path) orelse "/run/yudae";
+	const socket_dir = std.fs.path.dirname(socket_path) orelse "/run/dome";
 
 	std.Io.Dir.cwd().createDirPath(io, socket_dir) catch {};
-	if (std.mem.eql(u8, socket_dir, "/run/yudae")) {
+	if (std.mem.eql(u8, socket_dir, "/run/dome")) {
 		chmodPath(socket_dir, 0o755);
 		cleanupScans(io, socket_dir);
 	}
@@ -49,7 +49,7 @@ pub fn run(io: Io) !void {
 	}
 	defer server.close();
 
-	std.debug.print("yudae-fsd listening on {s}\n", .{socket_path});
+	std.debug.print("dome-fsd listening on {s}\n", .{socket_path});
 
 	while (true) {
 		const fd = server.accept() catch continue;
@@ -74,7 +74,7 @@ fn serve(io: Io, allocator: Allocator, fd: i32, socket_dir: []const u8) void {
 	const peer = peerOf(fd) orelse return;
 	const pidfd = linux.pidfd_open(peer.pid, 0);
 	if (linux.errno(pidfd) != .SUCCESS) {
-		reply(io, fd, "{\"ok\":false,\"error\":\"pidfd\"}");
+		reply(fd, "{\"ok\":false,\"error\":\"pidfd\"}");
 		return;
 	}
 	const pid_fd: i32 = @intCast(pidfd);
@@ -85,7 +85,7 @@ fn serve(io: Io, allocator: Allocator, fd: i32, socket_dir: []const u8) void {
 	const inner = arena.allocator();
 
 	const parsed = json.parse(inner, line) catch {
-		reply(io, fd, "{\"ok\":false,\"error\":\"request\"}");
+		reply(fd, "{\"ok\":false,\"error\":\"request\"}");
 		return;
 	};
 
@@ -95,11 +95,11 @@ fn serve(io: Io, allocator: Allocator, fd: i32, socket_dir: []const u8) void {
 		out.writer.writeAll("{\"ok\":false,\"error\":") catch return;
 		json.encodeText(&out.writer, @errorName(err)) catch return;
 		out.writer.writeAll("}") catch return;
-		reply(io, fd, out.written());
+		reply(fd, out.written());
 		return;
 	};
 
-	reply(io, fd, result);
+	reply(fd, result);
 }
 
 fn dispatch(
@@ -116,7 +116,7 @@ fn dispatch(
 	if (std.mem.eql(u8, action, "scan")) return scan(io, allocator, pidfd, peer, request, socket_dir);
 	if (std.mem.eql(u8, action, "remove")) return remove(io, allocator, pidfd, peer, request);
 	if (std.mem.eql(u8, action, "move")) return move(io, allocator, pidfd, peer, request);
-	if (std.mem.eql(u8, action, "bench")) return bench(io, allocator, pidfd, peer, request);
+	if (std.mem.eql(u8, action, "bench")) return bench(io, pidfd, peer, request);
 	if (std.mem.eql(u8, action, "packages")) return packages(io, allocator, pidfd, peer, request);
 	if (std.mem.eql(u8, action, "cache")) return cleanCache(io, allocator, pidfd, peer, request);
 	if (std.mem.eql(u8, action, "watch")) return watch(io, allocator, pidfd, peer, request);
@@ -125,10 +125,11 @@ fn dispatch(
 }
 
 fn scan(io: Io, allocator: Allocator, pidfd: i32, peer: Peer, request: json.Value, socket_dir: []const u8) ![]const u8 {
-	try authorize(pidfd, peer.uid, peer.gid, scan_action, json.textAt(request, "root"));
+	const requested = json.textAt(request, "root");
+	try authorize(pidfd, peer.uid, peer.gid, scan_action, requested);
 	cleanupScans(io, socket_dir);
 
-	const root = if (json.textAt(request, "root").len > 0) json.textAt(request, "root") else "/";
+	const root = if (requested.len > 0) requested else "/";
 	var guard = try guardmod.Guard.init(allocator, io, &.{});
 	defer guard.deinit(allocator);
 
@@ -162,12 +163,11 @@ fn scan(io: Io, allocator: Allocator, pidfd: i32, peer: Peer, request: json.Valu
 }
 
 fn remove(io: Io, allocator: Allocator, pidfd: i32, peer: Peer, request: json.Value) ![]const u8 {
-	_ = io;
 	const path = json.textAt(request, "path");
 	const root = if (json.textAt(request, "root").len > 0) json.textAt(request, "root") else "/";
 	try authorize(pidfd, peer.uid, peer.gid, remove_action, path);
 
-	var guard = try guardmod.Guard.init(allocator, std.Io.Threaded.global_single_threaded.io(), &.{});
+	var guard = try guardmod.Guard.init(allocator, io, &.{});
 	defer guard.deinit(allocator);
 
 	try guardmod.removeTree(path, &guard, root);
@@ -195,11 +195,9 @@ fn move(io: Io, allocator: Allocator, pidfd: i32, peer: Peer, request: json.Valu
 	const target_parent = try guardmod.openRoot(std.fs.path.dirname(target) orelse "/");
 	defer _ = linux.close(target_parent);
 
-	const source_name = try allocator.allocSentinel(u8, std.fs.path.basename(source).len, 0);
-	@memcpy(source_name, std.fs.path.basename(source));
+	const source_name = try allocator.dupeSentinel(u8, std.fs.path.basename(source), 0);
 	defer allocator.free(source_name);
-	const target_name = try allocator.allocSentinel(u8, std.fs.path.basename(target).len, 0);
-	@memcpy(target_name, std.fs.path.basename(target));
+	const target_name = try allocator.dupeSentinel(u8, std.fs.path.basename(target), 0);
 	defer allocator.free(target_name);
 
 	const result = linux.renameat(source_parent, source_name.ptr, target_parent, target_name.ptr);
@@ -207,8 +205,7 @@ fn move(io: Io, allocator: Allocator, pidfd: i32, peer: Peer, request: json.Valu
 	return "{\"ok\":true}";
 }
 
-fn bench(io: Io, allocator: Allocator, pidfd: i32, peer: Peer, request: json.Value) ![]const u8 {
-	_ = allocator;
+fn bench(io: Io, pidfd: i32, peer: Peer, request: json.Value) ![]const u8 {
 	try authorize(pidfd, peer.uid, peer.gid, bench_action, json.textAt(request, "path"));
 
 	var file = try std.Io.Dir.cwd().openFile(io, "/proc/sys/vm/drop_caches", .{ .mode = .write_only });
@@ -232,36 +229,24 @@ fn packages(io: Io, allocator: Allocator, pidfd: i32, peer: Peer, request: json.
 		try argv.append(allocator, name);
 	}
 
-	const result = try exec.run(io, allocator, argv.items);
-
-	var out: std.Io.Writer.Allocating = .init(allocator);
-	try out.writer.print("{{\"ok\":{s},\"code\":{d},\"out\":", .{ if (result.code == 0) "true" else "false", result.code });
-	try json.encodeText(&out.writer, result.out);
-	try out.writer.writeAll(",\"err\":");
-	try json.encodeText(&out.writer, result.err);
-	try out.writer.writeAll("}");
-	return out.written();
+	return runTool(io, allocator, argv.items);
 }
 
 fn cleanCache(io: Io, allocator: Allocator, pidfd: i32, peer: Peer, request: json.Value) ![]const u8 {
 	const tool = json.textAt(request, "tool");
 	try authorize(pidfd, peer.uid, peer.gid, packages_action, tool);
 
-	var argv: std.ArrayList([]const u8) = .empty;
-	if (std.mem.eql(u8, tool, "nix")) {
-		try argv.appendSlice(allocator, &.{ "nix-collect-garbage", "--delete-older-than", "30d" });
-	} else if (std.mem.eql(u8, tool, "journal")) {
-		try argv.append(allocator, "journalctl");
-		try argv.append(allocator, "--vacuum-size=100M");
-	} else if (std.mem.eql(u8, tool, "coredump")) {
+	if (std.mem.eql(u8, tool, "nix")) return runTool(io, allocator, &.{ "nix-collect-garbage", "--delete-older-than", "30d" });
+	if (std.mem.eql(u8, tool, "journal")) return runTool(io, allocator, &.{ "journalctl", "--vacuum-size=100M" });
+	if (std.mem.eql(u8, tool, "coredump")) {
 		try emptyDir(io, allocator, "/var/lib/systemd/coredump");
 		return allocator.dupe(u8, "{\"ok\":true}");
-	} else {
-		return error.UnknownTool;
 	}
+	return error.UnknownTool;
+}
 
-	const result = try exec.run(io, allocator, argv.items);
-
+fn runTool(io: Io, allocator: Allocator, argv: []const []const u8) ![]u8 {
+	const result = try exec.run(io, allocator, argv);
 	var out: std.Io.Writer.Allocating = .init(allocator);
 	try out.writer.print("{{\"ok\":{s},\"code\":{d},\"out\":", .{ if (result.code == 0) "true" else "false", result.code });
 	try json.encodeText(&out.writer, result.out);
@@ -289,8 +274,7 @@ fn cleanupScans(io: Io, socket_dir: []const u8) void {
 
 	var it = dir.iterate();
 	while (it.next(io) catch null) |entry| {
-		if (!std.mem.startsWith(u8, entry.name, "scan-")) continue;
-		if (!std.mem.endsWith(u8, entry.name, ".bin")) continue;
+		if (!std.mem.startsWith(u8, entry.name, "scan-") or !std.mem.endsWith(u8, entry.name, ".bin")) continue;
 
 		const path = std.fmt.allocPrint(allocator, "{s}/{s}", .{ socket_dir, entry.name }) catch continue;
 		defer allocator.free(path);
@@ -299,9 +283,8 @@ fn cleanupScans(io: Io, socket_dir: []const u8) void {
 }
 
 fn chmodPath(path: []const u8, mode: u32) void {
-	const z = std.heap.smp_allocator.allocSentinel(u8, path.len, 0) catch return;
+	const z = std.heap.smp_allocator.dupeSentinel(u8, path, 0) catch return;
 	defer std.heap.smp_allocator.free(z);
-	@memcpy(z, path);
 	_ = linux.chmod(z.ptr, mode);
 }
 
@@ -389,11 +372,7 @@ fn hasName(names: []const []const u8, name: []const u8) bool {
 
 fn safePackage(name: []const u8) bool {
 	if (name.len == 0 or name[0] == '-') return false;
-	for (name) |c| {
-		if (std.ascii.isAlphanumeric(c)) continue;
-		if (c == '@' or c == '.' or c == '_' or c == '+' or c == '-') continue;
-		return false;
-	}
+	for (name) |c| if (!std.ascii.isAlphanumeric(c) and std.mem.indexOfScalar(u8, "@._+-", c) == null) return false;
 	return true;
 }
 
@@ -408,7 +387,7 @@ fn authorize(pidfd: i32, uid: u32, gid: u32, action: []const u8, detail_text: []
 	detail_z[detail_text.len] = 0;
 
 	var error_buffer: [512]u8 = @splat(0);
-	const verdict = yudae_polkit_check(
+	const verdict = dome_polkit_check(
 		pidfd,
 		@intCast(uid),
 		@intCast(gid),
@@ -431,8 +410,7 @@ fn peerOf(fd: i32) ?Peer {
 	return peer;
 }
 
-fn reply(io: Io, fd: i32, body: []const u8) void {
-	_ = io;
+fn reply(fd: i32, body: []const u8) void {
 	sock.writeAll(fd, body) catch return;
 	sock.writeAll(fd, "\n") catch return;
 }

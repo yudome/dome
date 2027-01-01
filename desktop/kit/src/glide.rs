@@ -36,6 +36,8 @@ pub(crate) fn wake(spot: &Spot, clock: f64, tx: &mut Tx) -> bool {
 
 pub(crate) fn drawn(moves: Rc<dyn Moves>) { if let Some(spot) = tip::spot() { DRAWN.with(|d| d.borrow_mut().push((spot, moves))) } }
 
+pub(crate) fn track<T: Moves + 'static>(key: impl Into<String>, make: impl FnOnce() -> T) -> Rc<T> { let key: String = key.into(); let value = kept(&key, make); drawn(value.clone()); value }
+
 pub(crate) fn starts(e: El) -> El { e.on_layout_any(|_, tx| { tx.wake_after(Duration::ZERO); tx.live_only() }) }
 
 pub(crate) fn kept<T: 'static>(key: &str, make: impl FnOnce() -> T) -> Rc<T> {
@@ -161,7 +163,7 @@ impl Moves for Blink {
     }
 }
 
-type Words = Rc<dyn Fn(u32) -> String>;
+pub(crate) type Words = Rc<dyn Fn(u32) -> String>;
 
 pub(crate) struct Talk { beat: Beat, words: RefCell<Words>, pub(crate) now: LiveText }
 

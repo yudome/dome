@@ -1,4 +1,4 @@
-{ pkgs, lib, launcher, ... }:
+{ lib, launcher, ... }:
 let
   mkApp = name: {
     type = "app";

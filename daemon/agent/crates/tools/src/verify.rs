@@ -3,7 +3,7 @@ use dome_core::{Ctx, DynTool, Result, Run, Spec, Tier};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{path::PathBuf, sync::Arc};
-use yudae_client::{Client, Reply};
+use dome_client::{Client, Reply};
 
 #[derive(Clone, Deserialize)]
 struct Args { path: Option<String>, text: Option<String>, window: Option<String>, #[serde(default)] gone: bool }

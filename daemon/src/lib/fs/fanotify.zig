@@ -8,6 +8,12 @@ pub const Event = struct {
 	overflow: bool,
 };
 
+pub fn initFan(flags: linux.fanotify.InitFlags) !i32 {
+	const result = linux.fanotify_init(flags, @bitCast(std.posix.O{ .ACCMODE = .RDONLY }));
+	if (linux.errno(result) != .SUCCESS) return error.FanotifyUnavailable;
+	return @intCast(result);
+}
+
 pub const Watcher = struct {
 	fd: i32,
 
@@ -21,59 +27,40 @@ pub const Watcher = struct {
 			.REPORT_NAME = true,
 			.UNLIMITED_QUEUE = true,
 		};
-		const event_flags: u32 = @bitCast(std.posix.O{ .ACCMODE = .RDONLY });
-		const result = linux.fanotify_init(flags, event_flags);
-		if (linux.errno(result) != .SUCCESS) return error.FanotifyUnavailable;
-		return .{ .fd = @intCast(result) };
+		return .{ .fd = try initFan(flags) };
 	}
 
 	pub fn close(self: *Watcher) void {
 		_ = linux.close(self.fd);
 	}
 
-	pub fn mark(self: *Watcher, path: []const u8) !void {
-		const z = try std.heap.smp_allocator.allocSentinel(u8, path.len, 0);
+	fn markPath(self: *Watcher, path: []const u8, flags: linux.fanotify.MarkFlags, mask: linux.fanotify.MarkMask) !bool {
+		const z = try std.heap.smp_allocator.dupeSentinel(u8, path, 0);
 		defer std.heap.smp_allocator.free(z);
-		@memcpy(z, path);
+		return linux.errno(linux.fanotify_mark(self.fd, flags, mask, linux.AT.FDCWD, z.ptr)) == .SUCCESS;
+	}
 
-		const flags: linux.fanotify.MarkFlags = .{ .ADD = true, .FILESYSTEM = true };
-		const mask: linux.fanotify.MarkMask = .{
-			.CREATE = true,
-			.DELETE = true,
-			.MOVED_FROM = true,
-			.MOVED_TO = true,
-			.MODIFY = true,
-			.CLOSE_WRITE = true,
-			.ONDIR = true,
-		};
+	const changes: linux.fanotify.MarkMask = .{
+		.CREATE = true,
+		.DELETE = true,
+		.MOVED_FROM = true,
+		.MOVED_TO = true,
+		.MODIFY = true,
+		.CLOSE_WRITE = true,
+	};
 
-		var result = linux.fanotify_mark(self.fd, flags, mask, linux.AT.FDCWD, z.ptr);
-		if (linux.errno(result) != .SUCCESS) {
-			const mount_flags: linux.fanotify.MarkFlags = .{ .ADD = true, .MOUNT = true };
-			result = linux.fanotify_mark(self.fd, mount_flags, mask, linux.AT.FDCWD, z.ptr);
-		}
-		if (linux.errno(result) != .SUCCESS) return error.MarkFailed;
+	pub fn mark(self: *Watcher, path: []const u8) !void {
+		var mask = changes;
+		mask.ONDIR = true;
+		if (try self.markPath(path, .{ .ADD = true, .FILESYSTEM = true }, mask)) return;
+		if (!try self.markPath(path, .{ .ADD = true, .MOUNT = true }, mask)) return error.MarkFailed;
 	}
 
 	pub fn markDir(self: *Watcher, path: []const u8) !void {
-		const z = try std.heap.smp_allocator.allocSentinel(u8, path.len, 0);
-		defer std.heap.smp_allocator.free(z);
-		@memcpy(z, path);
-
-		const flags: linux.fanotify.MarkFlags = .{ .ADD = true };
-		const mask: linux.fanotify.MarkMask = .{
-			.CREATE = true,
-			.DELETE = true,
-			.MOVED_FROM = true,
-			.MOVED_TO = true,
-			.MODIFY = true,
-			.CLOSE_WRITE = true,
-			.EVENT_ON_CHILD = true,
-			.ONDIR = true,
-		};
-
-		const result = linux.fanotify_mark(self.fd, flags, mask, linux.AT.FDCWD, z.ptr);
-		if (linux.errno(result) != .SUCCESS) return error.MarkFailed;
+		var mask = changes;
+		mask.EVENT_ON_CHILD = true;
+		mask.ONDIR = true;
+		if (!try self.markPath(path, .{ .ADD = true }, mask)) return error.MarkFailed;
 	}
 
 	pub const Batch = struct {

@@ -265,6 +265,7 @@ fn talk(s: &Dome, ui: &Ui<Dome>, say: &Say) -> Piece {
     (w, h, Box::row().fill().child(card).enter(Enter::Pop(say.from), motion::LUPA_POP).key("lupa card").into())
 }
 
+#[derive(Clone, Copy)]
 struct Seat { x: f32, y: f32, size: f32 }
 
 impl Seat {
@@ -296,8 +297,7 @@ fn seat(s: &Dome, screen: &Screen, pill: f32) -> Seat {
     let side = pill / 2.0 + out;
     let (left, right, low) = (side - tuck * WIDE / 2.0, screen.width - side - tuck * WIDE / 2.0, screen.height - tuck * TALL - under - out * 2.0);
     let all = [(right, low), (left, low), (right, top), (left, top)].map(|(x, y)| Seat { x, y, size: tuck });
-    let at = all.iter().position(free).unwrap_or(0);
-    all.into_iter().nth(at).unwrap_or(home)
+    all.into_iter().find(free).unwrap_or(all[0])
 }
 
 fn moved(s: &mut Dome, (dx, dy): (f32, f32), ends: bool) {
@@ -404,7 +404,7 @@ fn guide(s: &Dome, ui: &mut Ui<Dome>) -> Node<Dome> {
 fn cursor(s: &Dome, shape: &str, pixels: u32) -> Option<Picture> {
     s.lupa.hands.borrow_mut().entry((shape.into(), pixels)).or_insert_with(|| {
         let data = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".local/share")))?;
-        Picture::file(&data.join("yudae/lupa-cursors").join(&s.live.data.settings.lupa_cursor_variant).join(format!("{shape}.png")), pixels).map_err(|why| eprintln!("{why}")).ok()
+        Picture::file(&data.join("dome/lupa-cursors").join(&s.live.data.settings.lupa_cursor_variant).join(format!("{shape}.png")), pixels).map_err(|why| eprintln!("{why}")).ok()
     }).clone()
 }
 
@@ -412,15 +412,9 @@ fn cursor(s: &Dome, shape: &str, pixels: u32) -> Option<Picture> {
 mod tests {
     use super::*;
     use crate::data::{Asked, Choice, Hint};
-    use kit::{Room, Stage, Surface};
+    use kit::{Stage, Surface};
 
-    fn stage() -> Stage<Dome> {
-        source::pretend();
-        source::still();
-        let mut s = Stage::shell(crate::shell(), Room::default(), 1.0);
-        assert!(s.wait(Duration::from_secs(5), |s| s.live.data.settings.lupa_face_size > 0.0));
-        s
-    }
+    fn stage() -> Stage<Dome> { crate::ready(crate::shell(), |s| s.live.data.settings.lupa_face_size > 0.0) }
 
     fn tell(s: &mut Stage<Dome>, f: impl FnOnce(&mut Told) + 'static) { s.act(|s, act| { f(&mut s.live.data.lupa); changed(s, act) }); s.settle() }
 

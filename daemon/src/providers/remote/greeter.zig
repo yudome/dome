@@ -71,7 +71,7 @@ pub const Watched = struct {
 			self.barred = false;
 			return error.Disconnected;
 		}
-		const free = std.mem.indexOfScalar(i32, &self.lines, -1) orelse return error.SeatIsBusy;
+		const free = std.mem.findScalar(i32, &self.lines, -1) orelse return error.SeatIsBusy;
 		var path: [512]u8 = undefined;
 		try proc.writeFile(self.io, try std.fmt.bufPrint(&path, "{s}/sign", .{self.dir}), words);
 		self.lines[free] = line;
@@ -215,7 +215,7 @@ pub fn stand(io: Io, allocator: Allocator, words: []const u8, ctx: *anyopaque, s
 
 fn sign(io: Io, arena: Allocator) ![]const u8 {
 	const now = json.parse(arena, sock.state(io, arena) catch return "") catch return "";
-	return json.textAt(json.field(now.value, "remote") orelse return "", "sign");
+	return json.textDeep(now.value, &.{ "remote", "sign" });
 }
 
 fn pass(line: *sock.Connection, ask: []const u8, in: i32, out: i32) !bool {

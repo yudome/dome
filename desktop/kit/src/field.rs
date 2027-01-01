@@ -1,4 +1,4 @@
-use crate::{Act, Box, Color, Key, Node, Part, Place, Radius, Stroke, Style, color, line, act::{Held, first, swapped}, part::{Slot, part}, radius, size, space, text, words::seat};
+use crate::{Act, Box, Color, Key, Node, Part, Place, Radius, Stroke, Style, color, line, act::{Held, first, swapped}, part::{Slot, part}, radius, size, space, text, words::{measure, seat}};
 use rune::{Align, CaretStyle, SelectionStyle, Tx, edit::{SecretInput, TextEdit}};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -86,7 +86,7 @@ impl<S: 'static> From<Input<S>> for Node<S> {
         if i.bare { e = e.cursor(rune::Cursor::Default) }
         if asks { e = e.on_mount_any(move |tx| tx.focus_when_shown(key.as_str(), false)) }
         let ghost = (!i.ghost.is_empty()).then(|| {
-            let after = rune::text::measure(&i.typed, &[], font, None).0;
+            let after = measure(&i.typed, font);
             crate::part::row().items_center().clip_corners([0.0; 4]).pin(Some(after), Some(0.0), Some(0.0), Some(0.0)).child(rune::text(i.ghost).font(font).nowrap().color(color::DIM.paint()).offset(0.0, up[1]))
         });
         let change = i.change;

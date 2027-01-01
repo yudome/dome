@@ -1,6 +1,5 @@
 const std = @import("std");
 const Ctx = @import("../ctx.zig").Ctx;
-const Out = @import("../ctx.zig").Out;
 const writeJson = @import("../ctx.zig").writeJson;
 const mf = @import("../core/manifest.zig");
 const apply = @import("../core/apply.zig");
@@ -49,7 +48,7 @@ pub fn uninstall(ctx: *const Ctx, args: []const []const u8) !void {
     var apps: Names = .empty;
     var missing = false;
     for (names.items) |given| {
-        _, const name = classify(given) catch return error.BadArgs;
+        _, const name = try classify(given);
         if (!ctx.system and mf.contains(mine.packages, name)) {
             try user.append(ctx.arena, name);
         } else if (mf.contains(ours.packages, name)) {
@@ -165,7 +164,7 @@ fn stageUser(ctx: *const Ctx, e: mf.Edit) !void {
 }
 
 fn stageSystem(ctx: *const Ctx, e: mf.Edit) !void {
-    const base = try system.staged(ctx) orelse try apply.load(ctx, try system.manifestPath(ctx));
+    const base = try system.desired(ctx);
     try system.setStage(ctx, try e.apply(ctx.arena, base));
 }
 

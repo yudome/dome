@@ -45,9 +45,7 @@ fn countRuns(ctx: *const Ctx, runs: []const u8) !usize {
     var dir = Io.Dir.cwd().openDir(ctx.io, runs, .{ .iterate = true }) catch return 0;
     defer dir.close(ctx.io);
     var it = dir.iterate();
-    while (try it.next(ctx.io)) |entry| if (entry.kind == .directory) {
-        count += 1;
-    };
+    while (try it.next(ctx.io)) |entry| count += @intFromBool(entry.kind == .directory);
     return count;
 }
 
@@ -56,7 +54,7 @@ pub fn storage(ctx: *const Ctx, args: []const []const u8) !void {
     const pol = try policy(ctx);
     const p = pol orelse Policy{};
     const gens = try apply.generations(ctx, ctx.system_profile, system.active_in_generation);
-    const runs = ctx.env.get("DOTFILES_VM_RUNS") orelse try ctx.path("{s}/.local/state/yudae/vms", .{ctx.env.get("HOME") orelse "/root"});
+    const runs = ctx.env.get("DOTFILES_VM_RUNS") orelse try ctx.path("{s}/.local/state/dome/vms", .{ctx.env.get("HOME") orelse "/root"});
     const rows = [_]struct { name: []const u8, detail: []const u8 }{
         .{ .name = "policy", .detail = if (pol == null) "no /etc/dome/maintenance.json; automatic maintenance is off" else try ctx.path(
             "keep {d} generations / {d} days; {s}; min-free {s}, max-free {s}; boot entries {d}",
@@ -102,7 +100,7 @@ pub fn clean(ctx: *const Ctx, args: []const []const u8) !void {
         }
     }
     if (parts.contains(.@"--cache")) ui.info("the build cache keeps itself under {d} GB; to empty it: nix run .#cache -- clean", .{p.buildCacheGb});
-    if (parts.contains(.@"--vms")) ui.info("disposable VMs expire after {d}h idle; to remove one now: yudae vm destroy NAME", .{p.vmIdleHours});
+    if (parts.contains(.@"--vms")) ui.info("disposable VMs expire after {d}h idle; to remove one now: dome vm destroy NAME", .{p.vmIdleHours});
 }
 
 pub fn optimize(ctx: *const Ctx, args: []const []const u8) !void {

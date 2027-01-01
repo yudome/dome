@@ -30,7 +30,7 @@ impl Lupa {
     pub fn told_clip(&mut self, v: &Value) { if let Some(why) = v["trouble"].as_str() { (self.screen.clip, self.screen.clip_on) = (false, false); self.screen.sound_trouble = format!("No shared clipboard: {why}") } }
 
     pub fn take_clip(&mut self, tx: &mut Tx) {
-        let Some(c) = self.screen.eye.clip.lock().unwrap_or_else(|e| e.into_inner()).take().filter(|_| self.shares()) else { return };
+        let Some(c) = crate::held(&self.screen.eye.clip).take().filter(|_| self.shares()) else { return };
         self.screen.clip_mark = mark(&c);
         if c.image { if let Some(i) = ClipboardImage::from_png(c.data) { tx.copy_rich(ClipboardContent::new("").with_image(i)) } }
         else if let Ok(text) = String::from_utf8(c.data) { tx.copy(text) }

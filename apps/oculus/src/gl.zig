@@ -55,15 +55,15 @@ pub const Color = struct {
     }
 
     pub fn white(a: f32) Color {
-        return .{ .r = 1, .g = 1, .b = 1, .a = a };
+        return rgba(1, 1, 1, a);
     }
 
     pub fn black(a: f32) Color {
-        return .{ .r = 0, .g = 0, .b = 0, .a = a };
+        return rgba(0, 0, 0, a);
     }
 
     pub fn fade(self: Color, k: f32) Color {
-        return .{ .r = self.r, .g = self.g, .b = self.b, .a = self.a * k };
+        return rgba(self.r, self.g, self.b, self.a * k);
     }
 };
 
@@ -204,10 +204,6 @@ pub const Target = struct {
     }
 };
 
-fn uni(p: c.GLuint, name: [*:0]const u8) c.GLint {
-    return c.glGetUniformLocation(p, name);
-}
-
 pub const Renderer = struct {
     ui: c.GLuint,
     blur: c.GLuint,
@@ -230,10 +226,10 @@ pub const Renderer = struct {
     pub fn init() !Renderer {
         var r: Renderer = .{ .ui = try program(ui_vs, ui_fs), .blur = try program(blur_vs, blur_fs) };
         c.glUseProgram(r.ui);
-        c.glUniform1i(uni(r.ui, "tex"), 0);
-        c.glUniform1i(uni(r.ui, "blur"), 1);
+        c.glUniform1i(c.glGetUniformLocation(r.ui, "tex"), 0);
+        c.glUniform1i(c.glGetUniformLocation(r.ui, "blur"), 1);
         c.glUseProgram(r.blur);
-        c.glUniform1i(uni(r.blur, "src"), 0);
+        c.glUniform1i(c.glGetUniformLocation(r.blur, "src"), 0);
         c.glGenVertexArrays(1, &r.vao);
         c.glBindVertexArray(r.vao);
         c.glGenBuffers(1, &r.vbo);
@@ -279,9 +275,9 @@ pub const Renderer = struct {
         const dx = 1.0 / @as(f32, @floatFromInt(self.quarter.w));
         const dy = 1.0 / @as(f32, @floatFromInt(self.quarter.h));
         self.blur_uv = .{ @as(f32, @floatFromInt(qw)) * dx, @as(f32, @floatFromInt(qh)) * dy };
-        c.glUniform2f(uni(self.blur, "scale"), self.blur_uv[0], self.blur_uv[1]);
-        c.glUniform2f(uni(self.blur, "texel"), dx, dy);
-        const dir = uni(self.blur, "dir");
+        c.glUniform2f(c.glGetUniformLocation(self.blur, "scale"), self.blur_uv[0], self.blur_uv[1]);
+        c.glUniform2f(c.glGetUniformLocation(self.blur, "texel"), dx, dy);
+        const dir = c.glGetUniformLocation(self.blur, "dir");
         for (0..3) |_| {
             c.glBindFramebuffer(c.GL_FRAMEBUFFER, self.pong.fbo);
             c.glBindTexture(c.GL_TEXTURE_2D, self.quarter.tex);
@@ -309,9 +305,9 @@ pub const Renderer = struct {
         c.glEnable(c.GL_BLEND);
         c.glBlendFunc(c.GL_ONE, c.GL_ONE_MINUS_SRC_ALPHA);
         c.glUseProgram(self.ui);
-        c.glUniform2f(uni(self.ui, "view"), self.view_w, self.view_h);
-        c.glUniform2f(uni(self.ui, "fb"), @floatFromInt(self.fb_w), @floatFromInt(self.fb_h));
-        c.glUniform2f(uni(self.ui, "blur_uv"), self.blur_uv[0], self.blur_uv[1]);
+        c.glUniform2f(c.glGetUniformLocation(self.ui, "view"), self.view_w, self.view_h);
+        c.glUniform2f(c.glGetUniformLocation(self.ui, "fb"), @floatFromInt(self.fb_w), @floatFromInt(self.fb_h));
+        c.glUniform2f(c.glGetUniformLocation(self.ui, "blur_uv"), self.blur_uv[0], self.blur_uv[1]);
         c.glActiveTexture(c.GL_TEXTURE1);
         c.glBindTexture(c.GL_TEXTURE_2D, if (self.quarter.tex != 0) self.quarter.tex else self.white);
         c.glActiveTexture(c.GL_TEXTURE0);

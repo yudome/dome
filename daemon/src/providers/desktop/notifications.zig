@@ -289,7 +289,7 @@ pub const Notifications = struct {
 			if (png.encodeRgba(a, @intCast(note.image_width), @intCast(note.image_height), @intCast(note.image_stride), @intCast(note.image_channels), data)) |bytes| {
 				defer a.free(bytes);
 
-				if (self.imagePath(id)) |path| {
+				if (std.fmt.allocPrint(a, "{s}/dome-notify-{d}.png", .{ self.runtime, id }) catch null) |path| {
 					proc.writeFile(self.io, path, bytes) catch {
 						a.free(path);
 						return a.dupe(u8, "") catch &.{};
@@ -303,28 +303,16 @@ pub const Notifications = struct {
 		return a.dupe(u8, text(note.image_path)) catch &.{};
 	}
 
-	fn imagePath(self: *Notifications, id: u32) ?[]u8 {
-		return std.fmt.allocPrint(self.allocator, "{s}/yudaemond-notify-{d}.png", .{ self.runtime, id }) catch null;
-	}
-
 	fn free(self: *Notifications, row: Row) void {
 		const a = self.allocator;
 
 		if (row.own_image and std.mem.endsWith(u8, row.image, ".png") and std.mem.startsWith(u8, row.image, self.runtime))
 			std.Io.Dir.cwd().deleteFile(self.io, row.image) catch {};
 
-		a.free(row.app);
-		a.free(row.summary);
-		a.free(row.body);
-		a.free(row.kind);
-		a.free(row.image);
-		a.free(row.icon);
-		a.free(row.desktop);
-		a.free(row.picture);
+		for ([_][]u8{ row.app, row.summary, row.body, row.kind, row.image, row.icon, row.desktop, row.picture }) |value| a.free(value);
 
 		for (row.actions) |action| {
-			a.free(action.key);
-			a.free(action.label);
+			for ([_][]const u8{ action.key, action.label }) |value| a.free(value);
 		}
 		a.free(row.actions);
 	}
@@ -350,14 +338,11 @@ pub const Notifications = struct {
 
 		self.next_id += 1;
 
-		var actions: []ActionOut = a.alloc(ActionOut, 0) catch return;
-		if (action != null) {
-			actions = a.alloc(ActionOut, 1) catch return;
-			actions[0] = .{
-				.key = a.dupe(u8, "default") catch return,
-				.label = a.dupe(u8, label) catch return,
-			};
-		}
+		const actions: []ActionOut = if (action != null) a.alloc(ActionOut, 1) catch return else &.{};
+		if (action != null) actions[0] = .{
+			.key = a.dupe(u8, "default") catch return,
+			.label = a.dupe(u8, label) catch return,
+		};
 
 		self.rows.append(a, .{
 			.id = self.next_id,
@@ -366,8 +351,8 @@ pub const Notifications = struct {
 			.body = a.dupe(u8, body) catch return,
 			.kind = a.dupe(u8, kind) catch return,
 			.image = a.dupe(u8, image) catch return,
-			.icon = a.alloc(u8, 0) catch return,
-			.desktop = a.alloc(u8, 0) catch return,
+			.icon = &.{},
+			.desktop = &.{},
 			.pid = 0,
 			.urgent = false,
 			.timeout = timeout,

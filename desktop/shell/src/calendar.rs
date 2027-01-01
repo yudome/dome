@@ -1,26 +1,13 @@
 use crate::{Dome, color, data::{Day, Meter}, effect, line, panel, size, space, text};
 use kit::{Act, Box, Icon, Key, Node, Part, Place, Popup, Press, Shader, Stroke, Text, Ui};
 use source::json;
-use std::time::{Duration, Instant};
 
-pub const CALENDAR: Popup<Dome> = panel::afloat(panel::popup("calendar", calendar, size::CALENDAR)).on_key(keys).on_show(|s, on, _| if on { hold(s) });
-
-const HOLD: Duration = Duration::from_millis(1800);
+pub const CALENDAR: Popup<Dome> = panel::afloat(panel::popup("calendar", calendar, size::CALENDAR)).on_key(keys).on_show(|s, on, _| if on { s.page.brief.wake(&s.far) });
 
 #[derive(Default)]
-pub struct Page { over: bool, title: String, until: Option<Instant> }
+pub struct Page { brief: panel::Brief }
 
-fn hold(s: &mut Dome) {
-    s.page.until = Some(Instant::now() + HOLD);
-    s.far.after(HOLD, |_, _| {});
-}
-
-pub fn changed(s: &mut Dome) {
-    let title = &s.live.data.calendar.month;
-    if s.page.title == *title { return }
-    s.page.title.clone_from(title);
-    hold(s);
-}
+pub fn changed(s: &mut Dome) { s.page.brief.notice(&s.far, &s.live.data.calendar.month) }
 
 fn send(s: &Dome, what: &str, by: i64) { s.link.command("calendar", json!({ what: by })) }
 
@@ -64,8 +51,7 @@ fn dial(s: &Dome) -> Box<Dome> {
     let over = ((glyph / 2.0 - ring / 2.0).max(0.0)).ceil();
     let angle = (180.0 - now.hour * 7.5).to_radians();
     let (x, y) = (over + wide / 2.0 + angle.cos() * radius - glyph / 2.0, over + radius + ring / 2.0 - angle.sin() * radius - glyph / 2.0 - if now.daylight { 0.0 } else { set.calendar_dial_moon_lift });
-    let [night, red, orange, yellow, cream, noon, day] = [color::NIGHT, color::DIAL_RED, color::DIAL_ORANGE, color::DIAL_YELLOW, color::DIAL_CREAM, color::NOON, color::DIAL_DAY];
-    let band = [night, red, orange, yellow, cream, noon, day].into_iter().fold(Shader::new(effect::DIAL), Shader::color).values([ring, radius, 0.0, 0.0]).fill_width().height(size::DIAL_HIGH);
+    let band = [color::NIGHT, color::DIAL_RED, color::DIAL_ORANGE, color::DIAL_YELLOW, color::DIAL_CREAM, color::NOON, color::DIAL_DAY].into_iter().fold(Shader::new(effect::DIAL), Shader::color).values([ring, radius, 0.0, 0.0]).fill_width().height(size::DIAL_HIGH);
     let mark = Icon::glyph(if now.daylight { set.icon_sun.as_str() } else { &set.icon_moon }).size(size::DIAL_GLYPH);
     let far = |at: f32| size::UNIT.times(at.round().max(0.0) as u16);
     Box::layers().width(size::DIAL_ROOM).height(size::DIAL_TALL)
@@ -82,7 +68,7 @@ fn meter(m: &Meter) -> Box<Dome> {
 
 fn calendar(s: &Dome, _: &mut Ui<Dome>) -> Node<Dome> {
     let (c, set) = (&s.live.data.calendar, &s.live.data.settings);
-    let shown = s.page.over || s.page.until.is_some_and(|t| Instant::now() < t);
+    let shown = s.page.brief.shown();
     let arrow = |glyph: &str, name: &str, by: i64| {
         panel::sign(name, glyph, size::CALENDAR_ARROW_BOX, size::CALENDAR_ARROW, color::TEXT, shown).reach(space::CALENDAR_REACH).on_press(move |s: &mut Dome, _| send(s, "months", by))
     };
@@ -90,7 +76,7 @@ fn calendar(s: &Dome, _: &mut Ui<Dome>) -> Node<Dome> {
     let head = Press::bare("Month", Box::row().fill_width().height(size::MONTH)
         .child(Box::row().grow().pad_left(space::MONTH_LEFT).gap(space::MONTH_GAP).child(title(&c.month).from_ink()).child(title(&c.year)))
         .child(Box::row().gap(space::ARROW_GAP).child(arrow(&set.icon_prev, "Previous month", -1)).child(arrow(&set.icon_next, "Next month", 1))))
-        .pointer_only().on_hover(|s: &mut Dome, on, _| s.page.over = on);
+        .pointer_only().on_hover(|s: &mut Dome, on, _| s.page.brief.over = on);
     let names = Box::row().children(c.weekdays.iter().map(|d| Box::row().center().width(size::DAY).height(size::DAY_HIGH).child(Text::new(d.as_str()).style(text::WEEKDAY).within(size::DAY_HIGH))));
     let days = Box::column().children(c.rows.iter().map(|week| Box::row().children(week.iter().map(day))));
     let meters = Box::column().grow().gap(space::METER_GAP).children(c.meters.iter().map(meter));

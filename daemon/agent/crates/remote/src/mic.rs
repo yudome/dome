@@ -3,7 +3,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use std::{path::PathBuf, time::Duration};
 use tokio::{io::AsyncWriteExt, net::{UnixListener, UnixStream}, sync::mpsc::{UnboundedReceiver, UnboundedSender}, time::{sleep, timeout}};
-use yudae_client::Client;
+use dome_client::Client;
 
 const HELD: usize = 16_000 * 4 * 30;
 const TAIL: Duration = Duration::from_millis(50);

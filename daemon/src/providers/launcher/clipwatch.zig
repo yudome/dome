@@ -5,6 +5,7 @@ const paths = @import("../../lib/sys/paths.zig");
 const hypr = @import("../../lib/desktop/hypr.zig");
 const json = @import("../../lib/text/json.zig");
 const looper = @import("../../services/loop.zig");
+const clips = @import("clips.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -74,10 +75,6 @@ pub const Watch = struct {
 		}
 	}
 
-	fn statePath(self: *Watch, allocator: Allocator, name: []const u8) ![]u8 {
-		return std.fmt.allocPrint(allocator, "{s}/launcher/{s}", .{ paths.cacheDir(self.io, self.allocator), name });
-	}
-
 	fn record(self: *Watch, replay: bool) void {
 		var arena = std.heap.ArenaAllocator.init(self.allocator);
 		defer arena.deinit();
@@ -89,10 +86,10 @@ pub const Watch = struct {
 		const id = std.mem.trim(u8, top[0..at], " \t\r");
 		if (id.len == 0) return;
 
-		const times_path = self.statePath(allocator, "clip-times.txt") catch return;
+		const times_path = paths.cacheFile(self.io, allocator, "launcher/clip-times.txt");
 		const times = proc.readFileOr(self.io, allocator, times_path);
 
-		if (replay and valueOf(times, id).len > 0) return;
+		if (replay and clips.sourceOf(times, id).len > 0) return;
 
 		const stamp = self.now();
 		const stamp_text = std.fmt.allocPrint(allocator, "{d}", .{stamp}) catch return;
@@ -103,7 +100,7 @@ pub const Watch = struct {
 			const class = self.activeClass(allocator);
 
 			if (class.len > 0) {
-				const apps_path = self.statePath(allocator, "clip-apps.txt") catch return;
+				const apps_path = paths.cacheFile(self.io, allocator, "launcher/clip-apps.txt");
 				self.store(allocator, apps_path, proc.readFileOr(self.io, allocator, apps_path), id, class);
 			}
 		}
@@ -123,19 +120,6 @@ pub const Watch = struct {
 		return json.textAt(parsed.value, "class");
 	}
 };
-
-pub fn valueOf(body: []const u8, id: []const u8) []const u8 {
-	var lines = std.mem.splitScalar(u8, body, '\n');
-
-	while (lines.next()) |line| {
-		const at = std.mem.indexOfScalar(u8, line, ' ') orelse continue;
-		if (!std.mem.eql(u8, line[0..at], id)) continue;
-
-		return std.mem.trim(u8, line[at + 1 ..], " \t\r");
-	}
-
-	return "";
-}
 
 pub fn merge(allocator: Allocator, body: []const u8, id: []const u8, value: []const u8) ![]u8 {
 	var kept: std.ArrayListUnmanaged([]const u8) = .empty;
@@ -171,8 +155,8 @@ test "merge moves an id to the end and caps the file" {
 	const first = try merge(allocator, "1 a\n2 b\n", "1", "z");
 	defer allocator.free(first);
 	try std.testing.expectEqualStrings("2 b\n1 z\n", first);
-	try std.testing.expectEqualStrings("z", valueOf(first, "1"));
-	try std.testing.expectEqualStrings("", valueOf(first, "3"));
+	try std.testing.expectEqualStrings("z", clips.sourceOf(first, "1"));
+	try std.testing.expectEqualStrings("", clips.sourceOf(first, "3"));
 
 	var body: []u8 = try allocator.dupe(u8, "");
 	for (0..keep_lines + 5) |index| {
@@ -186,6 +170,6 @@ test "merge moves an id to the end and caps the file" {
 	defer allocator.free(body);
 
 	try std.testing.expectEqual(@as(usize, keep_lines), std.mem.count(u8, body, "\n"));
-	try std.testing.expectEqualStrings("", valueOf(body, "0"));
-	try std.testing.expectEqualStrings("x", valueOf(body, "404"));
+	try std.testing.expectEqualStrings("", clips.sourceOf(body, "0"));
+	try std.testing.expectEqualStrings("x", clips.sourceOf(body, "404"));
 }

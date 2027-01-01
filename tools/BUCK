@@ -37,7 +37,7 @@ _TESTS = {
         "apps/oculus/tests/ui": "//apps/oculus:ui_tests",
     },
     "plugin_check": {
-        "daemon/yudaemond": "//daemon:yudaemond",
+        "daemon/dome": "//daemon:dome",
         "settings": "//:settings",
         "templates": "//:templates",
         "plugins": "//:plugins",
@@ -68,7 +68,7 @@ zig_test(
 )
 
 cxx_binary(
-    name = "yudae-clock.so",
+    name = "dome-clock.so",
     srcs = ["//daemon:src/c/clockshim.c"],
     compiler_flags = ["-std=gnu11", "-fPIC"],
     link_style = "static_pic",

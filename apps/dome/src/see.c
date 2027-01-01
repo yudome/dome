@@ -39,9 +39,7 @@ void see_close(see *s) {
 
 see *see_open(int h264, int soft) {
 	static const struct { enum AVHWDeviceType kind; enum AVPixelFormat format; } cards[] = { { AV_HWDEVICE_TYPE_CUDA, AV_PIX_FMT_CUDA }, { AV_HWDEVICE_TYPE_VAAPI, AV_PIX_FMT_VAAPI } };
-	const AVCodec *codec = NULL;
-	const char *name = h264 ? "h264" : "hevc";
-	codec = avcodec_find_decoder_by_name(name);
+	const AVCodec *codec = avcodec_find_decoder_by_name(h264 ? "h264" : "hevc");
 	see *s = calloc(1, sizeof *s);
 	if (!codec || !s) { free(s); return NULL; }
 	s->card = AV_PIX_FMT_NONE;

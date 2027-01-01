@@ -74,11 +74,9 @@ pub fn format(allocator: Allocator, items: []const Entry) ![]u8 {
 	var out: std.ArrayList(u8) = .empty;
 	errdefer out.deinit(allocator);
 
-	for (items) |entry| {
-		if (out.items.len > 0) try out.append(allocator, '\n');
-		const line = try std.fmt.allocPrint(allocator, "{s}\t{d}\t{d}", .{ entry.id, entry.usage.count, entry.usage.last });
-		defer allocator.free(line);
-		try out.appendSlice(allocator, line);
+	for (items, 0..) |entry, index| {
+		if (index > 0) try out.append(allocator, '\n');
+		try out.print(allocator, "{s}\t{d}\t{d}", .{ entry.id, entry.usage.count, entry.usage.last });
 	}
 
 	return out.toOwnedSlice(allocator);

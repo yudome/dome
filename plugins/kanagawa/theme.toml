@@ -9,7 +9,6 @@ muted = "#dcd7ba"
 surfaceRaised = "#2a2a37"
 surfaceHover = "#363646"
 rule = "#363646"
-toggleTrack = "#363646"
 toggleHover = "#45455a"
 toggleLabelInk = "#1f1f28"
 toggleFaded = "#dcd7ba"
@@ -19,7 +18,6 @@ borderFallbackColor = "#7e9cd8"
 
 [cpu]
 cpuBase = "#957fb8"
-cpuCore = "#7e9cd8"
 cpuIdle = "#2a2a37"
 
 [memory]
@@ -31,7 +29,6 @@ memorySwap = "#7e9cd8"
 weatherBase = "#7fb4ca"
 
 [calendar]
-calendarBase = "#dcd7ba"
 calendarDialNight = "#2d4f67"
 calendarDialRed = "#e46876"
 calendarDialOrange = "#ffa066"
@@ -46,4 +43,3 @@ contribEmpty = "#25252f"
 
 [network]
 networkIdle = "#2a2a37"
-networkBarsOff = "#2a2a37"

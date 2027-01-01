@@ -21,17 +21,10 @@ local function focusTarget(direction)
         if w.address ~= current.address and w.mapped and not w.hidden and w.workspace.id == wsid then
             local dx = w.at.x + w.size.x / 2 - cx
             local dy = w.at.y + w.size.y / 2 - cy
-            local along, across
-
-            if direction == "left" then
-                along, across = -dx, math.abs(dy)
-            elseif direction == "right" then
-                along, across = dx, math.abs(dy)
-            elseif direction == "up" then
-                along, across = -dy, math.abs(dx)
-            else
-                along, across = dy, math.abs(dx)
-            end
+            local horizontal = direction == "left" or direction == "right"
+            local forward = direction == "left" or direction == "up"
+            local along = (horizontal and dx or dy) * (forward and -1 or 1)
+            local across = math.abs(horizontal and dy or dx)
 
             if along > 0 then
                 local score = along * along + 4 * across * across

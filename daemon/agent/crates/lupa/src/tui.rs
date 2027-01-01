@@ -4,11 +4,11 @@ use ratatui::{Frame, Terminal, backend::CrosstermBackend, buffer::Buffer, crosst
     layout::{Constraint, Layout, Position, Rect}, style::{Color, Style, Stylize}, text::{Line, Span}, widgets::{Block, BorderType, Clear, Padding, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, StatefulWidget, Widget}};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use yudae_client::Client;
+use dome_client::Client;
 use std::{io::Write, path::Path, time::{Duration, Instant}};
 use tokio::{io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines}, net::unix::{OwnedReadHalf, OwnedWriteHalf}};
 
-const INK: Color = Color::Magenta;
+pub(crate) const INK: Color = Color::Magenta;
 const LONGEST: usize = 6;
 const FRAME: Duration = Duration::from_millis(33);
 const STILL: Duration = Duration::from_millis(100);
@@ -188,8 +188,7 @@ impl App {
                 self.turns.push(Turn { session: self.session.clone(), id, voice: from == Front::Voice, text, ..Default::default() });
             }
             Event::Reply { text, done, .. } => if let Some(t) = self.open() { if done { t.finish(&text); t.cut = true } else { t.say(&text) } },
-            Event::Status { text } | Event::Show { text, .. } => self.note(text),
-            Event::Job { text, .. } => self.note(text),
+            Event::Status { text } | Event::Show { text, .. } | Event::Job { text, .. } => self.note(text),
             Event::End { id, end, text } => {
                 let session = self.session.clone();
                 if let Some(t) = self.turns.iter_mut().find(|t| t.session == session && t.id == id) {
@@ -201,19 +200,17 @@ impl App {
                 self.settle();
                 self.close();
                 self.menu = None;
-                let draft = if fill { std::mem::take(&mut self.input) } else { String::new() };
-                if fill { self.at = 0 }
+                let draft = if fill { self.at = 0; std::mem::take(&mut self.input) } else { String::new() };
                 let choices = if fill { vec![] } else if choices.is_empty() { vec!["Yes".into(), "No".into()] } else { choices.into_iter().map(|c| c.label).collect() };
                 self.question = Some(Question { id, q, on: None, fill, draft, choices });
             }
-            Event::Answered { id, yes, text } => if self.question.as_ref().is_some_and(|q| q.id == id) {
-                let q = self.question.as_ref().unwrap().q.clone();
+            Event::Answered { id, yes, text } => if let Some(q) = self.question.as_ref().filter(|q| q.id == id).map(|q| q.q.clone()) {
                 self.settle();
                 self.note(format!("{q} {}", if !yes { "No" } else if text.is_empty() { "Yes" } else { &text }));
             },
             Event::Models { now, loaded, plan } => (self.model, self.loaded, self.plan) = (now, loaded, Some(plan)),
             Event::Offers { list } => self.models = list,
-            Event::Logins { .. } => {}
+            Event::Logins { .. } | Event::Window { .. } => {}
             Event::Chats { list } => {
                 self.chats = list;
                 if std::mem::take(&mut self.wants) { if self.chats.is_empty() { self.error = "No earlier chats".into() } else { self.menu = Some(Menu { chats: true, on: 0, find: String::new() }) } }
@@ -222,7 +219,6 @@ impl App {
             Event::Usage { today, .. } => self.tokens = today.total(),
             Event::State { s } => { self.state = Some(s); if s == State::Acting && let Some(t) = self.open() { t.cut = true } }
             Event::Error { text } => self.error = text,
-            Event::Window { .. } => {}
         }
     }
 
@@ -317,7 +313,7 @@ impl App {
             KeyCode::Char('k') if ctrl => row.map(|r| Act::Memory("pin", json!({"id": r.id, "pinned": !r.pinned}))),
             KeyCode::Char('r') if ctrl => { if let Some(r) = row.filter(|r| r.editable) { s.edit = Some(r.id); self.write(r.text) } None }
             KeyCode::Char('x') if ctrl => { if sure { return Some(row.map(|r| Act::Memory("forget", json!({"ids": [r.id]})))) } s.sure = row.is_some(); None }
-            KeyCode::Char('o' | 'p' | 'j' | 'k' | 'x') if ctrl => None,
+            KeyCode::Char('o' | 'p' | 'j') if ctrl => None,
             _ => {
                 let before = self.input.clone();
                 let _ = self.typing(k, ctrl, None);
@@ -471,7 +467,7 @@ impl App {
         match self.state { Some(State::Looking) => ("▮ ▮", "Looking", INK), Some(State::Acting) => ("▬ ▬", "Working", INK), _ => ("▀ ▀", "Thinking", INK) }
     }
 
-    fn shelving(&self, s: &Shelf, room: usize) -> (Vec<Line<'static>>, (usize, usize)) {
+    fn shelving(s: &Shelf, room: usize) -> (Vec<Line<'static>>, (usize, usize)) {
         let (mut out, mut spot) = (vec![], (0, 0));
         for (i, r) in s.rows.iter().enumerate() {
             let from = out.len();
@@ -529,16 +525,20 @@ impl App {
         rows(&self.input, self.at, room.saturating_sub(1)).0.len().min(LONGEST) as u16 + 3 + if ask > 0 { ask + 2 } else { 0 }
     }
 
+    fn flowed(&self, inner: usize) -> Vec<(Vec<Line<'static>>, bool)> {
+        self.turns.iter().enumerate().skip(self.done).map(|(i, t)| {
+            let mut lines = if i > 0 { vec![Line::default()] } else { vec![] };
+            lines.extend(t.lines(inner));
+            (lines, t.settled())
+        }).collect()
+    }
+
     fn page(&mut self, wide: u16, high: u16, floor: usize) -> (Vec<paper::Row>, Buffer, Option<Position>) {
         let inner = wide.saturating_sub(2) as usize;
         let dock = self.tall(wide).min(high) as usize;
         let gap = usize::from(high as usize > dock + 1);
         let room = high as usize - dock - gap;
-        let turns: Vec<_> = self.turns.iter().enumerate().skip(self.done).map(|(i, t)| {
-            let mut lines = if i > 0 { vec![Line::default()] } else { vec![] };
-            lines.extend(t.lines(inner));
-            (lines, t.settled())
-        }).collect();
+        let turns = self.flowed(inner);
         if self.wide != inner {
             let mut sum = 0;
             if self.part > 0 { self.part = turns.first().map_or(0, |(lines, _)| lines.iter().take_while(|l| { sum += solid(l); sum <= self.mark }).count()) }
@@ -567,12 +567,8 @@ impl App {
 
     fn leave(&mut self, paper: &mut Paper, wide: u16) -> String {
         let inner = wide.saturating_sub(2) as usize;
-        let mut rest = vec![];
-        for (i, t) in self.turns.iter_mut().enumerate().skip(self.done) {
-            t.shown = usize::MAX;
-            if i > 0 { rest.push(Line::default()) }
-            rest.extend(t.lines(inner));
-        }
+        for t in self.turns.iter_mut().skip(self.done) { t.shown = usize::MAX }
+        let rest: Vec<Line> = self.flowed(inner).into_iter().flat_map(|(lines, _)| lines).collect();
         let past = paper::sheet(rest.into_iter().skip(self.part).collect(), wide);
         paper.write(past, vec![paper::Row::default()], Some((0, 0)))
     }
@@ -583,7 +579,7 @@ impl App {
         let [talk, base] = Layout::vertical([Constraint::Min(0), Constraint::Length(below)]).areas(area);
         let inner = talk.width.saturating_sub(2) as usize;
         let Some(s) = &self.shelf else { return };
-        let (lines, (from, to)) = if s.tab == "usage" && s.ready && s.said.is_empty() { (usage::lines(&s.usage, s.days, inner), (s.top, s.top)) } else { self.shelving(s, inner) };
+        let (lines, (from, to)) = if s.tab == "usage" && s.ready && s.said.is_empty() { (usage::lines(&s.usage, s.days, inner), (s.top, s.top)) } else { Self::shelving(s, inner) };
         let high = talk.height as usize;
         let last = lines.len().saturating_sub(high);
         let top = if s.tab == "usage" { from } else { to.saturating_sub(high).min(from) }.min(last);
@@ -694,7 +690,7 @@ async fn drive(sock: &Path, link: Link, private: bool) -> anyhow::Result<()> {
     let (tx, mut keys) = tokio::sync::mpsc::unbounded_channel();
     std::thread::spawn(move || while let Ok(e) = event::read() { if tx.send(e).is_err() { break } });
     let (found, mut lists) = tokio::sync::mpsc::unbounded_channel();
-    let desk = Client::new(dome_core::runtime_dir().with_file_name("yudaemond.sock"));
+    let desk = Client::new(dome_core::runtime_dir().with_file_name("dome.sock"));
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     let mut frame = tokio::time::interval(FRAME);
     frame.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -732,10 +728,9 @@ async fn drive(sock: &Path, link: Link, private: bool) -> anyhow::Result<()> {
                 (wide, high) = size()?;
                 paper.resize(wide as usize, high as usize);
             }
-            line = hear(&mut link) => match line {
-                Some(l) => if let Ok(e) = serde_json::from_str(&l) { app.apply(e) },
-                None => { link = None; app.lost(End::Failed) }
-            },
+            line = hear(&mut link) => if let Some(l) = line {
+                if let Ok(e) = serde_json::from_str(&l) { app.apply(e) }
+            } else { link = None; app.lost(End::Failed) },
         }
         match act {
             None => {}
@@ -750,7 +745,7 @@ async fn drive(sock: &Path, link: Link, private: bool) -> anyhow::Result<()> {
             Some(Act::Pair(args)) => { let _ = found.send((0, Ok(Found::Paired(crate::pair(&args))))); }
             Some(Act::Plan(what)) => {
                 if let Err(e) = desk.internal("lupa", "plan", &json!({"do": what})).await { app.error = e.to_string() }
-                if link.is_none() && what != "usage" { link = Link::open(sock).await.ok() }
+                if link.is_none() { link = Link::open(sock).await.ok() }
             }
             Some(act) => if let Some(s) = &app.shelf {
                 let (tab, days, query, asked, desk, found) = (s.tab, s.days, app.input.clone(), s.asked, desk.clone(), found.clone());
@@ -795,13 +790,13 @@ mod tests {
     fn caught(app: &mut App) { while app.behind() { app.step() } }
     fn notes(t: &Turn) -> Vec<&str> { t.parts.iter().filter_map(|p| if let Part::Note(n) = p { Some(n.as_str()) } else { None }).collect() }
 
-    struct Term { w: usize, h: usize, past: Vec<Vec<char>>, grid: Vec<Vec<char>>, x: usize, y: usize, shows: bool, sync: bool }
+    struct Term { w: usize, h: usize, past: Vec<Vec<char>>, grid: Vec<Vec<char>>, x: usize, y: usize, sync: bool }
 
     impl Term {
-        fn new(w: usize, h: usize) -> Self { Self { w, h, past: vec![], grid: vec![vec![]; h], x: 0, y: 0, shows: true, sync: false } }
+        fn new(w: usize, h: usize) -> Self { Self { w, h, past: vec![], grid: vec![vec![]; h], x: 0, y: 0, sync: false } }
         fn all(&self) -> Vec<String> { self.past.iter().chain(&self.grid).map(|r| r.iter().filter(|c| **c != '\0').collect::<String>().trim_end().to_string()).collect() }
         fn feed(&mut self, s: &str) {
-            let mut it = s.chars().peekable();
+            let mut it = s.chars();
             while let Some(c) = it.next() {
                 match c {
                     '\x1b' => {
@@ -818,8 +813,7 @@ mod tests {
                             ('J', "") => { assert_eq!(self.x, 0); for r in &mut self.grid[self.y..] { r.clear() } }
                             ('m', _) => {}
                             (c @ ('h' | 'l'), "?2026") => self.sync = c == 'h',
-                            (c @ ('h' | 'l'), "?25") => self.shows = c == 'h',
-                            ('h' | 'l', "?7") => {}
+                            ('h' | 'l', "?25" | "?7") => {}
                             other => panic!("{other:?}"),
                         }
                     }
@@ -840,9 +834,8 @@ mod tests {
         }
         fn resize(&mut self, w: usize, h: usize) {
             let (at, mut spot, mut rows) = (self.past.len() + self.y, 0, vec![]);
-            for (i, r) in self.past.drain(..).chain(self.grid.drain(..)).enumerate() {
+            for (i, mut r) in self.past.drain(..).chain(self.grid.drain(..)).enumerate() {
                 if i == at { spot = rows.len() + self.x / w }
-                let mut r = r;
                 while r.last() == Some(&' ') { r.pop(); }
                 if r.is_empty() { rows.push(r) } else { rows.extend(r.chunks(w).map(<[char]>::to_vec)) }
             }

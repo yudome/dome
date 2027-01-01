@@ -14,9 +14,9 @@ const SourceFile = struct {
 };
 
 pub fn ignoredPath(path: []const u8) bool {
-	return std.mem.indexOf(u8, path, ".git/") != null or
+	return std.mem.find(u8, path, ".git/") != null or
 		std.mem.startsWith(u8, path, ".git") or
-		std.mem.indexOf(u8, path, ".zig-cache/") != null;
+		std.mem.find(u8, path, ".zig-cache/") != null;
 }
 
 fn tail(arena: Allocator, text: []const u8) ![]const u8 {
@@ -83,7 +83,7 @@ fn putEnviron(io: Io, allocator: Allocator, map: *std.process.Environ.Map) !void
 	var it = std.mem.splitScalar(u8, block, 0);
 
 	while (it.next()) |entry| {
-		const at = std.mem.indexOfScalar(u8, entry, '=') orelse continue;
+		const at = std.mem.findScalar(u8, entry, '=') orelse continue;
 		try map.put(entry[0..at], entry[at + 1 ..]);
 	}
 }

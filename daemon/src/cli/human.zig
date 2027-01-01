@@ -175,7 +175,7 @@ fn label(allocator: Allocator, key: []const u8) ![]const u8 {
 
 fn oneLine(value: Value) bool {
 	return switch (value) {
-		.string => |text| std.mem.indexOfScalar(u8, std.mem.trimEnd(u8, text, "\n"), '\n') == null,
+		.string => |text| std.mem.findScalar(u8, std.mem.trimEnd(u8, text, "\n"), '\n') == null,
 		.array => |array| for (array.items) |item| {
 			if (!scalar(item)) break false;
 		} else true,
@@ -187,7 +187,7 @@ fn oneLine(value: Value) bool {
 fn scalar(value: Value) bool {
 	return switch (value) {
 		.array, .object => false,
-		.string => |text| std.mem.indexOfScalar(u8, text, '\n') == null,
+		.string => |text| std.mem.findScalar(u8, text, '\n') == null,
 		else => true,
 	};
 }

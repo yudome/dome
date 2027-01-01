@@ -72,6 +72,9 @@ const hardware = [_]Hardware{
 	.{ .name = "compose", .qcode = "compose" },
 };
 
+const letters = "abcdefghijklmnopqrstuvwxyz";
+const digits = "0123456789";
+
 pub fn hardwareOf(name: []const u8) ?[]const u8 {
 	for (hardware) |entry| {
 		if (sameName(name, entry.name)) return entry.qcode;
@@ -81,19 +84,12 @@ pub fn hardwareOf(name: []const u8) ?[]const u8 {
 }
 
 fn sameName(name: []const u8, known: []const u8) bool {
-	var index: usize = 0;
 	var known_index: usize = 0;
-
-	while (true) {
-		while (index < name.len and separator(name[index])) index += 1;
-		if (index >= name.len) break;
-		if (known_index >= known.len) return false;
-		if (std.ascii.toLower(name[index]) != known[known_index]) return false;
-
-		index += 1;
+	for (name) |byte| {
+		if (separator(byte)) continue;
+		if (known_index >= known.len or std.ascii.toLower(byte) != known[known_index]) return false;
 		known_index += 1;
 	}
-
 	return known_index == known.len;
 }
 
@@ -147,51 +143,11 @@ pub fn keyOf(char: u8) ?Key {
 }
 
 fn letter(char: u8) []const u8 {
-	return switch (char) {
-		'a' => "a",
-		'b' => "b",
-		'c' => "c",
-		'd' => "d",
-		'e' => "e",
-		'f' => "f",
-		'g' => "g",
-		'h' => "h",
-		'i' => "i",
-		'j' => "j",
-		'k' => "k",
-		'l' => "l",
-		'm' => "m",
-		'n' => "n",
-		'o' => "o",
-		'p' => "p",
-		'q' => "q",
-		'r' => "r",
-		's' => "s",
-		't' => "t",
-		'u' => "u",
-		'v' => "v",
-		'w' => "w",
-		'x' => "x",
-		'y' => "y",
-		'z' => "z",
-		else => "",
-	};
+	return letters[char - 'a' ..][0..1];
 }
 
 fn digit(char: u8) []const u8 {
-	return switch (char) {
-		'0' => "0",
-		'1' => "1",
-		'2' => "2",
-		'3' => "3",
-		'4' => "4",
-		'5' => "5",
-		'6' => "6",
-		'7' => "7",
-		'8' => "8",
-		'9' => "9",
-		else => "",
-	};
+	return digits[char - '0' ..][0..1];
 }
 
 const Sym = struct { qcode: []const u8, sym: []const u8 };
@@ -251,8 +207,7 @@ const syms = [_]Sym{
 };
 
 pub fn keysym(allocator: std.mem.Allocator, name: []const u8) ![]const u8 {
-	const lower = try std.ascii.allocLowerString(allocator, name);
-	const qcode = hardwareOf(name) orelse lower;
+	const qcode = hardwareOf(name) orelse try std.ascii.allocLowerString(allocator, name);
 	for (syms) |entry| if (std.mem.eql(u8, entry.qcode, qcode)) return entry.sym;
 	if (qcode.len >= 2 and qcode[0] == 'f' and std.ascii.isDigit(qcode[1])) return std.fmt.allocPrint(allocator, "F{s}", .{qcode[1..]});
 	return if (qcode.len == 1) qcode else name;

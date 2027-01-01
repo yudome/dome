@@ -105,7 +105,7 @@ pub fn list(io: Io, arena: Allocator, root: []const u8, base: []const u8, out: *
 		if (path.len == 0) continue;
 		if (path[0] != '/') path = if (base.len > 0) try std.fmt.allocPrint(arena, "{s}/{s}", .{ if (base.len == 1) "" else base, path }) else continue;
 		const file = try std.fmt.allocPrint(arena, "{s}/files/{s}", .{ root, entry.name[0 .. entry.name.len - ".trashinfo".len] });
-		if (Io.Dir.cwd().statFile(io, file, .{ .follow_symlinks = false })) |_| {} else |_| continue;
+		_ = Io.Dir.cwd().statFile(io, file, .{ .follow_symlinks = false }) catch continue;
 		try out.append(arena, .{ .file = file, .path = path, .deleted = deleted });
 	}
 }

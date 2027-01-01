@@ -7,7 +7,7 @@ const validId = @import("ident.zig").validId;
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
-pub const manifest_keys = [_][]const u8{ "id", "kind", "version", "requires", "build", "provides" };
+const manifest_keys = [_][]const u8{ "id", "kind", "version", "requires", "build", "provides" };
 const shell_keys = [_][]const u8{ "at", "text" };
 const wallpaper_keys = [_][]const u8{ "engine", "command", "atlas", "title", "ink", "settle", "ease", "curve" };
 
@@ -48,7 +48,7 @@ pub const Manifest = struct {
 };
 
 
-pub fn optionalInt(cfg: configmod.Config, key: []const u8, min: i64, max: i64) !?i64 {
+fn optionalInt(cfg: configmod.Config, key: []const u8, min: i64, max: i64) !?i64 {
 	const value = cfg.direct(key) orelse return null;
 	const number = switch (value) {
 		.integer => |n| n,
@@ -58,7 +58,7 @@ pub fn optionalInt(cfg: configmod.Config, key: []const u8, min: i64, max: i64) !
 	return number;
 }
 
-/// `yudaemond plugin manifest <dir>`: the manifest as the loader reads it, `theme` holding a theme's
+/// `dome plugin manifest <dir>`: the manifest as the loader reads it, `theme` holding a theme's
 /// `theme.toml`, or `{ok:false,error}` with the reason the loader would give.
 pub fn manifestJson(io: Io, arena: Allocator, dir: []const u8) ![]u8 {
 	const body = proc.readFile(io, arena, try std.fs.path.join(arena, &.{ dir, "plugin.toml" })) catch
@@ -85,11 +85,16 @@ pub fn manifestJson(io: Io, arena: Allocator, dir: []const u8) ![]u8 {
 }
 
 /// Why the last `parseManifest` on this thread failed.
-pub threadlocal var manifest_reason: []const u8 = "";
+threadlocal var manifest_reason: []const u8 = "";
 
-pub fn reject(err: anyerror, why: []const u8) anyerror {
+fn reject(err: error{ BadManifest, UnknownKind, BadId }, why: []const u8) error{ BadManifest, UnknownKind, BadId } {
 	manifest_reason = why;
 	return err;
+}
+
+fn contains(keys: []const []const u8, key: []const u8) bool {
+	for (keys) |one| if (std.mem.eql(u8, one, key)) return true;
+	return false;
 }
 
 pub fn parseManifest(arena: Allocator, folder: []const u8, body: []const u8) !Manifest {
@@ -98,20 +103,13 @@ pub fn parseManifest(arena: Allocator, folder: []const u8, body: []const u8) !Ma
 	const kind_text = cfg.string("kind", arena) orelse return reject(error.BadManifest, "kind is missing");
 	const kind = std.meta.stringToEnum(Kind, kind_text) orelse return reject(error.UnknownKind, "unknown kind");
 
+	const extra: []const []const u8 = switch (kind) {
+		.wallpaper => &wallpaper_keys,
+		.shell => &shell_keys,
+		else => &.{},
+	};
 	for (cfg.root.entries.items) |entry| {
-		var known = false;
-		for (manifest_keys) |key| {
-			if (std.mem.eql(u8, entry.key, key)) known = true;
-		}
-		const extra: []const []const u8 = switch (kind) {
-			.wallpaper => &wallpaper_keys,
-			.shell => &shell_keys,
-			else => &.{},
-		};
-		for (extra) |key| {
-			if (std.mem.eql(u8, entry.key, key)) known = true;
-		}
-		if (!known) return reject(error.BadManifest, "unknown manifest key");
+		if (!contains(&manifest_keys, entry.key) and !contains(extra, entry.key)) return reject(error.BadManifest, "unknown manifest key");
 	}
 
 	const id = cfg.string("id", arena) orelse return reject(error.BadManifest, "id is missing");
@@ -144,7 +142,7 @@ pub fn parseManifest(arena: Allocator, folder: []const u8, body: []const u8) !Ma
 		const command = cfg.strings("command", arena) catch return reject(error.BadManifest, "command must be an array of strings only");
 		if (command.len == 0 or command.len != raw.len) return reject(error.BadManifest, "command must be a non-empty array of strings only");
 		for (command) |arg| {
-			if (arg.len == 0 or std.mem.indexOfScalar(u8, arg, 0) != null) return reject(error.BadManifest, "command arguments must be non-empty");
+			if (arg.len == 0 or std.mem.findScalar(u8, arg, 0) != null) return reject(error.BadManifest, "command arguments must be non-empty");
 		}
 
 		const atlas = cfg.string("atlas", arena) orelse "ascii8";
@@ -194,7 +192,7 @@ pub fn parseManifest(arena: Allocator, folder: []const u8, body: []const u8) !Ma
 
 	const provides = try arena.alloc([]const u8, provides_raw.len);
 	for (provides_raw, 0..) |item, index| {
-		if (item.len == 0 or item[0] == '/' or std.mem.indexOf(u8, item, "..") != null) return reject(error.BadManifest, "provides entry escapes the build dir");
+		if (item.len == 0 or item[0] == '/' or std.mem.find(u8, item, "..") != null) return reject(error.BadManifest, "provides entry escapes the build dir");
 		provides[index] = item;
 	}
 

@@ -6,14 +6,14 @@ pub const Allocator = std.mem.Allocator;
 
 pub const sync = "{\"sync\":true}";
 
-/// Connects to this session's yudaemond.
+/// Connects to this session's dome.
 pub fn daemon(io: std.Io, buffer: []u8) !Connection {
 	var arena = std.heap.ArenaAllocator.init(std.heap.smp_allocator);
 	defer arena.deinit();
 	return Connection.connect(try proc.socketPath(io, arena.allocator()), buffer);
 }
 
-/// One full snapshot from this session's yudaemond, owned by `allocator`.
+/// One full snapshot from this session's dome, owned by `allocator`.
 pub fn state(io: std.Io, allocator: Allocator) ![]u8 {
 	const buffer = try allocator.alloc(u8, 1 << 20);
 	defer allocator.free(buffer);
@@ -31,6 +31,39 @@ pub fn failed(result: usize) bool {
 	return @as(isize, @bitCast(result)) < 0;
 }
 
+fn unixAddress(path: []const u8) !linux.sockaddr.un {
+	var address: linux.sockaddr.un = .{ .path = @splat(0) };
+	if (path.len >= address.path.len) return error.PathTooLong;
+	@memcpy(address.path[0..path.len], path);
+	return address;
+}
+
+fn acceptFd(fd: i32) !i32 {
+	const result = linux.accept4(fd, null, null, linux.SOCK.CLOEXEC);
+	if (failed(result)) return error.AcceptFailed;
+	const client: i32 = @intCast(result);
+	tune(client);
+	return client;
+}
+
+fn streamSocket(domain: u32) !i32 {
+	const result = linux.socket(domain, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0);
+	if (failed(result)) return error.SocketFailed;
+	return @intCast(result);
+}
+
+fn bindListen(fd: i32, address: *const anyopaque, len: usize) !void {
+	if (failed(linux.bind(fd, @ptrCast(@alignCast(address)), @intCast(len)))) return error.BindFailed;
+	if (failed(linux.listen(fd, 128))) return error.ListenFailed;
+}
+
+fn connectSocket(domain: u32, address: *const anyopaque, len: usize, buffer: []u8) !Connection {
+	const fd = try streamSocket(domain);
+	errdefer _ = linux.close(fd);
+	if (failed(linux.connect(fd, address, @intCast(len)))) return error.ConnectFailed;
+	return .{ .fd = fd, .buffer = buffer };
+}
+
 /// One daemon per runtime dir. The kernel drops the lock when the process dies, so a crash
 /// leaves no file to clean up and a restart is never blocked by its own corpse.
 pub const Lock = struct {
@@ -38,8 +71,7 @@ pub const Lock = struct {
 
 	/// Null means another process already holds it.
 	pub fn take(path: []const u8) !?Lock {
-		const terminated = try std.heap.smp_allocator.allocSentinel(u8, path.len, 0);
-		@memcpy(terminated, path);
+		const terminated = try std.heap.smp_allocator.dupeSentinel(u8, path, 0);
 		defer std.heap.smp_allocator.free(terminated);
 
 		const result = linux.open(terminated, .{ .ACCMODE = .RDWR, .CREAT = true, .CLOEXEC = true }, 0o600);
@@ -66,37 +98,20 @@ pub const Server = struct {
 	path: []const u8,
 
 	pub fn init(path: []const u8) !Server {
-		const result = linux.socket(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0);
-		if (failed(result)) return error.SocketFailed;
-
-		const fd: i32 = @intCast(result);
+		const fd = try streamSocket(linux.AF.UNIX);
 		errdefer _ = linux.close(fd);
 
-		var address: linux.sockaddr.un = .{ .path = undefined };
-		@memset(&address.path, 0);
-
-		if (path.len >= address.path.len) return error.PathTooLong;
-		@memcpy(address.path[0..path.len], path);
-
-		const terminated = try std.heap.smp_allocator.allocSentinel(u8, path.len, 0);
-		@memcpy(terminated, path);
+		const address = try unixAddress(path);
+		const terminated = try std.heap.smp_allocator.dupeSentinel(u8, path, 0);
 		defer std.heap.smp_allocator.free(terminated);
 		_ = linux.unlink(terminated);
 
-		if (failed(linux.bind(fd, @ptrCast(&address), @sizeOf(linux.sockaddr.un)))) return error.BindFailed;
-		if (failed(linux.listen(fd, 128))) return error.ListenFailed;
-
+		try bindListen(fd, &address, @sizeOf(linux.sockaddr.un));
 		return .{ .fd = fd, .path = path };
 	}
 
 	pub fn accept(self: Server) !i32 {
-		const result = linux.accept4(self.fd, null, null, linux.SOCK.CLOEXEC);
-		if (failed(result)) return error.AcceptFailed;
-
-		const fd: i32 = @intCast(result);
-		tune(fd);
-
-		return fd;
+		return acceptFd(self.fd);
 	}
 
 	pub fn close(self: Server) void {
@@ -118,26 +133,16 @@ pub const VsockServer = struct {
 	fd: i32,
 
 	pub fn init(port: u32) !VsockServer {
-		const result = linux.socket(linux.AF.VSOCK, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0);
-		if (failed(result)) return error.SocketFailed;
-
-		const fd: i32 = @intCast(result);
+		const fd = try streamSocket(linux.AF.VSOCK);
+		errdefer _ = linux.close(fd);
 		var address: linux.sockaddr.vm = .{ .port = port, .cid = VMADDR_CID_ANY, .flags = 0 };
 
-		if (failed(linux.bind(fd, @ptrCast(&address), @sizeOf(linux.sockaddr.vm)))) return error.BindFailed;
-		if (failed(linux.listen(fd, 128))) return error.ListenFailed;
-
+		try bindListen(fd, &address, @sizeOf(linux.sockaddr.vm));
 		return .{ .fd = fd };
 	}
 
 	pub fn accept(self: VsockServer) !i32 {
-		const result = linux.accept4(self.fd, null, null, linux.SOCK.CLOEXEC);
-		if (failed(result)) return error.AcceptFailed;
-
-		const fd: i32 = @intCast(result);
-		tune(fd);
-
-		return fd;
+		return acceptFd(self.fd);
 	}
 
 	pub fn close(self: VsockServer) void {
@@ -146,16 +151,8 @@ pub const VsockServer = struct {
 };
 
 pub fn connectVsock(cid: u32, port: u32, buffer: []u8) !Connection {
-	const result = linux.socket(linux.AF.VSOCK, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0);
-	if (failed(result)) return error.SocketFailed;
-
-	const fd: i32 = @intCast(result);
-	errdefer _ = linux.close(fd);
 	var address: linux.sockaddr.vm = .{ .port = port, .cid = cid, .flags = 0 };
-
-	if (failed(linux.connect(fd, @ptrCast(&address), @sizeOf(linux.sockaddr.vm)))) return error.ConnectFailed;
-
-	return .{ .fd = fd, .buffer = buffer };
+	return connectSocket(linux.AF.VSOCK, &address, @sizeOf(linux.sockaddr.vm), buffer);
 }
 
 pub const Connection = struct {
@@ -165,21 +162,8 @@ pub const Connection = struct {
 	length: usize = 0,
 
 	pub fn connect(path: []const u8, buffer: []u8) !Connection {
-		const result = linux.socket(linux.AF.UNIX, linux.SOCK.STREAM | linux.SOCK.CLOEXEC, 0);
-		if (failed(result)) return error.SocketFailed;
-
-		const fd: i32 = @intCast(result);
-		errdefer _ = linux.close(fd);
-
-		var address: linux.sockaddr.un = .{ .path = undefined };
-		@memset(&address.path, 0);
-
-		if (path.len >= address.path.len) return error.PathTooLong;
-		@memcpy(address.path[0..path.len], path);
-
-		if (failed(linux.connect(fd, @ptrCast(&address), @sizeOf(linux.sockaddr.un)))) return error.ConnectFailed;
-
-		return .{ .fd = fd, .buffer = buffer };
+		const address = try unixAddress(path);
+		return connectSocket(linux.AF.UNIX, &address, @sizeOf(linux.sockaddr.un), buffer);
 	}
 
 	pub fn close(self: Connection) void {
@@ -199,7 +183,7 @@ pub const Connection = struct {
 	pub fn readLine(self: *Connection) !?[]const u8 {
 		var scan = self.start;
 		while (true) {
-			if (std.mem.indexOfScalar(u8, self.buffer[scan..self.length], '\n')) |offset| {
+			if (std.mem.findScalar(u8, self.buffer[scan..self.length], '\n')) |offset| {
 				const cut = scan + offset;
 				const line = self.buffer[self.start..cut];
 				self.start = cut + 1;
@@ -209,7 +193,7 @@ pub const Connection = struct {
 
 			if (self.start > 0) {
 				const remaining = self.length - self.start;
-				std.mem.copyForwards(u8, self.buffer[0..remaining], self.buffer[self.start..self.length]);
+				@memmove(self.buffer[0..remaining], self.buffer[self.start..self.length]);
 				self.length = remaining;
 				self.start = 0;
 			}
@@ -250,7 +234,7 @@ test "line framing keeps the remainder" {
 }
 
 test "the guard lets the first daemon in and turns the second one away" {
-	const path = try std.fmt.allocPrint(std.testing.allocator, "/tmp/yudae-lock-{d}", .{std.os.linux.getpid()});
+	const path = try std.fmt.allocPrint(std.testing.allocator, "/tmp/dome-lock-{d}", .{std.os.linux.getpid()});
 	defer std.testing.allocator.free(path);
 	defer std.Io.Dir.cwd().deleteFile(std.testing.io, path) catch {};
 

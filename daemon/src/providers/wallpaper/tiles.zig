@@ -15,12 +15,12 @@ pub fn parse(line: []const u8) ?Request {
 	const h = std.fmt.parseInt(u16, words.next() orelse return null, 10) catch return null;
 	const file = words.rest();
 	if (w == 0 or h == 0 or w > max_side or h > max_side) return null;
-	if (file.len == 0 or file[0] != '/' or std.mem.indexOfScalar(u8, file, 0) != null) return null;
+	if (file.len == 0 or file[0] != '/' or std.mem.findScalar(u8, file, 0) != null) return null;
 	return .{ .w = w, .h = h, .path = file };
 }
 
 pub fn path(io: std.Io, allocator: std.mem.Allocator) ![]u8 {
-	return std.fmt.allocPrint(allocator, "{s}/yudaemond-tiles.sock", .{proc.runtimeDir(io, allocator)});
+	return std.fmt.allocPrint(allocator, "{s}/dome-tiles.sock", .{proc.runtimeDir(io, allocator)});
 }
 
 pub fn start(io: std.Io, allocator: std.mem.Allocator) !void {

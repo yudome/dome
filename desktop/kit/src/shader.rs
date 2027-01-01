@@ -34,16 +34,14 @@ impl<S> From<Shader> for Node<S> {
         let shader = s.values.into_iter().enumerate().fold(shader, |shader, (i, v)| match v {
             Value::Fixed(v) => shader.uniform_vec4(v),
             Value::Lane(..) | Value::From(..) => {
-                let lane = glide::kept(&format!("{key} lane {i}"), Lane::new);
+                let lane = glide::track(format!("{key} lane {i}"), Lane::new);
                 let (id, steps) = match v { Value::From(from, id, steps) => { lane.start(from); (id, steps) } Value::Lane(id, steps) => (id, steps), _ => unreachable!() };
                 lane.play(id, steps.into_iter().map(|(v, m)| (v, m.plays())).collect());
-                glide::drawn(lane.clone());
                 shader.live_vec4(&lane.now)
             }
             Value::Beat(every) => {
                 let every = every.spring().duration;
-                let beat = glide::kept(&format!("{key} beat {i} {every}"), || Beat::new(every));
-                glide::drawn(beat.clone());
+                let beat = glide::track(format!("{key} beat {i} {every}"), || Beat::new(every));
                 starts = true;
                 shader.live_vec4(&beat.now)
             }

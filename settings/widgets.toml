@@ -8,17 +8,10 @@ cpuDotPitch = 5
 cpuOverviewTitle = "Overview"
 topProcessTitle = "Top processes"
 procRowHeight = 22
-procsGap = 2
-procSearchPadding = 4
-procSearchHint = "f to type"
-procSearchMinWidth = 140
 procKillSignal = "-9"
-procHintKey = "f"
-procKillKey = "q"
 
 # Memory
 cpuBase = "#a78bfa"
-cpuCore = "#7aa2f7"
 cpuIdle = "#2f2f2f"
 
 [memory]
@@ -67,10 +60,6 @@ networkGraphHeight = 40
 networkGraphGap = 2
 networkTooltipWidth = 260
 networkRowGap = 3
-networkBarCount = 4
-networkBarWidth = 3
-networkBarGap = 2
-networkBarStep = 3
 networkSpeedCancelKey = "k"
 networkSpeedNone = "Run a speed test"
 networkSpeedUnit = "Mbps"
@@ -81,9 +70,7 @@ speedRingSegs = 44
 speedRingWidth = 9
 speedRingGap = 3
 speedValueSize = 36
-speedUnitSize = 12
 speedArrowSize = 16
-speedArrowGap = 6
 speedNeedleBase = 40
 speedNeedleMs = 450
 speedNeedleLen = 22
@@ -95,7 +82,6 @@ networkPasswordHint = "Password"
 # Weather
 networkIdle = "#2f2f2f"
 networkDropdownRows = 6
-networkBarsOff = "#2f2f2f"
 networkWifiLabel = "Wi-Fi"
 networkEthernetLabel = "Ethernet"
 networkWifiIdle = "Not connected"
@@ -104,11 +90,9 @@ networkOtherLabel = "Other networks"
 networkWifiOff = "Wi-Fi is off"
 
 [weather]
-weatherLocation = ""
 weatherPlaceDefaults = ["San Francisco", "Miami"]
 weatherStationCount = 3
 weatherRefreshMs = 120000
-weatherCacheMs = 120000
 weatherTempUnit = "fahrenheit"  # fahrenheit | celsius
 weatherDays = 7  # 1..14
 weatherCardWidth = 470
@@ -190,7 +174,6 @@ calendarBirthYear = 0
 calendarLifeExpectancy = 90  # 50..110
 
 # GitHub graph
-calendarBase = "#ffffff"
 calendarDialNight = "#2b4a94"
 calendarDialRed = "#d14a3c"
 calendarDialOrange = "#e8873a"

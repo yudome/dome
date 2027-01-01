@@ -3,7 +3,7 @@ use kit::{Act, Box, Cell, Cells, Layer, Letters, Node, Overlay, Part, Picture, S
 use source::{Source, json};
 use std::{collections::HashSet, io::Read, os::unix::net::UnixStream, path::Path, sync::{Arc, atomic::{AtomicBool, AtomicU64, Ordering::Relaxed}}, time::Duration};
 
-pub const WALL: Overlay<Dome> = Overlay::new("wall", draw).full().quiet().layer(Layer::Bottom).on_every_screen().known_as("yudae-wallpaper-plugin").motion(motion::WALL).draws_when(|s| s.wall.turn);
+pub const WALL: Overlay<Dome> = Overlay::new("wall", draw).full().quiet().layer(Layer::Bottom).on_every_screen().known_as("dome-wallpaper-plugin").motion(motion::WALL).draws_when(|s| s.wall.turn);
 
 const HEADER: usize = 22;
 const CELL: usize = 12;
@@ -72,7 +72,7 @@ pub fn changed(s: &mut Dome, act: &mut Act) {
 }
 
 fn follow(far: &kit::Remote<Dome>, tint: Option<[u8; 3]>, frames: &AtomicU64, stop: &Arc<AtomicBool>) -> Result<(), String> {
-    let Ok(mut from) = UnixStream::connect(Source::<crate::Data>::runtime_socket("yudaemond-grid.sock")) else { return Ok(()) };
+    let Ok(mut from) = UnixStream::connect(Source::<crate::Data>::runtime_socket("dome-grid.sock")) else { return Ok(()) };
     let mut now: Option<(Sheet, Cells)> = None;
     let (mut top, mut body) = ([0; HEADER], vec![]);
     while from.read_exact(&mut top).is_ok() && !stop.load(Relaxed) {
@@ -118,8 +118,8 @@ fn keep(s: &Dome) {
     if plugin.state != "settled" { return }
     let (link, set) = (s.link.clone(), &s.live.data.settings);
     let glow = (set.wallpaper_scene_bloom, set.wallpaper_scene_glow);
-    let Some(folder) = std::env::var_os("XDG_CACHE_HOME").map(Into::into).or_else(|| Some(std::path::PathBuf::from(std::env::var_os("HOME")?).join(".cache"))) else { return };
-    std::thread::spawn(move || match cells.painted(glow.0, glow.1).and_then(|p| p.save(&folder.join("yudae").join(format!("scene-{}.png", plugin.id)))) {
+    let folder = crate::lock::cache();
+    std::thread::spawn(move || match cells.painted(glow.0, glow.1).and_then(|p| p.save(&folder.join(format!("scene-{}.png", plugin.id)))) {
         Ok(()) => link.command("wallpaper", json!({ "still": plugin.id })),
         Err(why) => eprintln!("wallpaper: {why}"),
     });
@@ -136,7 +136,7 @@ mod tests {
 
     #[test]
     fn a_still_grid_draws_nothing() {
-        let mut s = kit::Stage::shell(crate::shell(), kit::Room::default(), 1.0);
+        let mut s = crate::stage(crate::shell());
         s.act(|s, act| {
             let sheet = Sheet::new(0).unwrap();
             let cells = Cells::new(sheet.letters);

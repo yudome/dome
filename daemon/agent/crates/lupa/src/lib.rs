@@ -24,7 +24,7 @@ pub fn pairing(args: &[String]) -> bool {
 
 pub fn pair(args: &[String]) -> String {
     let now = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] { ["list"] => "devices".into(), ["off"] => "off".into(), ["remove", id] => format!("remove {id}"), _ => "link".into() };
-    format!("Pairing moved to Dome. Run: yudae remote {now}")
+    format!("Pairing moved to Dome. Run: dome remote {now}")
 }
 
 pub async fn connect(sock: &Path) -> anyhow::Result<UnixStream> {
@@ -54,8 +54,7 @@ pub async fn turn(sock: &Path, a: Ask, out: &mut dyn Write, err: &mut dyn Write,
             "confirm" => {
                 let labels: Vec<&str> = v["choices"].as_array().into_iter().flatten().filter_map(|c| c["label"].as_str()).collect();
                 let q = v["q"].as_str().unwrap_or("");
-                let said = if v["fill"] == true { None } else if labels.is_empty() { yes(q).then_some("") } else { labels.iter().copied().find(|l| yes(&format!("{q} {l}"))) };
-                if v["fill"] == true { writeln!(err, "{q} (say it in the next request)")? }
+                let said = if v["fill"] == true { writeln!(err, "{q} (say it in the next request)")?; None } else if labels.is_empty() { yes(q).then_some("") } else { labels.iter().copied().find(|l| yes(&format!("{q} {l}"))) };
                 w.write_all(format!("{}\n", json!({"confirm": {"id": v["id"], "yes": said.is_some(), "text": said.unwrap_or("")}})).as_bytes()).await?;
             }
             "done" => { writeln!(out)?; return Ok(v["text"].as_str().unwrap_or("").into()) }
@@ -83,6 +82,6 @@ mod tests {
     #[test]
     fn the_old_pair_command_names_the_new_one() {
         let said = |t: &str| super::pair(&t.split_whitespace().map(String::from).collect::<Vec<_>>());
-        for (old, new) in [("", "link"), ("list", "devices"), ("off", "off"), ("remove 1f", "remove 1f")] { assert!(said(old).ends_with(&format!("yudae remote {new}")), "{old}") }
+        for (old, new) in [("", "link"), ("list", "devices"), ("off", "off"), ("remove 1f", "remove 1f")] { assert!(said(old).ends_with(&format!("dome remote {new}")), "{old}") }
     }
 }

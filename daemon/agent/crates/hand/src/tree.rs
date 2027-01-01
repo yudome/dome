@@ -78,12 +78,11 @@ async fn visit(c: &Connection, t: Target) -> Result<(Option<Node>, Vec<Target>)>
     Ok((node, kids.unwrap_or_default()))
 }
 
-fn middle(r: &Rect) -> (i32, i32) { (r.x + r.w / 2, r.y + r.h / 2) }
 fn holds(r: &Rect, (x, y): (i32, i32)) -> bool { x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h }
 fn intersect(a: &Rect, b: &Rect) -> i32 {
     let (x1, y1) = (a.x.max(b.x), a.y.max(b.y));
     let (x2, y2) = ((a.x + a.w).min(b.x + b.w), (a.y + a.h).min(b.y + b.h));
-    ((x2 - x1).max(0) * (y2 - y1).max(0) as i32).max(0)
+    (x2 - x1).max(0) * (y2 - y1).max(0)
 }
 fn overlap(a: &Rect, b: &Rect) -> f32 {
     let i = intersect(a, b) as f32;
@@ -108,7 +107,7 @@ fn exact(n: &Node) -> &str {
 
 fn match_score(e: &Element, n: &Node, k: &str) -> Option<f32> {
     let over = overlap(&e.at, &n.at);
-    let contains = holds(&n.at, middle(&e.at)) || holds(&e.at, middle(&n.at));
+    let contains = holds(&n.at, e.at.center()) || holds(&e.at, n.at.center());
     if over < 0.25 && !contains { return None }
     let mut s = over.max(if contains { 0.45 } else { 0.0 });
     let want = if k == "checkbox" { "" } else { exact(n).trim() };
@@ -138,11 +137,8 @@ pub fn enrich(els: &mut Vec<Element>, nodes: &[Node]) -> bool {
         let (_, n, k) = candidates[ci];
         let (kind, label) = match k {
             "checkbox" => ("checkbox".to_string(), if n.checked { "on" } else { "off" }.into()),
-            "btn" | "greyed" => (k.to_string(), if exact(n).trim().is_empty() { e.label.clone() } else { exact(n).to_string() }),
-            "icon" => ("icon".to_string(), if exact(n).trim().is_empty() { e.label.clone() } else { exact(n).to_string() }),
             "field" => ("field".to_string(), if !n.text.trim().is_empty() { n.text.trim().to_string() } else if e.label.is_empty() && !n.name.trim().is_empty() { n.name.trim().to_string() } else { e.label.clone() }),
-            "dropdown" => ("dropdown".to_string(), if exact(n).trim().is_empty() { e.label.clone() } else { exact(n).to_string() }),
-            _ => ("text".to_string(), if exact(n).trim().is_empty() { e.label.clone() } else { exact(n).to_string() }),
+            _ => (k.to_string(), if exact(n).trim().is_empty() { e.label.clone() } else { exact(n).to_string() }),
         };
         (e.kind, e.label, e.at, e.sure) = (kind, label, n.at, 1.0);
     }
@@ -150,7 +146,7 @@ pub fn enrich(els: &mut Vec<Element>, nodes: &[Node]) -> bool {
         if taken[ci] { continue }
         if *k == "text" { continue }
         if n.at.w < 4 || n.at.h < 4 { continue }
-        if els.iter().any(|e| overlap(&e.at, &n.at) >= 0.2 || holds(&n.at, middle(&e.at)) || holds(&e.at, middle(&n.at))) { continue }
+        if els.iter().any(|e| overlap(&e.at, &n.at) >= 0.2 || holds(&n.at, e.at.center()) || holds(&e.at, n.at.center())) { continue }
         if *k == "icon" && exact(n).trim().is_empty() { continue }
         let (kind, label) = match *k {
             "checkbox" => ("checkbox", if n.checked { "on" } else { "off" }),

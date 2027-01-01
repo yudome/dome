@@ -72,16 +72,22 @@ local function current()
 	return slotOf(workspace and workspace.name)
 end
 
-local function jump(version)
-	local slot, shown = current()
+local function visit(slot, version)
+	local shownSlot, shown = current()
 
-	if not slot or version < 1 or version > versions or version == shown then
+	if not slot or version < 1 or version > versions or (slot == shownSlot and version == shown) then
 		return
 	end
 
 	sticky[slot] = version
 	save()
 	hl.dispatch(hl.dsp.focus({ workspace = target(slot, version) }))
+end
+
+local function jump(version)
+	local slot = current()
+
+	if slot then visit(slot, version) end
 end
 
 local function focusSlot(slot)
@@ -160,18 +166,6 @@ local function landing(workspace)
 	if wanted > 1 then
 		hl.dispatch(hl.dsp.focus({ workspace = target(slot, wanted) }))
 	end
-end
-
-local function visit(slot, version)
-	local shownSlot, shown = current()
-
-	if not slot or version < 1 or version > versions or (slot == shownSlot and version == shown) then
-		return
-	end
-
-	sticky[slot] = version
-	save()
-	hl.dispatch(hl.dsp.focus({ workspace = target(slot, version) }))
 end
 
 if hl.on then

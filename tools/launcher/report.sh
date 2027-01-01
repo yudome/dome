@@ -17,10 +17,6 @@ active() {
 	done
 }
 
-running() {
-	{ find "$SERVICE/work" -mindepth 1 -maxdepth 1 2>/dev/null || true; } | wc -l
-}
-
 processes() {
 	local pids
 	if [ -d "$GROUP" ]; then
@@ -68,7 +64,7 @@ resources() {
 			jq '.snapshot // {} | [0, (.re_executes_started // 0) - (.re_executes_finished_successfully // 0) - (.re_executes_finished_with_error // 0)] | max' 2>/dev/null || true)
 		waiting=$((waiting + ${count:-0}))
 	done < <(active | jq -r .workspace | sort -u)
-	count=$(running)
+	count=$({ find "$SERVICE/work" -mindepth 1 -maxdepth 1 2>/dev/null || true; } | wc -l)
 	waiting=$((waiting > count ? waiting - count : 0))
 	echo "actions    $count running, $waiting waiting, $linkers linking"
 }

@@ -11,6 +11,15 @@ const copy_argv = &.{"wl-copy"};
 const image_argv = &.{ "wl-copy", "--type", "image/png" };
 const list_argv = &.{ "cliphist", "list" };
 const watch_argv = &.{ "wl-paste", "--watch", "sh", "-c", "cliphist store && echo" };
+const paste_types_argv = &.{ "wl-paste", "--list-types" };
+
+fn listed(io: Io, arena: Allocator) !exec.Result {
+	return exec.run(io, arena, paste_types_argv);
+}
+
+fn paste(io: Io, arena: Allocator, kind: []const u8) !exec.Result {
+	return exec.runWith(io, arena, &.{ "wl-paste", "--no-newline", "--type", kind }, .{ .limit = decode_limit });
+}
 
 pub fn copy(io: Io, text: []const u8) void {
 	send(io, copy_argv, text);
@@ -23,49 +32,51 @@ pub fn copyImage(io: Io, png: []const u8) void {
 pub const Kept = struct { kind: []const u8 = "", data: []const u8 = "" };
 
 pub fn keep(io: Io, arena: Allocator) !Kept {
-	const listed = try exec.run(io, arena, &.{ "wl-paste", "--list-types" });
-	if (listed.code != 0) return .{};
-	const kind = best(listed.out);
-	const got = try exec.runWith(io, arena, &.{ "wl-paste", "--no-newline", "--type", kind }, .{ .limit = decode_limit });
+	const types = try listed(io, arena);
+	if (types.code != 0) return .{};
+	const kind = best(types.out);
+	const got = try paste(io, arena, kind);
 	if (got.code != 0) return error.ClipboardNotKept;
 	return .{ .kind = kind, .data = got.out };
 }
 
 pub fn readText(io: Io, arena: Allocator) ![]const u8 {
-	const listed = try exec.run(io, arena, &.{ "wl-paste", "--list-types" });
-	if (listed.code != 0) return "";
-	const kind = try readable(listed.out);
-	const got = try exec.runWith(io, arena, &.{ "wl-paste", "--no-newline", "--type", kind }, .{ .limit = decode_limit });
+	const types = try listed(io, arena);
+	if (types.code != 0) return "";
+	const kind = try readable(types.out);
+	const got = try paste(io, arena, kind);
 	if (got.code != 0 or !std.unicode.utf8ValidateSlice(got.out)) return error.ClipboardNotText;
 	return got.out;
 }
 
+fn textKind(kind: []const u8) ?[]const u8 {
+	return if (std.mem.eql(u8, kind, "UTF8_STRING") or std.mem.startsWith(u8, kind, "text/")) kind else null;
+}
+
 fn readable(types: []const u8) ![]const u8 {
-	if (std.mem.indexOf(u8, types, "x-kde-passwordManagerHint") != null) return error.ClipboardIsSecret;
-	const kind = best(types);
-	if (std.mem.eql(u8, kind, "UTF8_STRING") or std.mem.startsWith(u8, kind, "text/")) return kind;
-	return error.ClipboardNotText;
+	if (std.mem.find(u8, types, "x-kde-passwordManagerHint") != null) return error.ClipboardIsSecret;
+	return textKind(best(types)) orelse error.ClipboardNotText;
 }
 
 /// Text or a picture that may leave this computer. Null for anything else, an error for what a password manager marked.
 pub fn share(io: Io, arena: Allocator) !?Kept {
-	const listed = try exec.run(io, arena, &.{ "wl-paste", "--list-types" });
-	if (listed.code != 0) return null;
-	const kind = try shareable(listed.out) orelse return null;
+	const types = try listed(io, arena);
+	if (types.code != 0) return null;
+	const kind = try shareable(types.out) orelse return null;
 	const image = std.mem.eql(u8, kind, "image/png");
-	const got = try exec.runWith(io, arena, &.{ "wl-paste", "--no-newline", "--type", kind }, .{ .limit = decode_limit });
-	const after = try exec.run(io, arena, &.{ "wl-paste", "--list-types" });
-	if (got.code != 0 or got.out.len == 0 or !std.mem.eql(u8, listed.out, after.out)) return null;
+	const got = try paste(io, arena, kind);
+	const after = try listed(io, arena);
+	if (got.code != 0 or got.out.len == 0 or !std.mem.eql(u8, types.out, after.out)) return null;
 	if (!image and !std.unicode.utf8ValidateSlice(got.out)) return null;
 	return .{ .kind = if (image) "image" else "text", .data = got.out };
 }
 
 fn shareable(types: []const u8) !?[]const u8 {
-	if (std.mem.indexOf(u8, types, "x-kde-passwordManagerHint") != null) return error.ClipboardIsSecret;
+	if (std.mem.find(u8, types, "x-kde-passwordManagerHint") != null) return error.ClipboardIsSecret;
 	const kind = best(types);
 	if (std.mem.eql(u8, kind, "image/png")) return kind;
 	if (std.mem.eql(u8, kind, "text/uri-list")) return null;
-	return readable(types) catch null;
+	return textKind(kind);
 }
 
 test "text and pictures may leave, files and passwords may not" {
@@ -166,15 +177,7 @@ fn listRun(io: Io, allocator: Allocator, limit: usize, argv: []const []const u8)
 }
 
 pub fn decode(io: Io, allocator: Allocator, id: []const u8) !exec.Result {
-	return decodeRun(io, allocator, &decodeArgs(id));
-}
-
-fn decodeArgs(id: []const u8) [3][]const u8 {
-	return .{ "cliphist", "decode", id };
-}
-
-fn decodeRun(io: Io, allocator: Allocator, argv: []const []const u8) !exec.Result {
-	return exec.runWith(io, allocator, argv, .{ .limit = decode_limit });
+	return exec.runWith(io, allocator, &.{ "cliphist", "decode", id }, .{ .limit = decode_limit });
 }
 
 pub fn restore(io: Io, allocator: Allocator, id: []const u8) void {
@@ -184,7 +187,7 @@ pub fn restore(io: Io, allocator: Allocator, id: []const u8) void {
 fn restoreOwned(io: Io, allocator: Allocator, id: []u8) void {
 	defer allocator.free(id);
 
-	stream(io, &decodeArgs(id), copy_argv);
+	stream(io, &.{ "cliphist", "decode", id }, copy_argv);
 }
 
 fn stream(io: Io, source_argv: []const []const u8, sink_argv: []const []const u8) void {
@@ -247,7 +250,7 @@ pub fn killStray(io: Io, allocator: Allocator) void {
 }
 
 fn watchPath(io: Io, allocator: Allocator) ![]u8 {
-	return std.fmt.allocPrint(allocator, "{s}/yudaemond-clipwatch.pid", .{proc.runtimeDir(io, allocator)});
+	return std.fmt.allocPrint(allocator, "{s}/dome-clipwatch.pid", .{proc.runtimeDir(io, allocator)});
 }
 
 fn send(io: Io, argv: []const []const u8, text: []const u8) void {
@@ -353,7 +356,7 @@ test "decode passes the id literally to the program" {
 	defer allocator.free(script);
 
 	const id = "3; touch pwned; $(id)";
-	const result = try decodeRun(io, allocator, &.{ script, "decode", id });
+	const result = try exec.runWith(io, allocator, &.{ script, "decode", id }, .{ .limit = decode_limit });
 	defer result.deinit(allocator);
 
 	try std.testing.expectEqualStrings(id, result.out);
