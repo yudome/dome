@@ -38,7 +38,6 @@ powerIconSize = 48
 powerHighlightSize = 80
 powerLabelSize = 12
 powerTooltipWidth = 240  # same as cpuTooltipWidth
-powerDemo = false  # fake battery on a desktop, for testing the flow
 powerFlowHeight = 40
 powerGovernorTitle = "Governor"
 powerAwakeOff = "Off"

@@ -29,7 +29,7 @@ pub fn settings() -> Settings {
         power_highlight_size: 80.0f32, power_label_size: 12.0f32,
         launcher_padding: 12.0f32, windows_label_gap: 2.0f32,
         wallpaper_scrim: 0.45f32, wallpaper_scrim_ms: 180.0f32,
-        tailscale_wave_ms: 160.0f32, power_demo: false,
+        tailscale_wave_ms: 160.0f32,
         icon_cpu: "\u{f2db}".into(), icon_memory: "\u{efc5}".into(),
         icon_chevron: "\u{f053}".into(), icon_bell: "\u{f0f3}".into(),
         icon_github: "\u{f09b}".into(), icon_app: "\u{f001}".into(),
