@@ -164,7 +164,7 @@ fn stageUser(ctx: *const Ctx, e: mf.Edit) !void {
 }
 
 fn stageSystem(ctx: *const Ctx, e: mf.Edit) !void {
-    const base = try system.staged(ctx) orelse try apply.load(ctx, try system.manifestPath(ctx));
+    const base = try system.desired(ctx);
     try system.setStage(ctx, try e.apply(ctx.arena, base));
 }
 

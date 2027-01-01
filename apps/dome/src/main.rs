@@ -32,6 +32,8 @@ const CHEER: f64 = 2.6;
 const UNSENT: usize = 20;
 const WARM: f64 = 240.0;
 
+pub fn held<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> { m.lock().unwrap_or_else(|e| e.into_inner()) }
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Tab { Model, Logins, Chats, Jobs, Computer, Commands, Memory, History, Usage }
 

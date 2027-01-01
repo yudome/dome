@@ -55,15 +55,15 @@ pub const Color = struct {
     }
 
     pub fn white(a: f32) Color {
-        return .{ .r = 1, .g = 1, .b = 1, .a = a };
+        return rgba(1, 1, 1, a);
     }
 
     pub fn black(a: f32) Color {
-        return .{ .r = 0, .g = 0, .b = 0, .a = a };
+        return rgba(0, 0, 0, a);
     }
 
     pub fn fade(self: Color, k: f32) Color {
-        return .{ .r = self.r, .g = self.g, .b = self.b, .a = self.a * k };
+        return rgba(self.r, self.g, self.b, self.a * k);
     }
 };
 

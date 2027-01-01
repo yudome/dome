@@ -59,21 +59,18 @@ fn wrapLine(out: *std.ArrayList(u8), gpa: std.mem.Allocator, line: []const u8, w
     var has_word = false;
     var pending: []const u8 = "";
     while (i < line.len) {
+        const start = i;
         if (line[i] == ' ' or line[i] == '\t') {
-            const start = i;
             while (i < line.len and (line[i] == ' ' or line[i] == '\t')) i += 1;
             pending = line[start..i];
             continue;
         }
-        const start = i;
         var visible: usize = 0;
         while (i < line.len and line[i] != ' ' and line[i] != '\t') {
-            if (line[i] == 0x1b) {
-                i = escapeEnd(line, i);
-            } else {
-                visible += 1;
+            if (line[i] == 0x1b) i = escapeEnd(line, i) else {
                 i += 1;
                 while (i < line.len and (line[i] & 0xc0) == 0x80) i += 1;
+                visible += 1;
             }
         }
         if (has_word and col + pending.len + visible > width) {

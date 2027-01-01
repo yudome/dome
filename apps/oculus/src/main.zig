@@ -653,12 +653,8 @@ pub const App = struct {
             c.SDL_EVENT_MOUSE_MOTION => self.mouseMove(ev.motion.x, ev.motion.y),
             c.SDL_EVENT_MOUSE_BUTTON_DOWN => if (ev.button.button == c.SDL_BUTTON_LEFT) self.mouseDown(ev.button.x, ev.button.y, ev.button.clicks),
             c.SDL_EVENT_MOUSE_BUTTON_UP => if (ev.button.button == c.SDL_BUTTON_LEFT) self.mouseUp(),
-            c.SDL_EVENT_DROP_BEGIN, c.SDL_EVENT_DROP_POSITION => {
-                self.dropping = true;
-                self.dirty = true;
-            },
-            c.SDL_EVENT_DROP_COMPLETE => {
-                self.dropping = false;
+            c.SDL_EVENT_DROP_BEGIN, c.SDL_EVENT_DROP_POSITION, c.SDL_EVENT_DROP_COMPLETE => {
+                self.dropping = ev.type != c.SDL_EVENT_DROP_COMPLETE;
                 self.dirty = true;
             },
             c.SDL_EVENT_DROP_FILE => self.drop(ev.drop),
@@ -757,9 +753,7 @@ pub const App = struct {
         const label = pill.fmtTime(&buf, t, l.long);
         const lw = self.text.width(label, pill.time_size) + 16;
         const video = self.shape == .video and self.thumbs.available;
-        if (video) {
-            _ = self.thumbs.with(t, self, uploadThumb);
-        }
+        if (video) _ = self.thumbs.with(t, self, uploadThumb);
         if (video and self.thumb_bucket >= 0) {
             const aspect: f32 = if (self.mp.vh > 0) @as(f32, @floatFromInt(self.mp.vw)) / @as(f32, @floatFromInt(self.mp.vh)) else 16.0 / 9.0;
             const w: f32 = if (aspect >= 1) 160 else 160 * aspect;
@@ -845,7 +839,7 @@ pub const App = struct {
         }
         var wait = timeout;
         if (limit >= 0) wait = if (wait < 0) limit else @min(wait, limit);
-        const got = if (self.dirty and (self.shown or self.has_file)) c.SDL_PollEvent(&ev) else if (wait < 0) c.SDL_WaitEvent(&ev) else c.SDL_WaitEventTimeout(&ev, wait);
+        const got = if (wait < 0) c.SDL_WaitEvent(&ev) else c.SDL_WaitEventTimeout(&ev, wait);
         if (got) {
             self.handle(&ev);
             while (c.SDL_PollEvent(&ev)) self.handle(&ev);
@@ -893,21 +887,16 @@ pub const App = struct {
         var pw: c_int = 0;
         var ph: c_int = 0;
         _ = c.SDL_GetWindowSizeInPixels(self.window, &pw, &ph);
-        if (eq(u8, k, "shape")) return @tagName(self.shape);
-        if (eq(u8, k, "kind")) return @tagName(if (self.has_file) self.mp.kind else .none);
-        if (eq(u8, k, "pop")) return @tagName(self.pop);
-        if (eq(u8, k, "hover")) return @tagName(self.hover);
-        if (eq(u8, k, "drag")) return @tagName(self.drag);
-        if (eq(u8, k, "file")) return std.fs.path.basename(self.path());
-        if (eq(u8, k, "title")) return self.mp.title();
-        if (eq(u8, k, "paused")) return b(self.mp.paused);
-        if (eq(u8, k, "eof")) return b(self.mp.eof);
-        if (eq(u8, k, "muted")) return b(self.mp.muted);
-        if (eq(u8, k, "loop")) return b(self.mp.looping);
-        if (eq(u8, k, "fullscreen")) return b(self.fullscreen);
-        if (eq(u8, k, "cursor_hidden")) return b(self.cursor_hidden);
-        if (eq(u8, k, "has_file")) return b(self.has_file);
-        if (eq(u8, k, "thumb")) return b(self.thumb_bucket >= 0);
+        const names = [_]struct { []const u8, []const u8 }{
+            .{ "shape", @tagName(self.shape) }, .{ "kind", @tagName(if (self.has_file) self.mp.kind else .none) }, .{ "pop", @tagName(self.pop) }, .{ "hover", @tagName(self.hover) }, .{ "drag", @tagName(self.drag) },
+            .{ "file", std.fs.path.basename(self.path()) }, .{ "title", self.mp.title() },
+        };
+        for (names) |v| if (eq(u8, k, v[0])) return v[1];
+        const flags = [_]struct { []const u8, bool }{
+            .{ "paused", self.mp.paused }, .{ "eof", self.mp.eof }, .{ "muted", self.mp.muted }, .{ "loop", self.mp.looping }, .{ "fullscreen", self.fullscreen },
+            .{ "cursor_hidden", self.cursor_hidden }, .{ "has_file", self.has_file }, .{ "thumb", self.thumb_bucket >= 0 },
+        };
+        for (flags) |v| if (eq(u8, k, v[0])) return b(v[1]);
         const num: ?f64 = if (eq(u8, k, "time")) self.mp.time else if (eq(u8, k, "duration")) self.mp.duration else if (eq(u8, k, "volume")) self.mp.volume else if (eq(u8, k, "speed")) self.mp.speed else if (eq(u8, k, "sid")) @floatFromInt(self.mp.sid) else if (eq(u8, k, "subs")) @floatFromInt(self.mp.sub_count) else if (eq(u8, k, "pill")) self.alpha else if (eq(u8, k, "aspect")) win[0] / win[1] else if (eq(u8, k, "titlebar")) self.titlebar else if (eq(u8, k, "draws")) @floatFromInt(self.draws -| self.mark_draws) else if (eq(u8, k, "events")) @floatFromInt(self.events -| self.mark_events) else if (eq(u8, k, "w")) win[0] else if (eq(u8, k, "h")) win[1] else if (eq(u8, k, "pw")) @floatFromInt(pw) else if (eq(u8, k, "ph")) @floatFromInt(ph) else if (eq(u8, k, "vw")) @floatFromInt(self.mp.vw) else if (eq(u8, k, "vh")) @floatFromInt(self.mp.vh) else null;
         const v = num orelse return null;
         return std.mem.print(buf, "{d:.2}", .{v}) catch null;

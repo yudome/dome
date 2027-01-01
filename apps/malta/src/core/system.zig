@@ -53,6 +53,10 @@ pub fn staged(ctx: *const Ctx) !?mf.Manifest {
     return try apply.load(ctx, path);
 }
 
+pub fn desired(ctx: *const Ctx) !mf.Manifest {
+    return try staged(ctx) orelse apply.load(ctx, try manifestPath(ctx));
+}
+
 pub fn setStage(ctx: *const Ctx, m: ?mf.Manifest) !void {
     const path = try stagePath(ctx);
     const base = apply.load(ctx, try manifestPath(ctx)) catch mf.Manifest{};
@@ -179,8 +183,7 @@ const Pair = struct {
 };
 
 fn same(a: ?[]const u8, b: ?[]const u8) bool {
-    if (a == null or b == null) return a == null and b == null;
-    return std.mem.eql(u8, a.?, b.?);
+    return if (a) |x| if (b) |y| std.mem.eql(u8, x, y) else false else b == null;
 }
 
 fn switchTo(ctx: *const Ctx, dir: []const u8, old: Pair, manifest: ?[]const u8, plan: ?Plan) !u8 {

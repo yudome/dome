@@ -197,9 +197,13 @@ pub const Player = struct {
         _ = c.mpv_command(self.h, @ptrCast(&list));
     }
 
+    fn sentinel(buf: []u8, comptime fmt: []const u8, value: anytype) [*:0]const u8 {
+        return std.mem.printSentinel(buf, fmt, .{value}, 0) catch unreachable;
+    }
+
     pub fn load(self: *Player, path: [*:0]const u8, start: f64) void {
         var buf: [64]u8 = undefined;
-        const opt = std.mem.printSentinel(&buf, "start={d:.3}", .{start}, 0) catch unreachable;
+        const opt = sentinel(&buf, "start={d:.3}", start);
         self.kind = .none;
         self.found = .none;
         self.found_w = 0;
@@ -242,14 +246,12 @@ pub const Player = struct {
 
     pub fn seekBy(self: *Player, seconds: f64) void {
         var buf: [32]u8 = undefined;
-        const s = std.mem.printSentinel(&buf, "{d:.3}", .{seconds}, 0) catch unreachable;
-        self.command(&.{ "seek", s, "relative+exact" });
+        self.command(&.{ "seek", sentinel(&buf, "{d:.3}", seconds), "relative+exact" });
     }
 
     pub fn seekTo(self: *Player, seconds: f64, exact: bool) void {
         var buf: [32]u8 = undefined;
-        const s = std.mem.printSentinel(&buf, "{d:.3}", .{@max(0, seconds)}, 0) catch unreachable;
-        self.command(&.{ "seek", s, if (exact) "absolute+exact" else "absolute+keyframes" });
+        self.command(&.{ "seek", sentinel(&buf, "{d:.3}", @max(0, seconds)), if (exact) "absolute+exact" else "absolute+keyframes" });
     }
 
     pub fn setVolume(self: *Player, v: f64) void {
@@ -260,8 +262,7 @@ pub const Player = struct {
     pub fn setSub(self: *Player, id: i64) void {
         if (id <= 0) return self.setString("sid", "no");
         var buf: [24]u8 = undefined;
-        const s = std.mem.printSentinel(&buf, "{d}", .{id}, 0) catch unreachable;
-        self.setString("sid", s);
+        self.setString("sid", sentinel(&buf, "{d}", id));
     }
 
     fn field(n: *const c.mpv_node, key: []const u8) ?*const c.mpv_node {

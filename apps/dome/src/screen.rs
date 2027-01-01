@@ -45,7 +45,7 @@ async fn read(r: RecvStream, eye: &Eye) -> anyhow::Result<Option<(Head, Vec<u8>)
     let v = inbox.next().await?.unwrap_or_default();
     if let Some(c) = v.get("clip") {
         let new = Clip::read(c, &mut inbox).await?;
-        *eye.clip.lock().unwrap_or_else(|e| e.into_inner()) = Some(new);
+        *crate::held(&eye.clip) = Some(new);
         return Ok(None);
     }
     let head: Head = serde_json::from_value(v)?;
@@ -66,12 +66,12 @@ pub async fn watch(line: Connection, eye: Eye, wake: Arc<dyn Fn() + Send + Sync>
             if run != now { (run, order, decoder) = (now, Order::default(), Decoder::new(eye.surface.clone())) }
             let trip = line.paths().iter().find(|p| p.is_selected()).map_or(Duration::ZERO, |p| p.rtt());
             for (body, took, made, at, h264) in order.take(head.n, head.key, (body, head.took, head.at, at, head.h264)) {
-                { let mut ear = eye.ear.lock().unwrap_or_else(|e| e.into_inner()); let lag = crate::sound::now() - made as f64 - at.elapsed().as_secs_f64() * 1e6; ear.ready = Some(ear.ready.filter(|p| (p - lag).abs() < 1e6).map_or(lag, |p| p * 0.95 + lag * 0.05)); }
-                let sound = eye.calm.load(Ordering::Relaxed).then(|| eye.ear.lock().unwrap_or_else(|e| e.into_inner()).earliest()).flatten();
+                { let mut ear = crate::held(&eye.ear); let lag = crate::sound::now() - made as f64 - at.elapsed().as_secs_f64() * 1e6; ear.ready = Some(ear.ready.filter(|p| (p - lag).abs() < 1e6).map_or(lag, |p| p * 0.95 + lag * 0.05)); }
+                let sound = eye.calm.load(Ordering::Relaxed).then(|| crate::held(&eye.ear).earliest()).flatten();
                 if let Some(late) = sound { let wait = made as f64 + late - crate::sound::now(); if wait > 1000.0 { tokio::time::sleep(Duration::from_micros(wait.min(LONGEST_WAIT) as u64)).await } }
                 let bad = decoder.show(&body, h264).is_err();
-                { let mut ear = eye.ear.lock().unwrap_or_else(|e| e.into_inner()); let lag = crate::sound::now() - made as f64; ear.picture = Some(ear.picture.filter(|p| (p - lag).abs() < 1e6).map_or(lag, |p| p * 0.95 + lag * 0.05)); }
-                let mut seen = eye.seen.lock().unwrap_or_else(|e| e.into_inner());
+                { let mut ear = crate::held(&eye.ear); let lag = crate::sound::now() - made as f64; ear.picture = Some(ear.picture.filter(|p| (p - lag).abs() < 1e6).map_or(lag, |p| p * 0.95 + lag * 0.05)); }
+                let mut seen = crate::held(&eye.seen);
                 seen.pictures += 1;
                 seen.bytes += body.len() as u64;
                 let delay = took as f64 / 1000.0 + trip.as_secs_f64() * 500.0 + at.elapsed().as_secs_f64() * 1000.0;
@@ -96,7 +96,7 @@ impl Lupa {
         let (_, mut w, mut h, fps, sharp) = MODES[self.screen.mode.unwrap_or(1)];
         if self.screen.exact { (w, h) = (0, 0) }
         let run = self.screen.eye.run.fetch_add(1, Ordering::Relaxed) + 1;
-        *self.screen.eye.seen.lock().unwrap_or_else(|e| e.into_inner()) = Seen::default();
+        *crate::held(&self.screen.eye.seen) = Seen::default();
         (self.screen.on, self.screen.last, self.screen.rate) = (true, Seen::default(), [0.0; 2]);
         self.screen.trouble.clear();
         self.screen.pointer = None;
@@ -159,10 +159,10 @@ impl Lupa {
 
     pub fn look_screen(&mut self, time: f64) -> bool {
         self.screen.eye.calm.store(!self.screen.hands.on && self.screen.speaker.is_some(), Ordering::Relaxed);
-        let now = *self.screen.eye.seen.lock().unwrap_or_else(|e| e.into_inner());
+        let now = *crate::held(&self.screen.eye.seen);
         if now.broken {
             if now.good == 0 && self.screen.older {
-                self.screen.eye.seen.lock().unwrap_or_else(|e| e.into_inner()).broken = false;
+                crate::held(&self.screen.eye.seen).broken = false;
                 self.screen.trouble = "This computer can't show the picture.".into();
                 return true;
             }
@@ -199,7 +199,6 @@ fn fitted(room: [f32; 2], size: [u32; 2]) -> [f32; 4] {
     [(room[0] - w * by) / 2.0, (room[1] - h * by) / 2.0, w * by, h * by]
 }
 
-/// The other computer's pointer, while only watching. With the controls it is this one's own.
 fn pointed(all: El, v: &Screen, [x, y, w, h]: [f32; 4]) -> El {
     match v.pointer.filter(|_| !v.hands.on && v.size[0] > 0) {
         Some([at, down]) => all.child(crate::look::pointer().absolute(x + at * w, y + down * h)),
@@ -207,7 +206,6 @@ fn pointed(all: El, v: &Screen, [x, y, w, h]: [f32; 4]) -> El {
     }
 }
 
-/// Where a side of the picture starts, so that moving over the window shows all of it.
 fn slide(room: f32, side: f32, at: f32) -> f32 { if side <= room { ((room - side) / 2.0).floor() } else { ((room - side) * at.clamp(0.0, 1.0)).round() } }
 
 pub fn whole(s: &Dome, k: &Look) -> Option<El> {
@@ -220,7 +218,7 @@ pub fn whole(s: &Dome, k: &Look) -> Option<El> {
 
 pub fn screen(s: &Dome, k: &Look) -> El {
     let v = &s.screen;
-    let delay = v.eye.seen.lock().unwrap_or_else(|e| e.into_inner()).delay;
+    let delay = crate::held(&v.eye.seen).delay;
     let note = if s.slow { String::new() } else if v.rate[0] > 0.0 { format!("{:.0} ms, {:.0} pictures a second, {:.1} Mbit/s, direct", delay, v.rate[0], v.rate[1]) } else { "Nothing moves".into() };
     let mut bar = row().key("screen-bar").w_full().gap(PAD).flex_wrap().center_y().px(PAD)
         .child(row().radius(PAD).fill(k.field).child(segments("mode", "Picture", MODES.iter().map(|m| m.0).collect(), v.mode.unwrap_or(1), k, Dome::choose_mode)));

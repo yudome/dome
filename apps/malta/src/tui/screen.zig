@@ -15,15 +15,17 @@ pub fn available(ctx: *const Ctx) bool {
     return ui.stdinIsInteractive() and ui.stdoutIsInteractive();
 }
 
-const Screen = struct {
+pub const Screen = struct {
     buf: [4096]u8 = undefined,
     tty: vaxis.Tty = undefined,
     vx: vaxis.Vaxis = undefined,
     loop: vaxis.Loop(Event) = undefined,
     gpa: std.mem.Allocator = undefined,
+    ctx: *const Ctx = undefined,
+    live: bool = false,
 
-    fn open(self: *Screen, ctx: *const Ctx) !void {
-        self.gpa = ctx.gpa;
+    pub fn open(self: *Screen, ctx: *const Ctx) !void {
+        self.* = .{ .ctx = ctx, .gpa = ctx.gpa };
         self.tty = try vaxis.Tty.init(ctx.io, &self.buf);
         errdefer self.tty.deinit();
         self.vx = try vaxis.init(ctx.io, ctx.gpa, ctx.env, .{});
@@ -33,73 +35,33 @@ const Screen = struct {
         try self.loop.start();
         try self.vx.enterAltScreen(self.tty.writer());
         try self.vx.queryTerminal(self.tty.writer(), .fromMilliseconds(250));
+        self.live = true;
     }
 
-    fn close(self: *Screen) void {
+    pub fn close(self: *Screen) void {
+        if (!self.live) return;
+        self.live = false;
         self.loop.uninstallResizeHandler();
         self.loop.stop();
         self.vx.deinit(self.gpa, self.tty.writer());
         self.tty.deinit();
     }
 
-    fn handle(self: *Screen, ev: Event) !void {
-        if (ev == .winsize) try self.vx.resize(self.gpa, self.tty.writer(), ev.winsize);
-    }
-
-    fn render(self: *Screen) !void {
-        try self.vx.render(self.tty.writer());
-    }
-};
-
-const accent: vaxis.Style = .{ .fg = .{ .index = 4 }, .bold = true };
-const faint: vaxis.Style = .{ .dim = true };
-
-fn text(win: vaxis.Window, row: u16, col: u16, s: []const u8, style: vaxis.Style) u16 {
-    const r = win.printSegment(.{ .text = s, .style = style }, .{ .row_offset = row, .col_offset = col, .wrap = .none });
-    return r.col;
-}
-
-pub const Item = struct {
-    label: []const u8,
-    tag: []const u8 = "",
-    detail: []const u8 = "",
-    on: bool = false,
-};
-
-pub const Answer = enum { confirmed, cancelled };
-
-pub const Session = struct {
-    s: Screen,
-    ctx: *const Ctx,
-    live: bool = false,
-
-    pub fn open(self: *Session, ctx: *const Ctx) !void {
-        self.* = .{ .s = .{}, .ctx = ctx };
-        try self.s.open(ctx);
-        self.live = true;
-    }
-
-    pub fn close(self: *Session) void {
-        if (!self.live) return;
-        self.live = false;
-        self.s.close();
-    }
-
-    pub fn browse(self: *Session, b: *Browser) !Action {
-        const gpa = self.s.gpa;
+    pub fn browse(self: *Screen, b: *Browser) !Action {
+        const gpa = self.gpa;
         var idle: ?usize = null;
         while (true) {
-            try b.draw(&self.s);
+            try b.draw(self);
             const ev = if (idle) |*n| blk: {
-                if (try self.s.loop.tryEvent()) |e| break :blk e;
+                if (try self.loop.tryEvent()) |e| break :blk e;
                 Io.sleep(self.ctx.io, .fromMilliseconds(30), .awake) catch {};
                 n.* += 1;
                 if (n.* < 8) continue;
                 idle = null;
                 if (b.tabs[b.tab].remote) return .{ .query = std.mem.trim(u8, b.query.items, " ") };
                 continue;
-            } else try self.s.loop.nextEvent();
-            try self.s.handle(ev);
+            } else try self.loop.nextEvent();
+            if (ev == .winsize) try self.vx.resize(self.gpa, self.tty.writer(), ev.winsize);
             if (ev != .key_press) continue;
             const k = ev.key_press;
             const t = &b.tabs[b.tab];
@@ -111,7 +73,7 @@ pub const Session = struct {
             } else if (k.matches(vaxis.Key.tab, .{ .shift = true })) {
                 setTab(b, (b.tab + b.tabs.len - 1) % b.tabs.len);
             } else if (k.matches(vaxis.Key.down, .{})) {
-                if (t.cursor + 1 < n) t.cursor += 1;
+                t.cursor = @min(t.cursor + 1, n -| 1);
             } else if (k.matches(vaxis.Key.up, .{})) {
                 t.cursor -|= 1;
             } else if (k.matches(vaxis.Key.page_down, .{})) {
@@ -153,7 +115,7 @@ pub const Session = struct {
             } else if (k.text != null and k.text.?.len == 1 and k.text.?[0] >= '1' and k.text.?[0] < '1' + b.tabs.len) {
                 setTab(b, k.text.?[0] - '1');
             } else if (k.matches('j', .{})) {
-                if (t.cursor + 1 < n) t.cursor += 1;
+                t.cursor = @min(t.cursor + 1, n -| 1);
             } else if (k.matches('k', .{})) {
                 t.cursor -|= 1;
             } else if (k.matches(vaxis.Key.home, .{}) or k.matches('g', .{})) {
@@ -181,10 +143,28 @@ pub const Session = struct {
         }
     }
 
-    fn pageSize(self: *Session) usize {
-        return @max(@as(usize, self.s.vx.window().height) -| 4, 1);
+    fn pageSize(self: *Screen) usize {
+        return @max(@as(usize, self.vx.window().height) -| 4, 1);
     }
 };
+
+const accent: vaxis.Style = .{ .fg = .{ .index = 4 }, .bold = true };
+const faint: vaxis.Style = .{ .dim = true };
+
+fn text(win: vaxis.Window, row: u16, col: u16, s: []const u8, style: vaxis.Style) u16 {
+    const r = win.printSegment(.{ .text = s, .style = style }, .{ .row_offset = row, .col_offset = col, .wrap = .none });
+    return r.col;
+}
+
+pub const Item = struct {
+    label: []const u8,
+    tag: []const u8 = "",
+    detail: []const u8 = "",
+    on: bool = false,
+};
+
+pub const Answer = enum { confirmed, cancelled };
+
 
 pub const Tab = struct {
     name: []const u8,
@@ -233,7 +213,7 @@ pub const Browser = struct {
         const h = win.height;
         if (w < 24 or h < 7) {
             _ = text(win, 0, 0, "window too small", faint);
-            return s.render();
+            return s.vx.render(s.tty.writer());
         }
         const t = &b.tabs[b.tab];
 
@@ -334,7 +314,7 @@ pub const Browser = struct {
         const left = if (b.status.len > 0) b.status else help(&foot_buf, b, t, w -| pos_w -| 3);
         _ = text(win.child(.{ .x_off = 1, .y_off = h - 1, .width = w -| pos_w -| 2, .height = 1 }), 0, 0, left, if (b.status.len > 0) .{ .fg = .{ .index = 3 } } else faint);
         if (w > pos_w + 20) _ = text(win, h - 1, w - pos_w, pos, faint);
-        try s.render();
+        try s.vx.render(s.tty.writer());
     }
 
     fn help(buf: []u8, b: *const Browser, t: *const Tab, room: usize) []const u8 {
@@ -374,7 +354,7 @@ fn setTab(b: *Browser, i: usize) void {
 }
 
 pub fn pick(ctx: *const Ctx, title: []const u8, action: []const u8, items: []Item) !Answer {
-    var s: Session = undefined;
+    var s: Screen = undefined;
     try s.open(ctx);
     defer s.close();
     var tabs = [_]Tab{.{ .name = title, .action = action, .empty = "nothing here", .items = items }};

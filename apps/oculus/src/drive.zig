@@ -19,21 +19,18 @@ pub const Driver = struct {
     fn expand(self: *Driver, word: []const u8, buf: []u8) []const u8 {
         var w: Io.Writer = .fixed(buf);
         var i: usize = 0;
-        while (i < word.len) {
-            if (word[i] == '$') {
-                var j = i + 1;
-                const braced = j < word.len and word[j] == '{';
-                if (braced) j += 1;
-                const start = j;
-                while (j < word.len and (std.ascii.isAlphanumeric(word[j]) or word[j] == '_')) j += 1;
-                w.writeAll(self.environ.get(word[start..j]) orelse "") catch {};
-                if (braced and j < word.len) j += 1;
-                i = j;
-                continue;
-            }
-            w.writeByte(word[i]) catch {};
-            i += 1;
+        while (std.mem.indexOfScalarPos(u8, word, i, '$')) |at| {
+            w.writeAll(word[i..at]) catch {};
+            var j = at + 1;
+            const braced = j < word.len and word[j] == '{';
+            if (braced) j += 1;
+            const start = j;
+            while (j < word.len and (std.ascii.isAlphanumeric(word[j]) or word[j] == '_')) j += 1;
+            w.writeAll(self.environ.get(word[start..j]) orelse "") catch {};
+            if (braced and j < word.len) j += 1;
+            i = j;
         }
+        w.writeAll(word[i..]) catch {};
         return w.buffered();
     }
 
@@ -174,29 +171,22 @@ pub const Driver = struct {
         if (trimmed.len == 0 or trimmed[0] == '#') return;
         var words: [16][]const u8 = undefined;
         var bufs: [16][1024]u8 = undefined;
+        var xy: [16][32]u8 = undefined;
         var n: usize = 0;
         var it = std.mem.tokenizeAny(u8, trimmed, " \t");
         while (it.next()) |w| {
             if (n == words.len) break;
-            words[n] = self.expand(w, &bufs[n]);
-            n += 1;
-        }
-        var expanded: [16][]const u8 = undefined;
-        var xy: [16][32]u8 = undefined;
-        var m: usize = 0;
-        for (words[0..n], 0..) |w, i| {
-            if (i > 0 and w.len > 1 and w[0] == '@' and m + 2 <= expanded.len) {
-                const pt = self.app.point(w[1..]) orelse return self.fail("no target {s}", .{w});
-                expanded[m] = std.mem.print(&xy[m], "{d}", .{pt[0]}) catch return;
-                expanded[m + 1] = std.mem.print(&xy[m + 1], "{d}", .{pt[1]}) catch return;
-                m += 2;
-            } else if (m < expanded.len) {
-                expanded[m] = w;
-                m += 1;
+            const word = self.expand(w, &bufs[n]);
+            if (n > 0 and word.len > 1 and word[0] == '@' and n + 2 <= words.len) {
+                const pt = self.app.point(word[1..]) orelse return self.fail("no target {s}", .{word});
+                words[n] = std.mem.print(&xy[n], "{d}", .{pt[0]}) catch return;
+                words[n + 1] = std.mem.print(&xy[n + 1], "{d}", .{pt[1]}) catch return;
+                n += 2;
+            } else {
+                words[n] = word;
+                n += 1;
             }
         }
-        @memcpy(words[0..m], expanded[0..m]);
-        n = m;
         const cmd = std.meta.stringToEnum(Cmd, words[0]) orelse return self.fail("unknown command: {s}", .{trimmed});
         const args = words[1..n];
         const want: usize = switch (cmd) {

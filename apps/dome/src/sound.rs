@@ -40,7 +40,6 @@ impl Ear {
         while self.held.len() as f64 * FRAME > LONGEST * 2.0 { self.held.pop_front(); self.at += FRAME }
     }
 
-    /// How long after its moment on the PC the sound is heard here right now, while something can be heard.
     pub fn earliest(&self) -> Option<f64> { (self.playing && self.loud.is_some_and(|l| self.at - l < HUSH)).then_some(self.heard) }
 
     fn lag(&self, ahead: f64) -> f64 {
@@ -96,10 +95,10 @@ pub async fn listen(line: Connection, eye: crate::screen::Eye) {
     while let Ok(d) = line.read_datagram().await {
         let Some((head, body)) = sound::unpack(&d) else { continue };
         if head.run != eye.sound.load(Relaxed) { continue }
-        if voice.as_ref().is_none_or(|v| v.run != head.run) { voice = Voice::new(head.run); *eye.ear.lock().unwrap_or_else(|e| e.into_inner()) = Ear::default() }
+        if voice.as_ref().is_none_or(|v| v.run != head.run) { voice = Voice::new(head.run); *crate::held(&eye.ear) = Ear::default() }
         let Some(v) = &mut voice else { return };
         let parts = v.read(head, body);
-        let mut ear = eye.ear.lock().unwrap_or_else(|e| e.into_inner());
+        let mut ear = crate::held(&eye.ear);
         for (at, samples) in parts { ear.hear(at, &samples, now()) }
     }
     std::future::pending().await
@@ -108,7 +107,7 @@ pub async fn listen(line: Connection, eye: crate::screen::Eye) {
 pub fn open(ear: Arc<Mutex<Ear>>) -> Result<AudioOutput, String> {
     let spec = AudioOutputSpec::new(SampleFormat::F32, RATE as u32, 2).target_latency(Duration::from_millis(10)).on_render(move |out, info| {
         let frames = out.len() / 2;
-        ear.lock().unwrap_or_else(|e| e.into_inner()).fill(out, now(), info.latency_frames() as f64 * FRAME);
+        crate::held(&ear).fill(out, now(), info.latency_frames() as f64 * FRAME);
         frames
     });
     let out = AudioOutput::open(spec).map_err(|e| e.to_string())?;

@@ -21,7 +21,7 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
         tabs[0].items = try show.items(ctx);
         for (tabs[1].items) |*it| it.on = false;
 
-        var s: screen.Session = undefined;
+        var s: screen.Screen = undefined;
         try s.open(ctx);
         const act = while (true) switch (s.browse(&b) catch |e| {
             s.close();
