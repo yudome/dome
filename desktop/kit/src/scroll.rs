@@ -32,8 +32,7 @@ impl<S: 'static> Drawer<S> {
     pub fn most(mut self, height: Size) -> Self { self.most = Some(height); self }
     pub fn motion(mut self, m: Motion) -> Self { self.motion = m; self }
     pub fn shown(self) -> Option<Self> {
-        let slide = glide::kept(&format!("{} drawer", self.slot.place()), Slide::new);
-        glide::drawn(slide.clone());
+        let slide = glide::track(format!("{} drawer", self.slot.place()), Slide::new);
         let long = slide.long.get();
         let tall = slide.to(if self.open { self.most.map_or(long, |m| m.px().min(long)) } else { 0.0 }, self.motion.plays());
         (self.open || tall > 0.0).then(|| Self { inside: Node::new(drawer::<S>(slide, tall, self.inside.0)), ..self })
@@ -112,8 +111,7 @@ impl<S: 'static> From<Scroll<S>> for Node<S> {
         if let Some(f) = s.fade { e = e.scroll_edge_fade(f.px()) }
         if !s.thumb && s.shows.is_none() && s.scrolled.is_none() && s.notch.is_none() && s.near.is_none() { return Node::new(s.slot.put(e.shrink()).child(s.inside.0)) }
         let place = s.slot.place();
-        let (key, roll) = (format!("{place} scroller"), glide::kept(&format!("{place} roll"), Roll::new));
-        glide::drawn(roll.clone());
+        let (key, roll) = (format!("{place} scroller"), glide::track(format!("{place} roll"), Roll::new));
         let (own, to, shows) = (roll.clone(), key.clone(), s.shows.and_then(|(row, tall)| Some((row?, tall.px()))));
         let bring = shows.map(|(row, tall)| { let (own, to) = (roll.clone(), key.clone()); el().key(format!("shows {row}")).pin(Some(0.0), Some(0.0), None, None).on_mount(move |_: &mut Held<S>, tx: &mut Tx| own.bring(row, tall, &to, tx)) });
         let own_name = place.clone();

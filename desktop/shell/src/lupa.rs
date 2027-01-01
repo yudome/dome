@@ -412,15 +412,9 @@ fn cursor(s: &Dome, shape: &str, pixels: u32) -> Option<Picture> {
 mod tests {
     use super::*;
     use crate::data::{Asked, Choice, Hint};
-    use kit::{Room, Stage, Surface};
+    use kit::{Stage, Surface};
 
-    fn stage() -> Stage<Dome> {
-        source::pretend();
-        source::still();
-        let mut s = Stage::shell(crate::shell(), Room::default(), 1.0);
-        assert!(s.wait(Duration::from_secs(5), |s| s.live.data.settings.lupa_face_size > 0.0));
-        s
-    }
+    fn stage() -> Stage<Dome> { crate::ready(crate::shell(), |s| s.live.data.settings.lupa_face_size > 0.0) }
 
     fn tell(s: &mut Stage<Dome>, f: impl FnOnce(&mut Told) + 'static) { s.act(|s, act| { f(&mut s.live.data.lupa); changed(s, act) }); s.settle() }
 

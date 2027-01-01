@@ -50,11 +50,10 @@ impl<S: 'static> From<Carousel<S>> for Node<S> {
         let (count, chosen) = (c.choice.count, c.choice.chosen.unwrap_or(0));
         let place = c.slot.place();
         let steps = c.choice.clone();
-        let reel = glide::kept(&format!("{place} reel {}", c.choice.name), || Reel { slide: Slide::new(), goal: Cell::new(None) });
+        let reel = glide::track(format!("{place} reel {}", c.choice.name), || Reel { slide: Slide::new(), goal: Cell::new(None) });
         let goal = reel.goal.get().map_or(chosen as i64, |goal| nearest(goal, chosen, count));
         reel.goal.set(Some(goal));
         let at = reel.slide.glide(goal as f32, c.motion.plays());
-        glide::drawn(reel);
         let (wide, tall) = (c.tile.0.px(), c.tile.1.px());
         let mut near: Vec<(usize, f32)> = (0..count).filter_map(|i| Some((i, away(i, at, count)?))).collect();
         near.sort_by(|a, b| b.1.abs().total_cmp(&a.1.abs()).then(a.0.cmp(&b.0)));

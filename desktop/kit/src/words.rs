@@ -2,9 +2,7 @@ use crate::{Color, Motion, Node, glide, Place, Size, Style, part::{Slot, part}, 
 use rune::{Align, El, Span, tok::TextStyle};
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
-type Words = Rc<dyn Fn(u32) -> String>;
-
-pub struct Text { slot: Slot, text: String, style: Style, color: Color, across: Place, lines: usize, own_ink: bool, within: Option<Size>, tight: bool, plain: bool, motion: Option<Motion>, moving: Option<(Motion, Words)>, flush: bool, middle: bool, start: bool, fit: Option<(Size, Size)>, shown_in: Option<String>, under: Option<(usize, Size, usize)>, runs: Vec<Span> }
+pub struct Text { slot: Slot, text: String, style: Style, color: Color, across: Place, lines: usize, own_ink: bool, within: Option<Size>, tight: bool, plain: bool, motion: Option<Motion>, moving: Option<(Motion, glide::Words)>, flush: bool, middle: bool, start: bool, fit: Option<(Size, Size)>, shown_in: Option<String>, under: Option<(usize, Size, usize)>, runs: Vec<Span> }
 part!(Text);
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -57,6 +55,8 @@ const KEPT: usize = 512;
 const BULLET: char = '\u{2022}';
 const FAINT: f32 = 0.05;
 
+pub(crate) fn measure(text: &str, font: TextStyle) -> f32 { rune::text::measure(text, &[], font, None).0 }
+
 pub(crate) fn drawn(text: &str, font: TextStyle, scale: f32) -> [f32; 4] {
     let key = (text.to_string(), format!("{scale} {font:?}"));
     if let Some(ink) = DRAWN.with(|d| d.borrow().get(&key).copied()) { return ink }
@@ -98,7 +98,7 @@ pub(crate) fn seat(sample: &str, font: TextStyle, even: bool) -> (TextStyle, [f3
     let line = if !even || (line - (bottom - top).round()) % 2.0 == 0.0 { line } else { line + 1.0 };
     let font = font.lh(line / scale);
     let [left, top, right, bottom] = drawn(sample, font, scale);
-    let wide = rune::text::measure(sample, &[], font, None).0 * scale;
+    let wide = measure(sample, font) * scale;
     (font, [(wide - left - right) / 2.0 / scale, (line - top - bottom) / 2.0 / scale])
 }
 
@@ -113,7 +113,7 @@ fn matched(name: &str, font: TextStyle) -> TextStyle {
 fn fitted(text: &str, font: TextStyle, width: f32, least: f32) -> TextStyle {
     let line = font.line_px();
     let mut font = font;
-    while font.size > least && rune::text::measure(text, &[], font, None).0 > width { font = TextStyle { size: (font.size - 1.0).max(least), ..font }.lh(line) }
+    while font.size > least && measure(text, font) > width { font = TextStyle { size: (font.size - 1.0).max(least), ..font }.lh(line) }
     font
 }
 
@@ -131,11 +131,11 @@ pub(crate) fn paint(e: El, place: &str, color: Color, motion: Option<Motion>) ->
 
 impl<S> From<Text> for Node<S> {
     fn from(mut t: Text) -> Self {
+        let place = t.slot.place();
         let talk = t.moving.take().map(|(every, words)| {
             let every = every.spring().duration;
-            let talk = glide::kept(&format!("{} words {every}", t.slot.place()), || glide::Talk::new(every));
+            let talk = glide::track(format!("{place} words {every}"), || glide::Talk::new(every));
             t.text = talk.say(words);
-            glide::drawn(talk.clone());
             talk
         });
         let live = |e: El| match &talk { Some(talk) => glide::starts(e.live_text(&talk.now)), None => e };
@@ -145,26 +145,26 @@ impl<S> From<Text> for Node<S> {
         let mut font = t.style.font();
         if let Some(name) = &t.shown_in { font = matched(name, font) }
         if let Some((width, least)) = t.fit { font = fitted(&t.text, font, width.px(), least.px()) }
-        if let Some(high) = t.within {
-            let ((font, down), scale) = (within(high, font), scale());
-            let wide = whole(rune::text::measure(&t.text, &[], font, None).0);
-            let left = if t.flush { -drawn(&t.text, font, scale)[0].round() / scale } else { 0.0 };
-            let e = paint(live(rune::text(t.text).font(font).nowrap()).offset(left, down), &t.slot.place(), t.color, t.motion);
-            let e = if t.plain { e.cache() } else { e };
-            return Node::new(t.slot.put(crate::part::row().items_start().w(wide + left).h(high.px()).paint_contained_self()).child(e));
-        }
-        if t.tight {
+        if t.within.is_some() || t.tight {
             let scale = scale();
-            let [_, top, _, bottom] = drawn(&t.text, font, scale);
-            let (top, bottom) = (top.floor(), bottom.ceil());
-            let wide = whole(rune::text::measure(&t.text, &[], font, None).0);
-            let e = paint(live(rune::text(t.text).font(font).nowrap()).offset(0.0, -top / scale), &t.slot.place(), t.color, t.motion);
-            return Node::new(t.slot.put(crate::part::row().items_start().w(wide).h((bottom - top) / scale).paint_contained_self()).child(e));
+            let (font, at, wide, tall, cache) = if let Some(high) = t.within {
+                let (font, down) = within(high, font);
+                let left = if t.flush { -drawn(&t.text, font, scale)[0].round() / scale } else { 0.0 };
+                let wide = whole(measure(&t.text, font));
+                (font, (left, down), wide + left, high.px(), t.plain)
+            } else {
+                let [_, top, _, bottom] = drawn(&t.text, font, scale);
+                let (top, bottom) = (top.floor(), bottom.ceil());
+                (font, (0.0, -top / scale), whole(measure(&t.text, font)), (bottom - top) / scale, false)
+            };
+            let e = paint(live(rune::text(t.text).font(font).nowrap()).offset(at.0, at.1), &place, t.color, t.motion);
+            let e = if cache { e.cache() } else { e };
+            return Node::new(t.slot.put(crate::part::row().items_start().w(wide).h(tall).paint_contained_self()).child(e));
         }
         let under = t.under.map(|(at, step, count)| {
             let (step, scale) = (step.px(), scale());
             let all = step * count as f32;
-            let wide = ((rune::text::measure(&t.text, &[], font, None).0 * scale).ceil() / scale).min(all);
+            let wide = ((measure(&t.text, font) * scale).ceil() / scale).min(all);
             let left = (at as f32 * step + (step - wide) / 2.0).min(all - wide).max(0.0);
             (all, (left * scale).round() / scale, wide)
         });
@@ -174,29 +174,23 @@ impl<S> From<Text> for Node<S> {
         let mut e: El = live(words.font(font)).offset(up[0], up[1]);
         e = match t.lines { 1 if t.fit.is_some() => e.nowrap(), 1 if t.middle => e.truncate_middle(), 1 if t.start => e.truncate_head(), 1 => e.truncate(), usize::MAX => e.wrap(), n => e.max_lines(n) };
         e = match t.across { Place::Middle => e.align(Align::Center), Place::End => e.align(Align::End), _ => e };
-        e = paint(e, &t.slot.place(), t.color, t.motion);
+        e = paint(e, &place, t.color, t.motion);
         if t.plain { e = e.cache() }
         if let Some((all, left, wide)) = under { return Node::new(t.slot.put(crate::part::row().w(all).pl(left)).child(e.w(wide))) }
         Node::new(t.slot.put(crate::part::col().shrink().max_w_full()).child(e.w_full()))
     }
 }
 
-pub(crate) fn lines(text: &str, style: Style, width: Size) -> usize {
-    let font = style.font();
-    (rune::text::measure(text, &[], font, Some(width.px())).1 / font.line_px()).round() as usize
-}
-
 pub(crate) fn room(text: &str, style: Style, most: f32) -> (f32, usize) {
     let font = style.font();
-    let wide = |room| rune::text::measure(text, &[], font, room);
-    (wide(None).0.ceil(), (wide(Some(most)).1 / font.line_px()).round() as usize)
+    (measure(text, font).ceil(), (rune::text::measure(text, &[], font, Some(most)).1 / font.line_px()).round() as usize)
 }
 
 const TALL: f32 = 40.0;
 
 pub(crate) fn sheet(letters: &str, font: TextStyle, across: u32) -> Result<crate::Picture, String> {
     let font = TextStyle { size: TALL * 0.8, ..font }.lh(TALL);
-    let wide = rune::text::measure("M", &[], font, None).0.ceil().max(1.0) as usize;
+    let wide = measure("M", font).ceil().max(1.0) as usize;
     let (tall, across) = (TALL as usize, across as usize);
     let down = letters.chars().count().div_ceil(across.max(1));
     let mut rgba = vec![[255, 255, 255, 0]; across * wide * down * tall];

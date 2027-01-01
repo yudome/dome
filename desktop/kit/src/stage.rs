@@ -43,7 +43,7 @@ fn shared_gpu() -> Option<&'static Gpu> {
 
 impl<S: 'static> Stage<S> {
     pub fn new(state: S, size: (f32, f32), scale: f32, view: impl Fn(&S, &mut Ui<S>) -> Node<S> + 'static) -> Self {
-        Self::with(Held { state: Shared::new(state), view: Rc::new(view), spot: Spot { name: "stage", screen: Screen { name: "stage".into(), x: 0.0, y: 0.0, width: size.0, height: size.1, scale } }, hub: None, body: Body::Plain, open: true, gone_at: None, measured: false, typing: Default::default(), tip: None }, None, size, scale)
+        Self::with(Held::new(Shared::new(state), Rc::new(view), Spot { name: "stage", screen: Screen { name: "stage".into(), x: 0.0, y: 0.0, width: size.0, height: size.1, scale } }, None, Body::Plain, true), None, size, scale)
     }
     pub fn shell(shell: Shell<S>, room: Room, scale: f32) -> Self {
         let size = room.size;
@@ -252,7 +252,7 @@ mod tests {
 
     #[test]
     fn a_card_on_its_own_surface_follows_a_drag_with_super() {
-        let mut s = Stage::with(Held { state: Shared::new(()), view: Rc::new(|_: &(), _: &mut crate::Ui<()>| Node::new(rune::el().w(100.0).h(40.0))), spot: Spot { name: "stage", screen: Screen { name: "stage".into(), x: 0.0, y: 0.0, width: 800.0, height: 600.0, scale: 1.0 } }, hub: None, body: Body::Seated { motion: crate::motion::NONE, framed: false }, open: true, gone_at: None, measured: false, typing: Default::default(), tip: None }, None, (800.0, 600.0), 1.0);
+        let mut s = Stage::with(Held::new(Shared::new(()), Rc::new(|_: &(), _: &mut crate::Ui<()>| Node::new(rune::el().w(100.0).h(40.0))), Spot { name: "stage", screen: Screen { name: "stage".into(), x: 0.0, y: 0.0, width: 800.0, height: 600.0, scale: 1.0 } }, None, Body::Seated { motion: crate::motion::NONE, framed: false }, true), None, (800.0, 600.0), 1.0);
         let [x, y, ..] = s.rect("surface-frame").unwrap();
         s.lift(true);
         s.hold(x + 30.0, y + 10.0);

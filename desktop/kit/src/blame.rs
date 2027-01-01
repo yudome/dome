@@ -18,7 +18,7 @@ fn with<R>(f: impl FnOnce(&mut Book) -> R) -> Option<R> { BOOK.with(|b| b.borrow
 impl Mark {
     pub(crate) fn kind(self) -> &'static str { self.kind }
     pub(crate) fn line(self) -> String { format!("{}:{}", self.at.file(), self.at.line()) }
-    pub(crate) fn place(self) -> String { format!("{}:{}", self.at.file(), self.at.line()) + &format!(":{}", self.at.column()) }
+    pub(crate) fn place(self) -> String { format!("{}:{}:{}", self.at.file(), self.at.line(), self.at.column()) }
     #[track_caller]
     pub(crate) fn new(kind: &'static str) -> Option<Mark> {
         let mark = Mark { kind, at: Location::caller() };

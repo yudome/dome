@@ -1,4 +1,4 @@
-use crate::{Node, Screen, Seat, Size, Style, Surface, glide, space, scroll, surface::{Away, Body, FRAME, Keys, Stroke, Stirred, Moved, Turned, flaps, grip}, tip::{self, Tip}};
+use crate::{Node, Screen, Seat, Size, Style, Surface, glide, space, scroll, surface::{Away, Body, FRAME, Keys, Set, Stroke, Stirred, Moved, Turned, flaps, grip}, tip::{self, Tip}};
 use rune::{Cx, El, KeyEvent, Mods, Tx};
 use std::{cell::{RefCell, UnsafeCell}, rc::Rc};
 
@@ -61,24 +61,25 @@ impl<S> Shared<S> {
 
 pub(crate) type Change<S> = std::boxed::Box<dyn FnOnce(&mut S, &mut Act) + Send>;
 
-pub(crate) trait Hub<S> {
+pub(crate) trait Hub<S: 'static> {
     fn after(&self, from: &Spot, asks: Vec<Ask>, state: &Shared<S>, tx: &mut Tx) -> bool;
     fn gone(&self, spot: &Spot);
     fn is_open(&self, name: &str) -> bool;
+    fn set(&self) -> &Set<S>;
     fn front(&self, _: &S) -> Option<&'static str> { None }
     fn known(&self, _: &str) -> Option<Ask> { None }
-    fn names(&self) -> Vec<&'static str> { vec![] }
+    fn names(&self) -> Vec<&'static str> { self.set().names() }
     fn mounted(&self, _: &str) {}
-    fn stir(&self, _: &str) -> Option<Stirred<S>> { None }
+    fn stir(&self, name: &str) -> Option<Stirred<S>> { self.set().stir(name) }
     fn sweep(&self, _: f64) -> bool { false }
-    fn stays(&self, _: &str) -> bool { false }
-    fn keys(&self, _: &str) -> Option<Keys<S>> { None }
-    fn shift(&self, _: &str) -> Option<Turned<S>> { None }
-    fn lifted(&self, _: &str) -> Option<Turned<S>> { None }
+    fn stays(&self, name: &str) -> bool { self.set().stays(name) }
+    fn keys(&self, name: &str) -> Option<Keys<S>> { self.set().keys(name) }
+    fn shift(&self, name: &str) -> Option<Turned<S>> { self.set().shift(name) }
+    fn lifted(&self, name: &str) -> Option<Turned<S>> { self.set().lifted(name) }
     fn far(&self, _: &Spot, _: &S, _: Option<(f32, f32)>) -> Option<Away> { None }
-    fn through(&self, _: &str, _: &S) -> bool { false }
-    fn seat(&self, _: &str, _: &S) -> Seat { Seat::Middle }
-    fn moved(&self, _: &str) -> Option<Moved<S>> { None }
+    fn through(&self, name: &str, s: &S) -> bool { self.set().through(name, s) }
+    fn seat(&self, name: &str, s: &S) -> Seat { self.set().seat(name, s) }
+    fn moved(&self, name: &str) -> Option<Moved<S>> { self.set().moved(name) }
     fn inset(&self, _: &Spot, _: (f32, f32)) -> f32 { 0.0 }
     fn corner(&self, _: &Spot) -> Option<(f32, f32)> { None }
     fn tip(&self, _: &Spot, _: Option<(&Tip, Option<[f32; 4]>)>) -> bool { false }
@@ -103,6 +104,8 @@ pub(crate) struct Held<S: 'static> {
 }
 
 impl<S> Held<S> {
+    pub(crate) fn new(state: Shared<S>, view: View<S>, spot: Spot, hub: Option<Rc<dyn Hub<S>>>, body: Body, open: bool) -> Self { Self { state, view, spot, hub, body, open, gone_at: None, measured: false, typing: RefCell::default(), tip: None } }
+    fn target(&self) -> Option<&'static str> { let hub = self.hub.as_ref()?; if self.body == Body::Plain { hub.front(self.state.get()) } else { Some(self.spot.name) } }
     pub(crate) fn draw(held: &Self, cx: &mut Cx<Self>) -> El {
         crate::theme::set_scale(cx.env().scale);
         TYPING.with(|t| *t.borrow_mut() = Typing { was: std::mem::take(&mut held.typing.borrow_mut().now), ..Default::default() });
@@ -134,17 +137,17 @@ impl<S> Held<S> {
         true
     }
     pub(crate) fn held(&mut self, m: Mods, tx: &mut Tx) {
-        let name = if self.body == Body::Plain { self.hub.as_ref().and_then(|h| h.front(self.state.get())) } else { Some(self.spot.name) };
+        let name = self.target();
         if let Some(f) = name.and_then(|n| self.hub.as_ref()?.shift(n)) { self.run(tx, |s, act| f(s, m.shift, act)) }
         if grip::hold(m.logo) {
             let f = name.and_then(|n| self.hub.as_ref()?.lifted(n));
             self.run(tx, |s, act| if let Some(f) = f { f(s, m.logo, act) });
         }
     }
-    pub(crate) fn stirred(&mut self, tx: &mut Tx) { if let Some(f) = self.hub.as_ref().and_then(|h| h.stir(if self.body == Body::Plain { h.front(self.state.get())? } else { self.spot.name })) { self.run(tx, f) } }
+    pub(crate) fn stirred(&mut self, tx: &mut Tx) { if let Some(f) = self.target().and_then(|n| self.hub.as_ref()?.stir(n)) { self.run(tx, f) } }
     pub(crate) fn typed(&mut self, k: &KeyEvent, tx: &mut Tx) -> bool {
         let Some(hub) = &self.hub else { return false };
-        let name = if self.body == Body::Plain { hub.front(self.state.get()) } else { Some(self.spot.name) };
+        let name = self.target();
         if k.key == Key::Escape && !name.is_some_and(|n| hub.stays(n)) { return self.shut(tx) }
         let Some(f) = name.and_then(|n| hub.keys(n)) else { return false };
         self.run(tx, |s, act| f(s, &Stroke::of(k), act))
@@ -172,7 +175,7 @@ impl<S> Ui<'_, S> {
     }
     pub fn here(&self) -> bool { self.1.open }
     pub fn room(&self, text: &str, style: Style, most: f32) -> (f32, usize) { crate::words::room(text, style, most) }
-    pub fn lines(&self, text: &str, style: Style, width: Size) -> usize { crate::words::lines(text, style, width) }
+    pub fn lines(&self, text: &str, style: Style, width: Size) -> usize { crate::words::room(text, style, width.px()).1 }
     pub fn is_open(&self, s: &impl Surface) -> bool { self.1.hub.as_ref().is_some_and(|h| h.is_open(s.id())) }
 }
 

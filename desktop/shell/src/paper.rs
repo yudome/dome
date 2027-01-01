@@ -91,7 +91,7 @@ mod tests {
 
     #[test]
     fn a_picture_on_the_desktop_draws_once() {
-        let mut s = kit::Stage::shell(crate::shell(), kit::Room::default(), 1.0);
+        let mut s = crate::stage(crate::shell());
         s.act(|s, act| {
             s.live.data.ink.papers = vec![picture("", false)];
             changed(s, act);
@@ -107,7 +107,7 @@ mod tests {
 
     #[test]
     fn a_fade_keeps_the_old_picture_until_the_new_one_has_landed() {
-        let mut s = kit::Stage::shell(crate::shell(), kit::Room::default(), 1.0);
+        let mut s = crate::stage(crate::shell());
         s.act(|s, act| {
             s.live.data.ink.papers = vec![picture("", true)];
             changed(s, act);

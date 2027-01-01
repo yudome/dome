@@ -33,14 +33,18 @@ fn join(path: PathBuf) -> (Client, source::Link) {
     (Client { live: Live::default(), news }, link)
 }
 
+fn paired(name: &str) -> (Client, source::Link, Peer) {
+    let path = at(name);
+    let door = UnixListener::bind(&path).unwrap();
+    let (client, link) = join(path);
+    (client, link, Peer::meet(&door))
+}
+
 const ASK: fn() -> Value = || json!({ "sync": true, "delta": true });
 
 #[test]
 fn full_updates_and_small_changes() {
-    let path = at("changes");
-    let door = UnixListener::bind(&path).unwrap();
-    let (mut c, _link) = join(path);
-    let mut p = Peer::meet(&door);
+    let (mut c, _link, mut p) = paired("changes");
     assert_eq!(p.hears(), ASK());
     p.says(json!({ "rev": 4, "ts": 1, "clock": { "time": "10:00", "unix": 5 }, "audio": { "volume": 0.25, "kind": "headphones", "nodes": [{ "fullName": "Desk", "id": 9 }] }, "unknown": {} }));
     c.next(); c.next();
@@ -61,10 +65,7 @@ fn full_updates_and_small_changes() {
 
 #[test]
 fn a_missed_change_asks_for_everything_once() {
-    let path = at("missed");
-    let door = UnixListener::bind(&path).unwrap();
-    let (mut c, _link) = join(path);
-    let mut p = Peer::meet(&door);
+    let (mut c, _link, mut p) = paired("missed");
     p.hears();
     p.says(json!({ "rev": 1, "note": "a" }));
     c.next(); c.next();
@@ -80,10 +81,7 @@ fn a_missed_change_asks_for_everything_once() {
 
 #[test]
 fn a_wrong_part_is_named_and_the_rest_still_arrives() {
-    let path = at("wrong");
-    let door = UnixListener::bind(&path).unwrap();
-    let (mut c, _link) = join(path);
-    let mut p = Peer::meet(&door);
+    let (mut c, _link, mut p) = paired("wrong");
     p.hears();
     p.says(json!({ "rev": 1, "audio": { "volume": "loud" } }));
     c.next();
@@ -98,10 +96,7 @@ fn a_wrong_part_is_named_and_the_rest_still_arrives() {
 
 #[test]
 fn commands_and_answers() {
-    let path = at("orders");
-    let door = UnixListener::bind(&path).unwrap();
-    let (_c, link) = join(path);
-    let mut p = Peer::meet(&door);
+    let (_c, link, mut p) = paired("orders");
     p.hears();
     link.command("audio", json!({ "volume": 0.5 }));
     assert_eq!(p.hears(), json!({ "cmd": { "audio": { "volume": 0.5 } } }));
@@ -167,10 +162,7 @@ fn fake_data_covers_every_type_and_answers() {
 
 #[test]
 fn a_message_named_like_a_part_sets_it() {
-    let path = at("named");
-    let server = UnixListener::bind(&path).unwrap();
-    let (mut client, _link) = join(path);
-    let mut daemon = Peer::meet(&server);
+    let (mut client, _link, mut daemon) = paired("named");
     daemon.hears();
     daemon.says(json!({ "t": "delta", "rev": 1, "longName": "a" }));
     daemon.says(json!({ "rev": 2, "longName": "b" }));

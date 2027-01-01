@@ -21,7 +21,7 @@ mod tests {
 
     #[test]
     fn a_plugin_puts_its_line_in_its_corner() {
-        let mut s = kit::Stage::shell(crate::shell(), kit::Room::default(), 1.0);
+        let mut s = crate::stage(crate::shell());
         s.act(|s, act| {
             s.live.data.agent_name = "Helper".into();
             s.live.data.plugins.shell = vec![Badge { id: "badge".into(), at: "bottom-left".into(), text: "{agent}".into() }];

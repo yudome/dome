@@ -1,4 +1,4 @@
-use crate::{Bar, Box, Color, Frame, Image, Layer, LockNews, Node, Part, Picture, Remote, Screen, Seat, Shader, Shell, Text, Ui, act::{Ask, Change, Held, Hub, Shared, Spot, typed}, color, effect, place::{self, Mark, Rect}, press::mark, reload, size, space, surface::{Away, Body, FRAME, Keys, Moved, Set, Spare, Stirred, Turned, flaps, spare}, text, theme, tip};
+use crate::{Bar, Box, Color, Frame, Image, Layer, LockNews, Node, Part, Picture, Remote, Screen, Seat, Shader, Shell, Text, Ui, act::{Ask, Change, Held, Hub, Shared, Spot, typed}, color, effect, place::{self, Mark, Rect}, press::mark, reload, size, space, surface::{Away, Body, FRAME, Set, Spare, flaps, spare}, text, theme, tip};
 use rune::{AppHandle, AppSpec, El, Tx};
 use crate::part::el;
 use std::{cell::{Cell, RefCell}, rc::Rc, sync::{Arc, Mutex, OnceLock}, time::Duration};
@@ -49,7 +49,7 @@ pub(crate) fn build<S: 'static>(shell: Shell<S>, room: Room, scale: f32, live: b
     let shown = shell.set.overlays.iter().filter(|o| o.from_start).map(|o| Shown { name: o.name, open: false, gone_at: None }).collect();
     let sim = Rc::new(Sim { set: shell.set, room, shown: RefCell::new(shown), locked: Cell::new(false), turned: RefCell::default() });
     let view = sim.clone();
-    let held = Held { state: Shared::new(state), view: Rc::new(move |s, ui| view.draw(s, ui)), spot: Spot { name: NAME, screen }, hub: Some(sim), body: Body::Plain, open: true, gone_at: None, measured: false, typing: RefCell::default(), tip: None };
+    let held = Held::new(Shared::new(state), Rc::new(move |s, ui| view.draw(s, ui)), Spot { name: NAME, screen }, Some(sim), Body::Plain, true);
     (held, post)
 }
 
@@ -121,7 +121,7 @@ impl<S: 'static> Sim<S> {
         let here = ui.1;
         let scale = ui.0.env().scale;
         let screen = Screen { name: NAME.into(), x: 0.0, y: 0.0, width: w, height: h, scale };
-        let local = Held { state: here.state.clone(), view: here.view.clone(), spot: Spot { name: NAME, screen: screen.clone() }, hub: here.hub.clone(), body: Body::Plain, open: true, gone_at: None, measured: false, typing: RefCell::default(), tip: None };
+        let local = Held::new(here.state.clone(), here.view.clone(), Spot { name: NAME, screen: screen.clone() }, here.hub.clone(), Body::Plain, true);
         let ui = &mut Ui(&mut *ui.0, &local);
         self.set.turn(s);
         let whole = Rect { x: 0.0, y: 0.0, w, h };
@@ -195,6 +195,7 @@ fn windows<S: 'static>(free: Rect) -> Vec<El> {
 }
 
 impl<S: 'static> Hub<S> for Sim<S> {
+    fn set(&self) -> &Set<S> { &self.set }
     fn after(&self, from: &Spot, asks: Vec<Ask>, state: &Shared<S>, tx: &mut Tx) -> bool {
         let mut back = false;
         for ask in asks {
@@ -221,14 +222,6 @@ impl<S: 'static> Hub<S> for Sim<S> {
         back
     }
     fn gone(&self, _: &Spot) {}
-    fn stays(&self, name: &str) -> bool { self.set.stays(name) }
-    fn stir(&self, name: &str) -> Option<Stirred<S>> { self.set.stir(name) }
-    fn keys(&self, name: &str) -> Option<Keys<S>> { self.set.keys(name) }
-    fn shift(&self, name: &str) -> Option<Turned<S>> { self.set.shift(name) }
-    fn lifted(&self, name: &str) -> Option<Turned<S>> { self.set.lifted(name) }
-    fn through(&self, name: &str, s: &S) -> bool { self.set.through(name, s) }
-    fn seat(&self, name: &str, s: &S) -> Seat { self.set.seat(name, s) }
-    fn moved(&self, name: &str) -> Option<Moved<S>> { self.set.moved(name) }
     fn is_open(&self, name: &str) -> bool { self.shown.borrow().iter().any(|s| s.name == name && s.gone_at.is_none()) }
     fn front(&self, state: &S) -> Option<&'static str> {
         if self.locked.get() { return self.set.lock.map(|l| l.name) }
@@ -237,7 +230,6 @@ impl<S: 'static> Hub<S> for Sim<S> {
     fn known(&self, name: &str) -> Option<Ask> {
         self.set.known(name).map(|a| if let Ask::Toggle(n) = a { Ask::Open(n) } else { a })
     }
-    fn names(&self) -> Vec<&'static str> { self.set.names() }
     fn mounted(&self, name: &str) { if let Some(s) = self.shown.borrow_mut().iter_mut().find(|s| s.name == name && s.gone_at.is_none()) { s.open = true } }
     fn sweep(&self, clock: f64) -> bool {
         let mut shown = self.shown.borrow_mut();

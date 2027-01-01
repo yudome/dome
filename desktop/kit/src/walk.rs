@@ -79,7 +79,7 @@ impl<S> Walk<S> {
 
 impl<S> From<Walk<S>> for Node<S> {
     fn from(w: Walk<S>) -> Self {
-        let stride = glide::kept(&format!("{} walk", w.slot.place()), Stride::new);
+        let stride = glide::track(format!("{} walk", w.slot.place()), Stride::new);
         {
             let mut s = stride.step.borrow_mut();
             (s.to, s.curve) = (w.to, Some(w.motion.plays()));
@@ -89,7 +89,6 @@ impl<S> From<Walk<S>> for Node<S> {
             }
             if let Some((most, _, _, calm)) = w.trail { (s.most, s.calm) = (most, f64::from(calm.spring().duration)) }
         }
-        glide::drawn(stride.clone());
         let line = w.trail.map(|(_, line, color, _)| {
             let shader = ElementShader::new(effect::TRAIL.spec()).pending(ShaderPending::Hidden).uniform_vec4(color.seen()).uniform_vec4([line.px(), 0.0, 0.0, 0.0]).live_vec4(&stride.count);
             el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).fill(rune::Color::WHITE).shader(stride.line.iter().fold(shader, ElementShader::live_vec4))

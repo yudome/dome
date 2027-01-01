@@ -453,15 +453,12 @@ const SCREEN: &str = "\u{f108}";
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kit::{Room, Stage};
+    use kit::Stage;
 
     const LONG: Duration = Duration::from_secs(5);
 
     fn stage(shell: kit::Shell<Dome>) -> Stage<Dome> {
-        source::pretend();
-        source::still();
-        let mut s = Stage::shell(shell, Room::default(), 1.0);
-        assert!(s.wait(LONG, |s| s.live.data.settings.lock_card_width > 0.0));
+        let mut s = crate::ready(shell, |s| s.live.data.settings.lock_card_width > 0.0);
         at(&mut s, "09", "41");
         s
     }

@@ -136,7 +136,7 @@ mod tests {
 
     #[test]
     fn a_still_grid_draws_nothing() {
-        let mut s = kit::Stage::shell(crate::shell(), kit::Room::default(), 1.0);
+        let mut s = crate::stage(crate::shell());
         s.act(|s, act| {
             let sheet = Sheet::new(0).unwrap();
             let cells = Cells::new(sheet.letters);

@@ -89,7 +89,7 @@ source::data! {
     pub struct Strip { color: String, width: f32 }
     pub struct Shade { enabled: bool, range: f32, color: String, offset_y: f32, alpha: f32 }
     pub struct Awake { mode: String }
-    pub struct Battery { present: bool, pct: f32, charging: bool, state: String, watts: f32 }
+    pub struct Battery { present: bool, pct: f32, state: String, watts: f32 }
     pub struct Network { kind: String, connected: bool, bars: u8, has_wifi: bool, radio: Option<bool>, down_text: String, up_text: String, graph: Waves, details: Vec<Detail>, dns: String, dns_pending: bool, dns_error: String, wifi_known: Vec<Wifi>, wifi_other: Vec<Wifi>, ethernet: Option<Adapter>, wifi_adapter: Option<Adapter>, wifi_bars: u8, wifi_pending: String, wifi_error: String, wifi_ask: String, speed: Speed }
     pub struct Waves { up: Vec<u8>, down: Vec<u8> }
     pub struct Detail { label: String, text: String }
@@ -136,7 +136,7 @@ impl Data {
     pub fn volume(&self) -> Option<&Sound> { self.audio.nodes.iter().find(|n| n.id == self.audio.sink) }
     pub fn window(&self) -> Option<&str> { self.windows.list.iter().find(|w| w.focus == 0).map(|w| w.address.as_str()) }
     pub fn battery(&self) -> Option<Battery> {
-        let demo = || self.settings.power_demo.then(|| Battery { present: true, pct: 72.0, charging: false, state: "Discharging".into(), watts: 14.5 });
+        let demo = || self.settings.power_demo.then(|| Battery { present: true, pct: 72.0, state: "Discharging".into(), watts: 14.5 });
         self.system.battery.clone().filter(|b| b.present).or_else(demo)
     }
 }

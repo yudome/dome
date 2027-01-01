@@ -172,17 +172,29 @@ fn main() {
 }
 
 #[cfg(test)]
+pub(crate) fn stage(app: Shell<Dome>) -> kit::Stage<Dome> { kit::Stage::shell(app, kit::Room::default(), 1.0) }
+
+#[cfg(test)]
+pub(crate) fn ready(app: Shell<Dome>, ok: impl Fn(&Dome) -> bool) -> kit::Stage<Dome> {
+    source::pretend();
+    source::still();
+    let mut made = stage(app);
+    assert!(made.wait(Duration::from_secs(5), ok));
+    made
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn the_settings_make_a_whole_theme() {
-        kit::Stage::shell(shell(), kit::Room::default(), 1.0).act(|s, act| act.dress(&look::theme(&data::sample())).map(|()| s.tray.open = true).expect("the theme is whole"));
+        stage(shell()).act(|s, act| act.dress(&look::theme(&data::sample())).map(|()| s.tray.open = true).expect("the theme is whole"));
     }
 
     #[test]
     fn a_right_click_on_a_tray_icon_opens_its_menu() {
-        let mut stage = kit::Stage::shell(shell(), kit::Room::default(), 1.0);
+        let mut stage = stage(shell());
         stage.act(|s, act| {
             data::SESSION.iter().for_each(|part| source::Parts::copy(&mut s.live.data, part, &data::session_data()));
             s.live.data.settings = data::sample().settings;
@@ -204,7 +216,7 @@ mod tests {
         let all = data::whole();
         let names: Vec<String> = all["settings"].as_object().unwrap().keys().cloned().collect();
         let (tell, told) = std::sync::mpsc::channel();
-        kit::Stage::shell(shell(), kit::Room::default(), 1.0).act(move |_, act| for name in names {
+        stage(shell()).act(move |_, act| for name in names {
             let mut less = all.clone();
             less["settings"].as_object_mut().unwrap().remove(&name);
             if let Err(why) = act.dress(&look::theme(&data::read(&less))) { tell.send(format!("{name}: {why}")).unwrap() }

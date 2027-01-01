@@ -83,11 +83,7 @@ impl<'a> Fields<'a> {
         Ok(Fields { at, table })
     }
     fn number(&self, key: &str, or: Option<f32>) -> Result<f32, String> {
-        match (self.table.get(key), or) {
-            (Some(v), _) => number(&format!("{}.{key}", self.at), v),
-            (None, Some(n)) => Ok(n),
-            (None, None) => Err(format!("{} needs `{key}`", self.at)),
-        }
+        match self.table.get(key) { Some(v) => number(&format!("{}.{key}", self.at), v), None => or.ok_or_else(|| format!("{} needs `{key}`", self.at)) }
     }
     fn length(&self, key: &str, or: Option<f32>) -> Result<f32, String> {
         self.number(key, or).and_then(|n| if n >= 0.0 { Ok(n) } else { Err(format!("{}.{key} must not be negative", self.at)) })
