@@ -50,39 +50,3 @@ int yudae_xdg_set_default(const char *type, const char *id) {
 	g_object_unref(app);
 	return done ? 0 : -1;
 }
-
-int yudae_mime_guess(const char *name, const unsigned char *data, size_t len, char *out, size_t out_len) {
-	gboolean uncertain = FALSE;
-	gchar *type = g_content_type_guess(name, data, len, &uncertain);
-	if (type == NULL) return -1;
-	int written = snprintf(out, out_len, "%s", type);
-	g_free(type);
-	if (written < 0 || (size_t)written >= out_len) return -1;
-	return uncertain ? 1 : 0;
-}
-
-int yudae_mime_icons(const char *type, char *out, size_t out_len) {
-	GIcon *icon = g_content_type_get_icon(type);
-	if (icon == NULL) return -1;
-	size_t at = 0;
-	out[0] = '\0';
-	if (G_IS_THEMED_ICON(icon)) {
-		const gchar *const *names = g_themed_icon_get_names(G_THEMED_ICON(icon));
-		for (size_t i = 0; names != NULL && names[i] != NULL; i++) {
-			size_t n = strlen(names[i]);
-			if (n > 9 && strcmp(names[i] + n - 9, "-symbolic") == 0) continue;
-			int written = snprintf(out + at, out_len - at, "%s\n", names[i]);
-			if (written < 0 || (size_t)written >= out_len - at) break;
-			at += (size_t)written;
-		}
-	} else {
-		gchar *text = g_icon_to_string(icon);
-		if (text != NULL) {
-			int written = snprintf(out, out_len, "%s\n", text);
-			if (written > 0 && (size_t)written < out_len) at = (size_t)written;
-		}
-		g_free(text);
-	}
-	g_object_unref(icon);
-	return (int)at;
-}

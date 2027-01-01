@@ -112,7 +112,7 @@ pub const Windows = struct {
 		const a = arena.allocator();
 		const client = try windowname.find(try hypr.clients(self.io, a), json.textAt(args, "window"));
 		const address = json.textAt(client, "address");
-		try hyprx.dispatch(self.io, a, "hl.dispatch(hl.dsp.window.close({{window = \"address:{s}\"}}))", .{address});
+		try hyprx.dispatch(self.io, a, "hl.dispatch(hl.dsp.window.close({{window = \"address:{s}\"}}))", .{address}, "dispatch closewindow address:{s}", .{address});
 		const closed = for (0..close_checks) |_| {
 			sleep.ms(open_step_ms);
 			_ = windowname.find(try hypr.clients(self.io, a), address) catch break true;
@@ -240,7 +240,7 @@ pub const Windows = struct {
 	}
 
 	fn dispatch(self: *Windows, address: []const u8, slot: i64, version: i64) void {
-		hyprx.dispatch(self.io, self.allocator, "require(\"binds.versions\").visit({d}, {d}); hl.dispatch(hl.dsp.focus({{window = \"address:{s}\"}}))", .{ slot, version, address }) catch return;
+		hyprx.dispatch(self.io, self.allocator, "require(\"binds.versions\").visit({d}, {d}); hl.dispatch(hl.dsp.focus({{window = \"address:{s}\"}}))", .{ slot, version, address }, "dispatch focuswindow address:{s}", .{address}) catch return;
 	}
 
 	fn focused(self: *Windows, address: []const u8) bool {

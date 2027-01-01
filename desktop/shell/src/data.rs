@@ -100,7 +100,7 @@ pub struct Settings {
     pub tray_menu_width: f32, pub tray_menu_separator: f32, pub launcher_icon_active: String, pub power_actions: Vec<Named>,
     pub power_cell_size: f32, pub power_icon_size: f32, pub power_highlight_size: f32, pub power_label_size: f32,
     pub launcher_padding: f32, pub windows_label_gap: f32, pub wallpaper_scrim: f32, pub wallpaper_scrim_ms: f32,
-    pub tailscale_wave_ms: f32, pub icon_cpu: String, pub icon_memory: String,
+    pub tailscale_wave_ms: f32, pub power_demo: bool, pub icon_cpu: String, pub icon_memory: String,
     pub icon_chevron: String, pub icon_bell: String, pub icon_github: String, pub icon_app: String,
     pub icon_awake: String, pub icon_power_plug: String, pub icon_volume_low: String, pub icon_volume_mid: String,
     pub icon_volume_high: String, pub icon_wifi1: String, pub icon_wifi2: String, pub icon_wifi3: String,
@@ -202,7 +202,10 @@ impl Data {
     pub fn settled(&self) -> bool { self.settings.icon_size > 0.0 }
     pub fn volume(&self) -> Option<&Sound> { self.audio.nodes.iter().find(|n| n.id == self.audio.sink) }
     pub fn window(&self) -> Option<&str> { self.windows.list.iter().find(|w| w.focus == 0).map(|w| w.address.as_str()) }
-    pub fn battery(&self) -> Option<Battery> { self.system.battery.clone().filter(|b| b.present) }
+    pub fn battery(&self) -> Option<Battery> {
+        let demo = || self.settings.power_demo.then(|| Battery { present: true, pct: 72.0, state: "Discharging".into(), watts: 14.5 });
+        self.system.battery.clone().filter(|b| b.present).or_else(demo)
+    }
 }
 
 fn complete(mut settings: source::Value) -> source::Value {

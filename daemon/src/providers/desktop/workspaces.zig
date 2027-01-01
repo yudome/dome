@@ -158,7 +158,7 @@ pub const Workspaces = struct {
 	}
 
 	fn focusThread(self: *Workspaces, id: i64) void {
-		hyprx.dispatch(self.io, self.allocator, "hl.dispatch(hl.dsp.focus({{ workspace = {d} }}))", .{id}) catch return;
+		hyprx.dispatch(self.io, self.allocator, "hl.dispatch(hl.dsp.focus({{ workspace = {d} }}))", .{id}, "dispatch workspace {d}", .{id}) catch return;
 	}
 
 	/// Focuses a workspace by its name, which may carry a slot version; any name hidden from the bar works too.
@@ -175,7 +175,8 @@ pub const Workspaces = struct {
 
 	fn showThread(self: *Workspaces, name: []u8) void {
 		defer self.allocator.free(name);
-		hyprx.dispatch(self.io, self.allocator, "hl.dispatch(hl.dsp.focus({{ workspace = \"{s}\" }}))", .{name}) catch return;
+		const prefix: []const u8 = if (std.fmt.parseInt(i64, name, 10)) |_| "" else |_| "name:";
+		hyprx.dispatch(self.io, self.allocator, "hl.dispatch(hl.dsp.focus({{ workspace = \"{s}\" }}))", .{name}, "dispatch workspace {s}{s}", .{ prefix, name }) catch return;
 	}
 
 	fn seed(self: *Workspaces) void {

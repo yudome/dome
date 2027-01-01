@@ -14,10 +14,18 @@
 
 #include <turbojpeg.h>
 #include <webp/decode.h>
-#include <png.h>
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libswscale/swscale.h>
+
+#define WUFFS_CONFIG__MODULES
+#define WUFFS_CONFIG__MODULE__BASE
+#define WUFFS_CONFIG__MODULE__ADLER32
+#define WUFFS_CONFIG__MODULE__CRC32
+#define WUFFS_CONFIG__MODULE__DEFLATE
+#define WUFFS_CONFIG__MODULE__ZLIB
+#define WUFFS_CONFIG__MODULE__PNG
+#include "wuffs-v0.4.c"
 
 #define MAX_DIM 16384
 
@@ -71,28 +79,41 @@ done:
 }
 
 static int decode_png(const uint8_t *data, size_t len, wr_image *out) {
-	png_image image = { .version = PNG_IMAGE_VERSION };
-	if (!png_image_begin_read_from_memory(&image, data, len)) return -1;
-	if (!sane(image.width, image.height)) {
-		png_image_free(&image);
-		return -1;
-	}
-	image.format = PNG_FORMAT_RGBA;
-	uint8_t *px = malloc(PNG_IMAGE_SIZE(image));
-	if (!px) {
-		png_image_free(&image);
-		return -1;
-	}
-	if (!png_image_finish_read(&image, NULL, px, 0, NULL)) {
-		free(px);
-		png_image_free(&image);
-		return -1;
-	}
+	wuffs_png__decoder *dec = malloc(sizeof__wuffs_png__decoder());
+	if (!dec) return -1;
+	int rc = -1;
+	uint8_t *work = NULL;
+	uint8_t *px = NULL;
+	wuffs_base__status st = wuffs_png__decoder__initialize(dec, sizeof__wuffs_png__decoder(), WUFFS_VERSION, WUFFS_INITIALIZE__LEAVE_INTERNAL_BUFFERS_UNINITIALIZED);
+	if (st.repr) goto done;
+	wuffs_png__decoder__set_quirk(dec, WUFFS_BASE__QUIRK_IGNORE_CHECKSUM, 1);
+	wuffs_base__io_buffer src = wuffs_base__ptr_u8__reader((uint8_t *)data, len, true);
+	wuffs_base__image_config ic;
+	st = wuffs_png__decoder__decode_image_config(dec, &ic, &src);
+	if (st.repr) goto done;
+	uint32_t w = wuffs_base__pixel_config__width(&ic.pixcfg);
+	uint32_t h = wuffs_base__pixel_config__height(&ic.pixcfg);
+	if (!sane((int)w, (int)h)) goto done;
+	wuffs_base__pixel_config__set(&ic.pixcfg, WUFFS_BASE__PIXEL_FORMAT__RGBA_NONPREMUL, WUFFS_BASE__PIXEL_SUBSAMPLING__NONE, w, h);
+	uint64_t wlen = wuffs_png__decoder__workbuf_len(dec).max_incl;
+	work = malloc(wlen ? wlen : 1);
+	px = malloc((size_t)w * h * 4);
+	if (!work || !px) goto done;
+	wuffs_base__pixel_buffer pb;
+	st = wuffs_base__pixel_buffer__set_from_slice(&pb, &ic.pixcfg, wuffs_base__make_slice_u8(px, (size_t)w * h * 4));
+	if (st.repr) goto done;
+	st = wuffs_png__decoder__decode_frame(dec, &pb, &src, WUFFS_BASE__PIXEL_BLEND__SRC, wuffs_base__make_slice_u8(work, wlen), NULL);
+	if (st.repr) goto done;
 	out->px = px;
-	out->w = (int)image.width;
-	out->h = (int)image.height;
-	png_image_free(&image);
-	return 0;
+	out->w = (int)w;
+	out->h = (int)h;
+	px = NULL;
+	rc = 0;
+done:
+	free(px);
+	free(work);
+	free(dec);
+	return rc;
 }
 
 static int decode_webp(const uint8_t *data, size_t len, wr_image *out) {
