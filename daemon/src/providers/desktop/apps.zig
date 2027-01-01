@@ -61,10 +61,10 @@ pub const Apps = struct {
 	io: Io,
 	hub: *Hub,
 	mutex: std.Io.Mutex = .init,
-	scratch: std.heap.ArenaAllocator,
+	cache: json.Cache = .{},
 	entries: std.ArrayListUnmanaged(Entry) = .empty,
 	changed_ctx: ?*anyopaque = null,
-	changed: ?*const fn (*anyopaque) void = null,
+	changed: ?*const fn (*anyopaque, bool) void = null,
 	launch: ?Launch = null,
 	windows: ?*windowsmod.Windows = null,
 	files: ?*filesmod.Files = null,
@@ -76,7 +76,6 @@ pub const Apps = struct {
 			.allocator = allocator,
 			.io = io,
 			.hub = hub,
-			.scratch = std.heap.ArenaAllocator.init(allocator),
 		};
 
 		return self;
@@ -306,6 +305,7 @@ pub const Apps = struct {
 		const changed = !std.mem.eql(u8, self.@"error", copy);
 		if (self.@"error".len > 0) self.allocator.free(self.@"error");
 		self.@"error" = copy;
+		if (changed) self.cache.clear(self.allocator);
 		self.mutex.unlock(self.io);
 
 		if (changed) self.hub.publish();
@@ -326,18 +326,18 @@ pub const Apps = struct {
 		thread.detach();
 	}
 
-	pub fn onChange(self: *Apps, ctx: *anyopaque, callback: *const fn (*anyopaque) void) void {
+	pub fn onChange(self: *Apps, ctx: *anyopaque, callback: *const fn (*anyopaque, bool) void) void {
 		self.changed_ctx = ctx;
 		self.changed = callback;
 	}
 
 	fn loop(self: *Apps) void {
-		self.scan();
+		self.scan(false);
 
 		var watcher = inotify.Watcher.init() catch {
 			while (true) {
 				sleep.ms(60_000);
-				self.scan();
+				self.scan(true);
 			}
 		};
 
@@ -354,10 +354,8 @@ pub const Apps = struct {
 				}
 			} else if (self.watchDirs(&watcher) == watched) continue;
 
-			self.scan();
+			self.scan(true);
 			watched = self.watchDirs(&watcher);
-
-			if (self.changed) |callback| callback(self.changed_ctx.?);
 		}
 	}
 
@@ -377,7 +375,7 @@ pub const Apps = struct {
 		return count;
 	}
 
-	fn scan(self: *Apps) void {
+	fn scan(self: *Apps, rescan: bool) void {
 		var found: std.ArrayListUnmanaged(Entry) = .empty;
 
 		var arena = std.heap.ArenaAllocator.init(self.allocator);
@@ -393,9 +391,11 @@ pub const Apps = struct {
 		for (self.entries.items) |entry| self.freeEntry(entry);
 		self.entries.deinit(self.allocator);
 		self.entries = found;
+		self.cache.clear(self.allocator);
 		self.mutex.unlock(self.io);
 
 		self.hub.publish();
+		if (self.changed) |callback| callback(self.changed_ctx.?, rescan);
 	}
 
 	fn freeEntry(self: *Apps, entry: Entry) void {
@@ -462,8 +462,10 @@ pub const Apps = struct {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
 
-		_ = self.scratch.reset(.retain_capacity);
+		try self.cache.render(self, writer, encode);
+	}
 
+	fn encode(self: *Apps, writer: *Writer) !void {
 		try writer.writeAll("{\"entries\":{");
 		for (self.entries.items, 0..) |entry, i| {
 			if (i > 0) try writer.writeAll(",");
@@ -640,7 +642,7 @@ test "the desktop scan walks nested dirs, skips hidden entries and stops at the 
 	defer {
 		for (self.entries.items) |entry| self.freeEntry(entry);
 		self.entries.deinit(std.testing.allocator);
-		self.scratch.deinit();
+		self.cache.clear(self.allocator);
 		std.testing.allocator.destroy(self);
 	}
 
@@ -709,7 +711,7 @@ test "the apps open command matches exact, fuzzy and ambiguous and reports no ma
 		for (self.entries.items) |entry| self.freeEntry(entry);
 		self.entries.deinit(allocator);
 		if (self.@"error".len > 0) allocator.free(self.@"error");
-		self.scratch.deinit();
+		self.cache.clear(self.allocator);
 		allocator.destroy(self);
 	}
 	try hub.add(self.provider());

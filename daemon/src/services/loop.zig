@@ -64,6 +64,7 @@ pub const Loop = struct {
 		while (!self.stopped.load(.acquire)) {
 			_ = watcher.next() catch continue;
 			self.nap(self.interval_ms);
+			while (watcher.pending()) _ = watcher.next() catch break;
 			step(ctx);
 		}
 	}
@@ -281,4 +282,21 @@ test "backoff doubles from the interval up to the cap" {
 	try std.testing.expectEqual(@as(u64, 8000), backoff(1000, 8000, 5000));
 	try std.testing.expectEqual(@as(u64, 8000), backoff(1000, 8000, 8000));
 	try std.testing.expectEqual(@as(u64, 1000), backoff(1000, 0, 4000));
+}
+
+test "one reload consumes a burst of directory events" {
+	const io = std.testing.io;
+	var tmp = std.testing.tmpDir(.{});
+	defer tmp.cleanup();
+	const path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
+	defer std.testing.allocator.free(path);
+	var watcher = try watch.Watcher.init();
+	defer watcher.close();
+	try watcher.add(path);
+	try tmp.dir.writeFile(io, .{ .sub_path = "a", .data = "1" });
+	try tmp.dir.writeFile(io, .{ .sub_path = "b", .data = "2" });
+
+	var runner: Loop = .{ .interval_ms = 1 };
+	runner.runWatch(Loop, &runner, Loop.stop, &watcher);
+	try std.testing.expect(!watcher.pending());
 }

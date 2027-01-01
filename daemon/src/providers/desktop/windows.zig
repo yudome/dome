@@ -7,7 +7,6 @@ const hypr = @import("../../lib/desktop/hypr.zig");
 const windowname = @import("../../lib/desktop/windowname.zig");
 const proc = @import("../../lib/sys/proc.zig");
 const paths = @import("../../lib/sys/paths.zig");
-const looper = @import("../../services/loop.zig");
 const sleep = @import("../../lib/sys/sleep.zig");
 const exec = @import("../../lib/sys/exec.zig");
 const launching = @import("../../services/launch.zig");
@@ -136,28 +135,6 @@ pub const Windows = struct {
 		if (launch_id.len > 0) self.launch(launch_id);
 	}
 
-
-	pub fn start(self: *Windows) !void {
-		self.refresh();
-
-		const thread = try std.Thread.spawn(.{}, loop, .{self});
-		thread.detach();
-	}
-
-	fn loop(self: *Windows) void {
-		var runner = looper.Loop{ .interval_ms = 1000, .first_ms = 1000 };
-		runner.run(Windows, self, tick);
-	}
-
-	fn tick(self: *Windows) looper.Next {
-		if (self.watched()) self.refresh();
-		return .ok;
-	}
-
-	fn watched(self: *Windows) bool {
-		const server = self.hub.ipc orelse return false;
-		return server.clients.items.len > 0;
-	}
 
 	pub fn refresh(self: *Windows) void {
 		const body = hypr.request(self.io, self.allocator, "j/clients") catch return;

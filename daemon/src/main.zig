@@ -95,10 +95,18 @@ const Context = struct {
 	vms: *vms.Vms,
 	lockscreen: *lockscreen.Lockscreen,
 	windows: *windows.Windows,
+	screen: *screen.Screen,
 	actions: *actions.Actions = undefined,
 	boot: u64,
 	socket_path: []const u8,
 };
+
+fn desktopChanged(ctx: *anyopaque, pending: workspaces.Changes) void {
+	const context: *Context = @ptrCast(@alignCast(ctx));
+	if (pending.windows) context.windows.refresh();
+	if (pending.monitors) context.screen.refreshMonitors();
+	if (pending.style) context.screen.refreshStyle();
+}
 
 fn dismissThunk(ctx: *anyopaque, id: []const u8) void {
 	const context: *Context = @ptrCast(@alignCast(ctx));
@@ -755,6 +763,7 @@ fn run(io: std.Io) !void {
 		.vms = vms_provider,
 		.lockscreen = lockscreen_provider,
 		.windows = windows_provider,
+		.screen = screen_provider,
 		.boot = @intCast(fmt.nowMs(io)),
 		.socket_path = socket_path,
 	};
@@ -833,12 +842,11 @@ fn run(io: std.Io) !void {
 	try github_provider.start();
 	try tailscale_provider.start();
 	try tray_provider.start();
-	try workspaces_provider.start();
+	try workspaces_provider.start(.{ .ctx = context, .run = desktopChanged });
 	try notify_provider.start();
 	try plugins_provider.start();
 	try weather_provider.start();
 	try apps_provider.start();
-	try screen_provider.start();
 	try screenshot_provider.start();
 	try settings_provider.start();
 	try config_settings.start();
@@ -874,7 +882,6 @@ fn run(io: std.Io) !void {
 	try icons_provider.start();
 	try media_provider.start();
 	try subscriptions_provider.start();
-	try windows_provider.start();
 	try remote_provider.start();
 
 	hub.publish();

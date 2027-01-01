@@ -20,7 +20,7 @@ pub const Config = struct {
 	io: Io,
 	hub: *Hub,
 	mutex: std.Io.Mutex = .init,
-	state: configmod.Config,
+	body: []u8 = &.{},
 	changed: ?settings.Hook = null,
 
 	pub fn create(allocator: Allocator, io: Io, hub: *Hub) !*Config {
@@ -29,7 +29,6 @@ pub const Config = struct {
 			.allocator = allocator,
 			.io = io,
 			.hub = hub,
-			.state = try configmod.Config.parse(allocator, ""),
 		};
 
 		return self;
@@ -106,44 +105,47 @@ pub const Config = struct {
 			self.allocator.free(theme);
 		}
 
-		const next = configmod.Config.parse(self.allocator, combined.items) catch return;
-
-		self.mutex.lockUncancelable(self.io);
-		const previous = self.state;
-		self.state = next;
-		self.mutex.unlock(self.io);
-
-		previous.deinit();
+		if (!(self.update(combined.items) catch return)) return;
 		self.writeCache();
-
 		self.hub.publish();
 		if (self.changed) |hook| hook.run(hook.ctx);
 		settings.notify();
 	}
 
-	fn writeCache(self: *Config) void {
+	fn update(self: *Config, source: []const u8) !bool {
+		const next = try configmod.Config.parse(self.allocator, source);
+		defer next.deinit();
 		var out: Writer.Allocating = .init(self.allocator);
 		defer out.deinit();
+		try next.render(&out.writer);
 
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
+		if (std.mem.eql(u8, self.body, out.written())) return false;
+		const previous = self.body;
+		self.body = try out.toOwnedSlice();
+		self.allocator.free(previous);
+		return true;
+	}
 
-		self.state.render(&out.writer) catch return;
+	fn writeCache(self: *Config) void {
+		self.mutex.lockUncancelable(self.io);
+		defer self.mutex.unlock(self.io);
 
 		const cache = self.cachePath(self.allocator);
 		defer self.allocator.free(cache);
-		_ = writeIfChanged(self.io, self.allocator, cache, out.written());
+		_ = writeIfChanged(self.io, self.allocator, cache, self.body);
 
 		const profile = std.fmt.allocPrint(self.allocator, "{s}/settings.json", .{paths.profileDir(self.io, self.allocator)}) catch return;
 		defer self.allocator.free(profile);
-		_ = writeIfChanged(self.io, self.allocator, profile, out.written());
+		_ = writeIfChanged(self.io, self.allocator, profile, self.body);
 	}
 
 	pub fn render(self: *Config, writer: *Writer) !void {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
 
-		try self.state.render(writer);
+		try writer.writeAll(if (self.body.len == 0) "{}" else self.body);
 	}
 
 	pub fn call(self: *Config, method: []const u8, args: json.Value, alloc: Allocator) ![]u8 {
@@ -414,18 +416,18 @@ test "a broken edit keeps the config it already had" {
 
 	const self = try Config.create(std.testing.allocator, hub.io, &hub);
 	defer {
-		self.state.deinit();
+		self.allocator.free(self.body);
 		std.testing.allocator.destroy(self);
 	}
 
-	const good = try configmod.Config.parse(std.testing.allocator, "[colors]\nsurface = \"#101010\"\n");
-	self.state.deinit();
-	self.state = good;
-
-	const broken = configmod.Config.parse(std.testing.allocator, "surface = ");
-	try std.testing.expectError(error.InvalidToml, broken);
-
-	try std.testing.expectEqualStrings("#101010", self.state.color("surface").?);
+	const good = "[colors]\nsurface = \"#101010\"\n";
+	try std.testing.expect(try self.update(good));
+	try std.testing.expect(!try self.update(good));
+	try std.testing.expectError(error.InvalidToml, self.update("surface = "));
+	var out: Writer.Allocating = .init(self.allocator);
+	defer out.deinit();
+	try self.render(&out.writer);
+	try std.testing.expectEqualStrings("{\"surface\":\"#101010\"}", out.written());
 }
 
 const Line = struct {

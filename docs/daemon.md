@@ -9,6 +9,8 @@ providers -> hub.snapshot() -> unix socket -> desktop/source -> the shell
 ```
 
 - Each provider renders one key of the snapshot.
+- Apps and icons reuse their encoded JSON until the underlying data changes. Settings encode once per reload and skip notifications when the result is identical.
+- One Hyprland event stream refreshes workspaces, windows and screen state in 40 ms batches. Agent activity watches transcript directories and checks for stale sessions at their deadlines. Both reconcile every 30 seconds to recover from missed events.
 - `hub.publish()` coalesces a burst of events into one render (16ms gap) and drops a render identical to the last one.
 - The IPC server sends the full snapshot to every client, one JSON object per line, unless the client asked for deltas.
 - Deltas: `{"sync":true,"delta":true}` answers with the last published body, then every publish sends `{"rev":R,"ts":T,"t":"delta","base":B,...}` carrying only the providers whose render changed since revision `B`. A client whose revision is not `B` sends the same sync again. `desktop/source` keeps one value per provider, so a delta only touches what changed. The shell used to parse the full ~150KB snapshot several times a second; a delta is usually 1-10KB.

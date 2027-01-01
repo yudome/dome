@@ -25,7 +25,7 @@ pub const Icons = struct {
 	io: Io,
 	hub: *Hub,
 	mutex: std.Io.Mutex = .init,
-	scratch: std.heap.ArenaAllocator,
+	cache: json.Cache = .{},
 	resolver: *iconsmod.Icons,
 	asked: std.StringHashMapUnmanaged([]u8) = .empty,
 	names: std.StringHashMapUnmanaged([]u8) = .empty,
@@ -39,7 +39,6 @@ pub const Icons = struct {
 			.allocator = allocator,
 			.io = io,
 			.hub = hub,
-			.scratch = std.heap.ArenaAllocator.init(allocator),
 			.resolver = resolver,
 		};
 
@@ -73,9 +72,7 @@ pub const Icons = struct {
 	}
 
 	pub fn start(self: *Icons) !void {
-		self.resolver.scan();
-		_ = self.readTheme();
-		self.warm(true);
+		if (self.readTheme()) self.hub.publish();
 
 		const thread = try std.Thread.spawn(.{}, loop, .{self});
 		thread.detach();
@@ -100,6 +97,7 @@ pub const Icons = struct {
 		if (theme.len > self.theme_buf.len or std.mem.eql(u8, theme, self.theme_buf[0..self.theme_len])) return false;
 		@memcpy(self.theme_buf[0..theme.len], theme);
 		self.theme_len = theme.len;
+		self.cache.clear(self.allocator);
 		return true;
 	}
 
@@ -116,16 +114,17 @@ pub const Icons = struct {
 		return watcher;
 	}
 
-	fn appsChanged(ctx: *anyopaque) void {
+	fn appsChanged(ctx: *anyopaque, rescan: bool) void {
 		const self: *Icons = @ptrCast(@alignCast(ctx));
 
-		self.resolver.scan();
-		self.warm(true);
+		if (rescan) self.resolver.scan();
+		self.warm();
+		if (!rescan) return;
 
 		sleep.ms(3000);
 
 		self.resolver.scan();
-		self.warm(true);
+		self.warm();
 	}
 
 	fn loop(self: *Icons) void {
@@ -149,7 +148,7 @@ pub const Icons = struct {
 			}
 			if (fmt.nowMs(self.io) >= next_scan) {
 				self.resolver.scan();
-				self.warm(true);
+				self.warm();
 				next_scan = fmt.nowMs(self.io) + rescan_ms;
 			}
 		}
@@ -246,12 +245,13 @@ pub const Icons = struct {
 			}
 		}
 
+		if (changed) self.cache.clear(self.allocator);
 		self.mutex.unlock(self.io);
 
 		return changed;
 	}
 
-	fn warm(self: *Icons, publish: bool) void {
+	fn warm(self: *Icons) void {
 		const apps = self.apps orelse return;
 
 		self.resolver.ensure();
@@ -278,7 +278,7 @@ pub const Icons = struct {
 
 		apps.view(ctx, @TypeOf(ctx).run);
 
-		if (self.merge(&pending) and publish) self.hub.publish();
+		if (self.merge(&pending)) self.hub.publish();
 	}
 
 	pub fn want(self: *Icons, name: []const u8) void {
@@ -339,6 +339,7 @@ pub const Icons = struct {
 			const copy = self.allocator.dupe(u8, icon) catch return;
 			self.allocator.free(value.*);
 			value.* = copy;
+			self.cache.clear(self.allocator);
 			return;
 		}
 
@@ -347,6 +348,7 @@ pub const Icons = struct {
 			self.allocator.free(key_copy);
 			return;
 		};
+		self.cache.clear(self.allocator);
 		self.names.put(self.allocator, key_copy, value_copy) catch {
 			self.allocator.free(key_copy);
 			self.allocator.free(value_copy);
@@ -384,20 +386,20 @@ pub const Icons = struct {
 			changed = true;
 		}
 
+		if (changed) self.cache.clear(self.allocator);
 		self.mutex.unlock(self.io);
 
 		if (changed) self.hub.publish();
 	}
 
 	pub fn render(self: *Icons, writer: *Writer) !void {
-		self.warm(false);
-
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
 
-		_ = self.scratch.reset(.retain_capacity);
-		const arena = self.scratch.allocator();
+		try self.cache.render(self, writer, encode);
+	}
 
+	fn encode(self: *Icons, writer: *Writer) !void {
 		try writer.writeAll("{\"map\":{");
 
 		var it = self.asked.iterator();
@@ -429,8 +431,6 @@ pub const Icons = struct {
 		}
 
 		try writer.writeAll("}}");
-
-		_ = arena;
 	}
 };
 
@@ -505,7 +505,7 @@ test "every app entry is resolved before the map is ever asked" {
 			allocator.free(entry.value_ptr.*);
 		}
 		self.names.deinit(allocator);
-		self.scratch.deinit();
+		self.cache.clear(self.allocator);
 		allocator.destroy(self);
 	}
 
@@ -534,6 +534,16 @@ test "every app entry is resolved before the map is ever asked" {
 	try std.testing.expectEqualStrings("top", self.names.get("top").?);
 	try std.testing.expectEqualStrings("top", self.names.get("Top").?);
 	try std.testing.expect(self.names.get("missing") == null);
+
+	var out: Writer.Allocating = .init(allocator);
+	defer out.deinit();
+	try self.render(&out.writer);
+	try std.testing.expect(self.cache.body.len > 0);
+	self.remember("alias", "other-icon");
+	try std.testing.expectEqual(0, self.cache.body.len);
+	out.writer.end = 0;
+	try self.render(&out.writer);
+	try std.testing.expect(std.mem.find(u8, out.written(), "\"alias\":\"other-icon\"") != null);
 
 	var again: std.ArrayListUnmanaged(Pending) = .empty;
 	defer again.deinit(allocator);

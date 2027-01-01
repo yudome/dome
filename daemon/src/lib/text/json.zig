@@ -3,6 +3,25 @@ const std = @import("std");
 pub const Value = std.json.Value;
 pub const Allocator = std.mem.Allocator;
 
+pub const Cache = struct {
+	body: []u8 = &.{},
+
+	pub fn clear(self: *Cache, allocator: Allocator) void {
+		allocator.free(self.body);
+		self.body = &.{};
+	}
+
+	pub fn render(self: *Cache, owner: anytype, writer: *std.Io.Writer, comptime encode: anytype) !void {
+		if (self.body.len == 0) {
+			var out: std.Io.Writer.Allocating = .init(owner.allocator);
+			defer out.deinit();
+			try encode(owner, &out.writer);
+			self.body = try out.toOwnedSlice();
+		}
+		try writer.writeAll(self.body);
+	}
+};
+
 pub fn parse(allocator: Allocator, body: []const u8) !std.json.Parsed(Value) {
 	return std.json.parseFromSlice(Value, allocator, body, .{
 		.allocate = .alloc_always,
