@@ -113,7 +113,7 @@ The shell has the same pinned toolchain, headers and libraries as `nix run`, and
 
 ## Changing the build
 
-- Rust dependencies: change `Cargo.toml` and the lock file, then run `python3 tools/buckify.py` (needs `reindeer`) and keep `third-party/` with the change.
+- Rust dependencies: the whole repo is one Cargo workspace at the root; change `Cargo.toml` and `Cargo.lock`, run `python3 tools/buckify.py` (needs `reindeer`) and keep `third-party/rust/` with the change.
 - A tool: a shell script in `tools/` that starts with `. "${BASH_SOURCE[0]%/*}/lib.sh"`. `tools/launcher_test.sh` holds the tests of the dispatcher.
 - Third-party archives: `nix/sources.nix` reads the `BUCK` fetch rules directly, so `nix build` stays offline-pinned.
 - A target: `BUCK` next to the code. The rules are in `build/`: `rust.bzl`, `zig.bzl`, `fetch.bzl`, `test.bzl`.
@@ -157,7 +157,7 @@ First-party Python that is left in `tools/` and `build/`:
 | `build/fast_filter.py`, `shims/asyncio.py` | They stand in for scripts of the prelude, run once per Rust action and hand unusual calls to the original. They are inputs of every Rust action, so a port throws away every stored result. | One Zig program built by Nix, once the prelude lets a toolchain name these tools without a longer patch |
 | `build/rustc.py` | Keeps incremental state for our own crates, on both systems. It is an input of the same actions. | Together with the three above |
 | `tools/build_helpers_test.py` | Compares those helpers with the prelude's own scripts | With them |
-| `tools/buckify.py` | Merges Cargo manifests, which are TOML, when a Rust dependency changes. Nobody needs it to build. | `builtins.fromTOML` in Nix, or a `reindeer` that reads workspaces |
+| `tools/buckify.py` | Turns the root workspace lock into the shared crate rules under `third-party/rust/` when a Rust dependency changes. Nobody needs it to build. | `builtins.fromTOML` in Nix, or a `reindeer` that reads workspaces |
 | `tools/build_bench.py` | Benchmark with threads, cgroup sampling and medians. Nobody needs it to build. | Delete it when the comparisons are no longer wanted |
 | `tools/lupa_cursors.py` | Reads Xcursor files and writes PNG, which needs zlib | Nix package of the converted cursors, or the image code of the shell |
 

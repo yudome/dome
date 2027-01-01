@@ -34,7 +34,8 @@ dotfiles/
   docs/              reference: how the system is shaped
   .agents/skills/    task guides: how to do X
   dome BUCK .buckconfig
-  build/ third-party/ build rules and toolchains, generated crate rules; see docs/build.md
+  Cargo.toml Cargo.lock one Rust workspace: shell, kit, apps and agent crates
+  build/ third-party/ build rules and toolchains, generated crate rules under third-party/rust/; see docs/build.md
   tools/             the Nix launcher and task scripts
   PLANS.md AGENTS.md README.md
 ```

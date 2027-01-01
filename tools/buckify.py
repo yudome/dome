@@ -9,7 +9,6 @@ import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-WORKSPACES = {"desktop": "desktop", "agent": "daemon/agent"}
 PLAIN_FIXUP = "buildscript.run = true\n"
 TABLES = ["dependencies", "build-dependencies", "dev-dependencies"]
 
@@ -32,11 +31,10 @@ def merge(into, name, new, where):
     into[name] = {**base, "features": sorted(features), "default-features": defaults}
 
 
-def collect(workspace):
-    source_dir = WORKSPACES[workspace]
-    manifest = tomllib.loads((ROOT / source_dir / "Cargo.toml").read_text())
+def collect():
+    manifest = tomllib.loads((ROOT / "Cargo.toml").read_text())
     shared = manifest["workspace"].get("dependencies", {})
-    folders = [Path(p) for m in manifest["workspace"]["members"] for p in glob.glob(str(ROOT / source_dir / m))]
+    folders = [Path(p) for m in manifest["workspace"]["members"] for p in glob.glob(str(ROOT / m))]
     seen, plain, targets, members = set(), {}, {}, {}
     while folders:
         folder = folders.pop().resolve()
@@ -56,13 +54,13 @@ def collect(workspace):
                         base = spec(shared[name])
                         value["features"] = base.get("features", []) + value.get("features", [])
                         value = {**base, **value}
-                        home = ROOT / source_dir
-                    label = f"//third-party/{workspace}:{name}"
+                        home = ROOT
+                    label = f"//third-party/rust:{name}"
                     if "path" in value:
                         other = (home / value["path"]).resolve()
                         folders.append(other)
                         place = other.relative_to(ROOT).as_posix()
-                        label = f"//{place}:{other.name}" + ("-app" if workspace == "desktop" and place.startswith("daemon/agent/") else "")
+                        label = f"//{place}:{other.name}"
                     else:
                         merge(into, name, value, folder)
                     kind = {"dependencies": "normal", "dev-dependencies": "dev"}.get(table)
@@ -75,7 +73,7 @@ def collect(workspace):
     return plain, targets, members
 
 
-def write_members(folder, workspace, members):
+def write_members(folder, members):
     lines = ["MEMBERS = {"]
     for path, member in sorted(members.items()):
         lines += [f'    "{path}": {{', f'        "crate": "{member["crate"]}",']
@@ -138,21 +136,21 @@ def slice_repos(file):
     file.write_text(text)
 
 
-def buckify(workspace):
-    folder = ROOT / "third-party" / workspace
-    plain, targets, members = collect(workspace)
+def buckify():
+    folder = ROOT / "third-party/rust"
+    plain, targets, members = collect()
     write_manifest(folder, plain, targets)
-    write_members(folder, workspace, members)
+    write_members(folder, members)
     lock = folder / "Cargo.lock"
-    source = ROOT / WORKSPACES[workspace] / "Cargo.lock"
+    source = ROOT / "Cargo.lock"
     shutil.copyfile(source, lock)
     run = subprocess.run(["cargo", "metadata", "--format-version=1", f"--manifest-path={folder / 'Cargo.toml'}"], check=True, stdout=subprocess.PIPE)
     write_fixups(folder / "fixups", json.loads(run.stdout)["packages"])
     extra = packages(lock) - packages(source)
     if extra:
-        raise SystemExit(f"{workspace}: not in {source}: {sorted(p[:2] for p in extra)}")
+        raise SystemExit(f"not in {source}: {sorted(p[:2] for p in extra)}")
     run = subprocess.run(["reindeer", "buckify"], cwd=folder, stderr=subprocess.PIPE, text=True)
-    unused = re.findall(r"(fixups/\S+/fixups\.toml) line \d+: unused buildscript fixup", run.stderr)
+    unused = re.findall(r"(fixups/\S+/fixups.toml) line \d+: unused buildscript fixup", run.stderr)
     if unused:
         for file in unused:
             (folder / file).unlink()
@@ -160,8 +158,13 @@ def buckify(workspace):
     if run.returncode:
         raise SystemExit(run.stderr)
     slice_repos(folder / "BUCK")
+    file = folder / "BUCK"
+    file.write_text(re.sub(
+        r'(buildscript_run\(\n(?:    [^\n]*\n)*?)(    version = )',
+        r'\1    rustc_link_lib = True,\n    rustc_link_search = True,\n\2',
+        file.read_text(),
+    ))
 
 
 if __name__ == "__main__":
-    for workspace in sys.argv[1:] or WORKSPACES:
-        buckify(workspace)
+    buckify()

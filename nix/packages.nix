@@ -2,7 +2,7 @@
 let
   isLinux = pkgs.stdenv.hostPlatform.isLinux;
   inherit (launcher) launcherPkg;
-  desktopRust = [ ../third-party/desktop ../third-party/agent/members.bzl ../desktop/kit ];
+  desktopRust = [ ../third-party/rust ../desktop/kit ];
 
   mkPackage =
     {
@@ -96,7 +96,7 @@ let
 
   lupa = mkPackage {
     name = "lupa";
-    files = [ ../daemon/agent ../third-party/agent ../third-party/desktop/members.bzl ];
+    files = [ ../daemon/agent ../third-party/rust ];
     targets = [
       "//daemon/agent/crates/agentd:agentd"
       "//daemon/agent/crates/lupa:lupa-bin"

@@ -15,8 +15,7 @@ let
         in
         builtins.filter (found: found != null) (map one matches);
       parsed = lib.concatMap parse [
-        ../third-party/desktop/BUCK
-        ../third-party/agent/BUCK
+        ../third-party/rust/BUCK
         ../assets/BUCK
         ../daemon/BUCK
       ];
