@@ -16,7 +16,7 @@ else
 fi
 
 usage() {
-	echo "usage: vm/images build [dome|agent|shell|coding|project|testdesk]|ensure [edition]|overlay <name> [edition|tag|folder]|snapshot <name> <tag>|restore <name> <tag>|list|bench [tag] [edition]" >&2
+	echo "usage: vm/images build [${EDITIONS// /|}]|ensure [edition]|overlay <name> [edition|tag|folder]|snapshot <name> <tag>|restore <name> <tag>|list|bench [tag] [edition]" >&2
 	exit 2
 }
 
@@ -52,8 +52,8 @@ folder_of() {
 		dirname "$(readlink -f "$CACHE/golden-$base.qcow2")"
 		return
 	fi
-	case "$base" in
-		current|dome|agent|shell|coding|project|testdesk) cmd_ensure "$base" >&2 ;;
+	case " $EDITIONS current " in
+		*" $base "*) cmd_ensure "$base" >&2 ;;
 		*) valid_edition "$base" ;;
 	esac
 	[ -f "$IMAGES/$base/golden.qcow2" ] || { echo "image $base not built" >&2; exit 1; }

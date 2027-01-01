@@ -90,11 +90,9 @@ networkOtherLabel = "Other networks"
 networkWifiOff = "Wi-Fi is off"
 
 [weather]
-weatherLocation = ""
 weatherPlaceDefaults = ["San Francisco", "Miami"]
 weatherStationCount = 3
 weatherRefreshMs = 120000
-weatherCacheMs = 120000
 weatherTempUnit = "fahrenheit"  # fahrenheit | celsius
 weatherDays = 7  # 1..14
 weatherCardWidth = 470

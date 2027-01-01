@@ -14,9 +14,12 @@ cd "$here"
 "$bin" "$@"
 """
 
-def _impl(ctx):
+def _stage(ctx):
     files = {path: dep if isinstance(dep, Artifact) else dep[DefaultInfo].default_outputs[0] for path, dep in ctx.attrs.files.items()}
-    stage = ctx.actions.symlinked_dir("stage", files)
+    return ctx.actions.symlinked_dir("stage", files)
+
+def _impl(ctx):
+    stage = _stage(ctx)
     command = [
         _SHELL,
         "-c",
@@ -51,8 +54,7 @@ staged_test = rule(
 )
 
 def _script_impl(ctx):
-    files = {path: dep[DefaultInfo].default_outputs[0] for path, dep in ctx.attrs.files.items()}
-    stage = ctx.actions.symlinked_dir("stage", files)
+    stage = _stage(ctx)
     command = cmd_args(
         _SHELL,
         "-c",
