@@ -113,19 +113,16 @@ static int read_hint(sd_bus_message *m, nb_note *note)
 	if ((strcmp(key, "image-path") == 0 || strcmp(key, "image_path") == 0) && strcmp(contents, "s") == 0)
 		return sd_bus_message_read(m, "v", "s", &note->image_path);
 
-	if (strcmp(key, "sender-pid") == 0 && strlen(contents) == 1) {
+	if (strcmp(key, "sender-pid") == 0 && contents[0] && !contents[1] && strchr("iuxt", contents[0])) {
 		int64_t value = 0;
-
-		if (contents[0] == 'i' || contents[0] == 'u' || contents[0] == 'x' || contents[0] == 't') {
-			r = sd_bus_message_enter_container(m, 'v', contents);
-			if (r < 0)
-				return r;
-			r = sd_bus_message_read_basic(m, contents[0], &value);
-			if (r < 0)
-				return r;
-			note->pid = (int32_t)value;
-			return sd_bus_message_exit_container(m);
-		}
+		r = sd_bus_message_enter_container(m, 'v', contents);
+		if (r < 0)
+			return r;
+		r = sd_bus_message_read_basic(m, contents[0], &value);
+		if (r < 0)
+			return r;
+		note->pid = (int32_t)value;
+		return sd_bus_message_exit_container(m);
 	}
 
 	if ((strcmp(key, "image-data") == 0 || strcmp(key, "image_data") == 0 || strcmp(key, "icon_data") == 0) && strcmp(contents, "(iiibiiay)") == 0) {

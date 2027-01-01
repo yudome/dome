@@ -238,27 +238,22 @@ pub const Icons = struct {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
 
-		if (self.found(name)) |hit| return hit;
+		if (self.direct(name)) |hit| return hit;
 
+		if (!std.mem.eql(u8, lower, name)) {
+			if (self.direct(lower)) |hit| return hit;
+		}
+
+		return .{};
+	}
+
+	fn direct(self: *Icons, name: []const u8) ?Found {
+		if (self.found(name)) |hit| return hit;
 		if (self.desktop.get(name)) |icon| {
 			if (self.found(icon)) |hit| return hit;
 			if (self.fallback(icon)) |hit| return hit;
 		}
-
-		if (self.fallback(name)) |hit| return hit;
-
-		if (!std.mem.eql(u8, lower, name)) {
-			if (self.found(lower)) |hit| return hit;
-
-			if (self.desktop.get(lower)) |icon| {
-				if (self.found(icon)) |hit| return hit;
-				if (self.fallback(icon)) |hit| return hit;
-			}
-
-			if (self.fallback(lower)) |hit| return hit;
-		}
-
-		return .{};
+		return self.fallback(name);
 	}
 
 	fn found(self: *Icons, name: []const u8) ?Found {
@@ -316,7 +311,7 @@ pub const Icons = struct {
 			const stat = proc.readFile(self.io, self.allocator, stat_path) catch return .{};
 			defer self.allocator.free(stat);
 
-			current = parentOf(stat) orelse return .{};
+			current = proc.statField(stat, 1);
 		}
 
 		return .{};
@@ -376,10 +371,7 @@ pub const Icons = struct {
 
 fn lowercase(name: []const u8, buffer: []u8) []const u8 {
 	const len = @min(name.len, buffer.len);
-
-	for (name[0..len], 0..) |byte, index| buffer[index] = std.ascii.toLower(byte);
-
-	return buffer[0..len];
+	return std.ascii.lowerString(buffer[0..len], name[0..len]);
 }
 
 fn extensionOf(name: []const u8) ?[]const u8 {
@@ -470,46 +462,9 @@ fn sectionValue(body: []const u8, section: []const u8, wanted: []const u8) ?[]co
 }
 
 fn entryIcon(body: []const u8) ?[]const u8 {
-	var in_entry = false;
-	var hidden = false;
-	var icon: []const u8 = "";
-
-	var lines = std.mem.splitScalar(u8, body, '\n');
-
-	while (lines.next()) |raw| {
-		const line = std.mem.trim(u8, raw, " \t\r");
-
-		if (line.len == 0 or line[0] == '#' or line[0] == ';') continue;
-
-		if (line[0] == '[') {
-			in_entry = std.mem.eql(u8, line, "[Desktop Entry]");
-			continue;
-		}
-
-		if (!in_entry) continue;
-
-		const split = std.mem.indexOfScalar(u8, line, '=') orelse continue;
-		const key = std.mem.trim(u8, line[0..split], " \t");
-		const value = std.mem.trim(u8, line[split + 1 ..], " \t");
-
-		if (std.mem.eql(u8, key, "Icon")) icon = value;
-		if (std.mem.eql(u8, key, "Hidden") and std.mem.eql(u8, value, "true")) hidden = true;
-	}
-
-	if (hidden or icon.len == 0) return null;
-
-	return icon;
-}
-
-fn parentOf(stat: []const u8) ?i64 {
-	const close = std.mem.lastIndexOfScalar(u8, stat, ')') orelse return null;
-	const rest = std.mem.trim(u8, stat[close + 1 ..], " ");
-	var fields = std.mem.tokenizeScalar(u8, rest, ' ');
-
-	_ = fields.next() orelse return null;
-	const ppid = fields.next() orelse return null;
-
-	return std.fmt.parseInt(i64, ppid, 10) catch null;
+	if (std.mem.eql(u8, entryValue(body, "Hidden") orelse "", "true")) return null;
+	const icon = entryValue(body, "Icon") orelse return null;
+	return if (icon.len > 0) icon else null;
 }
 
 fn dataRoots(arena: Allocator, dirs: []const u8, home: []const u8) ![]const []const u8 {
@@ -611,11 +566,6 @@ test "a desktop id answers to its tail and name" {
 
 	try std.testing.expectEqualStrings("org.example", self.desktop.get("example") orelse "");
 	try std.testing.expectEqualStrings("com.spotify.Client", self.desktop.get("spotify") orelse "");
-}
-
-test "the parent pid is read out of stat" {
-	try std.testing.expectEqual(@as(?i64, 12), parentOf("123 (name with space) S 12 123 123 0 -1"));
-	try std.testing.expect(parentOf("garbage") == null);
 }
 
 test "a prism instance names its icon from env and config" {

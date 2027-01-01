@@ -351,15 +351,6 @@ pub const Cache = struct {
 		const key = try a.dupe(u8, index.fold(&buf, query));
 		try self.map.put(a, key, .{ .distinct = try a.dupe(Hit, result.distinct), .all = try a.dupe(Hit, result.all), .matched = result.matched });
 	}
-
-	pub fn fill(self: *Cache, pool: *Pool, idx: *const index.Index, dirs: *const Dirs, limit: usize) void {
-		for (warm) |char| {
-			var scratch = std.heap.ArenaAllocator.init(std.heap.smp_allocator);
-			defer scratch.deinit();
-			const result = top(scratch.allocator(), pool, idx, dirs, &.{char}, limit) catch continue;
-			self.put(&.{char}, result) catch {};
-		}
-	}
 };
 
 test "the cache keys folded queries and copies results" {

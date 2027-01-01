@@ -82,7 +82,6 @@ pub const Hub = struct {
 	io: Io,
 	providers: std.ArrayList(Provider) = .empty,
 	revision: std.atomic.Value(u64) = .init(0),
-	commands_version: std.atomic.Value(u64) = .init(0),
 	ipc: ?*ipc.Ipc = null,
 	publish_mutex: std.Io.Mutex = .init,
 	gap_mutex: std.Io.Mutex = .init,
@@ -106,19 +105,10 @@ pub const Hub = struct {
 
 	pub fn add(self: *Hub, provider: Provider) !void {
 		try self.providers.append(self.allocator, provider);
-		_ = self.commands_version.fetchAdd(1, .monotonic);
 	}
 
 	pub fn commands(self: *Hub, allocator: Allocator) ![]u8 {
 		return catalog.buildJson(self.providers.items, allocator);
-	}
-
-	pub fn visibleCommands(self: *Hub, allocator: Allocator) ![]u8 {
-		return catalog.buildVisibleJson(self.providers.items, allocator);
-	}
-
-	pub fn commandsVersion(self: *Hub) u64 {
-		return self.commands_version.load(.monotonic);
 	}
 
 	fn find(self: *Hub, key: []const u8) ?Provider {

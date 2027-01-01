@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "imgdecode.h"
+#include "video.h"
 
 #include <fcntl.h>
 #include <stdio.h>
@@ -15,7 +16,6 @@
 #include <webp/decode.h>
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
-#include <libavutil/imgutils.h>
 #include <libswscale/swscale.h>
 
 #define WUFFS_CONFIG__MODULES
@@ -153,65 +153,20 @@ static int frame_to_rgba(AVFrame *frame, wr_image *out) {
 int wr_decode_at(const char *path, double seconds, wr_image *out) {
 	out->px = NULL;
 	out->w = out->h = 0;
-	AVFormatContext *fmt = NULL;
-	AVCodecContext *ctx = NULL;
-	AVPacket *pkt = NULL;
-	AVFrame *frame = NULL;
+	vdec *vd = vd_open(path, 0);
+	if (!vd) return -1;
 	int rc = -1;
-	av_log_set_level(AV_LOG_FATAL);
-	if (avformat_open_input(&fmt, path, NULL, NULL) != 0) return -1;
-	if (avformat_find_stream_info(fmt, NULL) < 0) goto done;
-	const AVCodec *codec = NULL;
-	int index = av_find_best_stream(fmt, AVMEDIA_TYPE_VIDEO, -1, -1, &codec, 0);
-	if (index < 0 || !codec) goto done;
-	AVStream *stream = fmt->streams[index];
-	ctx = avcodec_alloc_context3(codec);
-	if (!ctx || avcodec_parameters_to_context(ctx, stream->codecpar) < 0) goto done;
-	if (avcodec_open2(ctx, codec, NULL) < 0) goto done;
-	int64_t target = AV_NOPTS_VALUE;
-	if (seconds > 0) {
-		target = (int64_t)(seconds / av_q2d(stream->time_base));
-		if (stream->start_time != AV_NOPTS_VALUE) target += stream->start_time;
-		av_seek_frame(fmt, index, target, AVSEEK_FLAG_BACKWARD);
-		avcodec_flush_buffers(ctx);
-	}
-	pkt = av_packet_alloc();
-	frame = av_frame_alloc();
-	if (!pkt || !frame) goto done;
-	AVFrame *best = NULL;
-	int eof = 0;
-	while (!best) {
-		if (!eof) {
-			int r = av_read_frame(fmt, pkt);
-			if (r < 0) {
-				eof = 1;
-				avcodec_send_packet(ctx, NULL);
-			} else {
-				if (pkt->stream_index == index) avcodec_send_packet(ctx, pkt);
-				av_packet_unref(pkt);
-			}
+	if (seconds <= 0 || vd_seek(vd, seconds) == 0) {
+		AVFrame *frame;
+		double pts;
+		while (vd_next(vd, &frame, &pts) == 0) {
+			int64_t ts = frame->best_effort_timestamp;
+			if (seconds > 0 && ts != AV_NOPTS_VALUE && pts + 1e-6 < seconds) continue;
+			rc = frame_to_rgba(frame, out);
+			break;
 		}
-		for (;;) {
-			int r = avcodec_receive_frame(ctx, frame);
-			if (r != 0) {
-				if (r == AVERROR_EOF) eof = 2;
-				break;
-			}
-			int64_t pts = frame->best_effort_timestamp;
-			if (target == AV_NOPTS_VALUE || pts == AV_NOPTS_VALUE || pts >= target) {
-				best = frame;
-				break;
-			}
-			av_frame_unref(frame);
-		}
-		if (eof == 2) break;
 	}
-	if (best) rc = frame_to_rgba(best, out);
-done:
-	av_frame_free(&frame);
-	av_packet_free(&pkt);
-	avcodec_free_context(&ctx);
-	avformat_close_input(&fmt);
+	vd_close(vd);
 	return rc;
 }
 

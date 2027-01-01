@@ -148,7 +148,7 @@ fn read(rows: &[f32], classes: usize, chars: &[String]) -> (String, f32) {
 }
 
 fn uncaret(img: &mut RgbImage) {
-    let mut count = std::collections::HashMap::new();
+    let mut count = HashMap::new();
     for p in img.pixels().step_by(7) { *count.entry(p.0).or_insert(0u32) += 1 }
     let Some(back) = count.into_iter().max_by_key(|(c, n)| (*n, *c)).map(|(c, _)| Rgb(c)) else { return };
     let far = |a: &Rgb<u8>, b: &Rgb<u8>| a.0.iter().zip(b.0).any(|(a, b)| a.abs_diff(b) > 40);

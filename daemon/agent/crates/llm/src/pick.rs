@@ -39,22 +39,20 @@ impl Entry {
         self.made.get_or_init(|| Llm::new(self.cfg.clone()).map_or_else(|e| Arc::new(Nobody(e.to_string())) as Arc<dyn Model>, |m| Arc::new(m))).clone()
     }
 
-    fn ready(&self) -> bool { self.cfg.provider != Some(Provider::ChatGpt) || self.cfg.endpoint.is_some() || chatgpt::signed() }
-
     fn is(&self, name: &str) -> bool { self.offer.id == name || !self.alias.is_empty() && self.alias == name }
 }
 
 impl State {
     fn side(&self, local: bool) -> Option<&Entry> {
         let want = if local { &self.kept.local } else { &self.kept.cloud };
-        let fits = |e: &&Entry| e.offer.local == local && e.ready();
+        let fits = |e: &&Entry| e.offer.local == local && e.cfg.ready();
         self.shelf.iter().filter(fits).find(|e| e.is(want)).or_else(|| self.shelf.iter().find(fits))
     }
 
     fn now(&self) -> Option<&Entry> {
         let k = &self.kept;
         let on = |local| self.side(local).or_else(|| self.side(!local));
-        self.shelf.iter().find(|e| e.is(&k.now) && e.ready()).or_else(|| if k.now.is_empty() { self.shelf.iter().find(|e| e.ready()) } else { on(k.now == k.local) })
+        self.shelf.iter().find(|e| e.is(&k.now) && e.cfg.ready()).or_else(|| if k.now.is_empty() { self.shelf.iter().find(|e| e.cfg.ready()) } else { on(k.now == k.local) })
     }
 
     fn find(&self, name: &str) -> Option<&Entry> {
@@ -153,7 +151,7 @@ impl Model for Models {
     fn cost(&self, u: &dome_core::Usage) -> Option<f64> { self.at().cost(u) }
     fn loaded(&self) -> bool { self.at().loaded() }
     fn now(&self) -> Offer { self.state.read().unwrap().now().map(|e| e.offer.clone()).unwrap_or_default() }
-    fn offers(&self) -> Vec<Offer> { self.state.read().unwrap().shelf.iter().filter(|e| e.ready()).map(|e| e.offer.clone()).collect() }
+    fn offers(&self) -> Vec<Offer> { self.state.read().unwrap().shelf.iter().filter(|e| e.cfg.ready()).map(|e| e.offer.clone()).collect() }
 
     fn logins(&self) -> Vec<Login> {
         if self.only_local { return vec![] }
@@ -196,7 +194,7 @@ impl Model for Models {
     fn choose(&self, name: &str) -> Result<()> {
         let mut s = self.state.write().unwrap();
         let e = match name { "cloud" | "local" if s.shelf.iter().all(|e| !e.is(name)) => s.side(name == "local").ok_or_else(|| anyhow::anyhow!("{}", if name == "local" { "no local model on this PC" } else { "no cloud model yet: log in to a provider first" }))?, _ => s.find(name).ok_or_else(|| anyhow::anyhow!("no model {name}"))? };
-        if !e.ready() { return Err(Fault::new(Kind::Key, "nobody is signed in to ChatGPT").into()) }
+        if !e.cfg.ready() { return Err(Fault::new(Kind::Key, "nobody is signed in to ChatGPT").into()) }
         let (id, local) = (if e.alias.is_empty() { e.offer.id.clone() } else { e.alias.clone() }, e.offer.local);
         *(if local { &mut s.kept.local } else { &mut s.kept.cloud }) = id.clone();
         s.kept.now = id;

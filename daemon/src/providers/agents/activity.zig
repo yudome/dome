@@ -235,17 +235,7 @@ pub const Activity = struct {
 			if (title.len == 0) title = "home";
 
 			self.watchDir(folder);
-			var dir = std.Io.Dir.cwd().openDir(self.io, folder, .{ .iterate = true }) catch continue;
-			defer dir.close(self.io);
-
-			var inner = dir.iterate();
-			while (inner.next(self.io) catch null) |item| {
-				if (item.kind != .file or !std.mem.endsWith(u8, item.name, ".jsonl")) continue;
-
-				const path = std.fmt.allocPrint(self.allocator, "{s}/{s}", .{ folder, item.name }) catch continue;
-				defer self.allocator.free(path);
-				self.report(item.name[0 .. item.name.len - 6], title, "claude", path, .claude);
-			}
+			self.scanSessions(folder, title, "claude", .claude);
 		}
 	}
 
@@ -264,17 +254,21 @@ pub const Activity = struct {
 
 		for (days.items[0..@min(days.items.len, codex_days)]) |day| {
 			self.watchDir(day);
-			var dir = std.Io.Dir.cwd().openDir(self.io, day, .{ .iterate = true }) catch continue;
-			defer dir.close(self.io);
+			self.scanSessions(day, "codex", "openai", .codex);
+		}
+	}
 
-			var it = dir.iterate();
-			while (it.next(self.io) catch null) |item| {
-				if (item.kind != .file or !std.mem.endsWith(u8, item.name, ".jsonl")) continue;
+	fn scanSessions(self: *Activity, folder: []const u8, title: []const u8, provider: []const u8, kind: Kind) void {
+		var dir = std.Io.Dir.cwd().openDir(self.io, folder, .{ .iterate = true }) catch return;
+		defer dir.close(self.io);
 
-				const file = std.fmt.allocPrint(self.allocator, "{s}/{s}", .{ day, item.name }) catch continue;
-				defer self.allocator.free(file);
-				self.report(item.name[0 .. item.name.len - 6], "codex", "openai", file, .codex);
-			}
+		var it = dir.iterate();
+		while (it.next(self.io) catch null) |item| {
+			if (item.kind != .file or !std.mem.endsWith(u8, item.name, ".jsonl")) continue;
+
+			const path = std.fmt.allocPrint(self.allocator, "{s}/{s}", .{ folder, item.name }) catch continue;
+			defer self.allocator.free(path);
+			self.report(item.name[0 .. item.name.len - 6], title, provider, path, kind);
 		}
 	}
 

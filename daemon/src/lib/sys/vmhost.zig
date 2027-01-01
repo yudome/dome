@@ -19,19 +19,17 @@ pub const Tool = enum { qemu, virtiofsd, passt, dnsmasq, virgl, kwin };
 
 const Place = struct { env: []const u8, name: []const u8, legacy: []const u8 = "" };
 
-fn placeOf(wanted: Tool) Place {
-	return switch (wanted) {
-		.qemu => .{ .env = "YUDAE_QEMU", .name = "qemu-system-x86_64" },
-		.virtiofsd => .{ .env = "YUDAE_VIRTIOFSD", .name = "virtiofsd", .legacy = "/usr/lib/virtiofsd" },
-		.passt => .{ .env = "YUDAE_PASST", .name = "passt" },
-		.dnsmasq => .{ .env = "YUDAE_DNSMASQ", .name = "dnsmasq" },
-		.virgl => .{ .env = "YUDAE_VIRGL", .name = "virgl_render_server", .legacy = "/usr/lib/virgl_render_server" },
-		.kwin => .{ .env = "YUDAE_KWIN", .name = "kwin_wayland" },
-	};
-}
+const places: std.enums.EnumArray(Tool, Place) = .init(.{
+	.qemu = .{ .env = "YUDAE_QEMU", .name = "qemu-system-x86_64" },
+	.virtiofsd = .{ .env = "YUDAE_VIRTIOFSD", .name = "virtiofsd", .legacy = "/usr/lib/virtiofsd" },
+	.passt = .{ .env = "YUDAE_PASST", .name = "passt" },
+	.dnsmasq = .{ .env = "YUDAE_DNSMASQ", .name = "dnsmasq" },
+	.virgl = .{ .env = "YUDAE_VIRGL", .name = "virgl_render_server", .legacy = "/usr/lib/virgl_render_server" },
+	.kwin = .{ .env = "YUDAE_KWIN", .name = "kwin_wayland" },
+});
 
 pub fn tool(io: Io, a: Allocator, wanted: Tool) ?[]const u8 {
-	const place = placeOf(wanted);
+	const place = places.get(wanted);
 	return resolve(a, place, proc.env(io, a, place.env) orelse "", proc.env(io, a, "PATH") orelse "/usr/bin");
 }
 

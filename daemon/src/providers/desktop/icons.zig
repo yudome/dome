@@ -8,6 +8,7 @@ const sleep = @import("../../lib/sys/sleep.zig");
 const proc = @import("../../lib/sys/proc.zig");
 const watch = @import("../../lib/sys/watch.zig");
 const fmt = @import("../../lib/text/fmt.zig");
+const setStr = @import("../../lib/text/str.zig").setStr;
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -175,10 +176,7 @@ pub const Icons = struct {
 		const urls = self.allocator.alloc(?[]u8, entries.len) catch return;
 
 		defer {
-			for (urls) |url| {
-				if (url) |value| self.allocator.free(value);
-			}
-
+			for (urls) |url| if (url) |value| self.allocator.free(value);
 			self.allocator.free(urls);
 		}
 
@@ -305,9 +303,8 @@ pub const Icons = struct {
 
 		const hit = self.resolver.lookupPid(pid);
 		self.remember(key, hit.name);
-		const path = hit.path;
-		const url = if (path.len > 0) std.fmt.allocPrint(self.allocator, "file://{s}", .{path}) catch "" else "";
-		defer if (url.len > 0) self.allocator.free(url);
+		const url = if (hit.path.len > 0) std.fmt.allocPrint(self.allocator, "file://{s}", .{hit.path}) catch "" else "";
+		defer self.allocator.free(url);
 
 		self.store(key, url);
 	}
@@ -315,15 +312,13 @@ pub const Icons = struct {
 	fn resolveName(self: *Icons, raw: []const u8, name: []const u8) void {
 		const hit = self.resolver.lookup(name);
 		self.remember(name, hit.name);
-		const alias_name = std.mem.trim(u8, raw, " \t\r\n");
-		if (!std.mem.eql(u8, alias_name, name)) self.remember(alias_name, hit.name);
-		const path = hit.path;
-		const url = if (path.len > 0) std.fmt.allocPrint(self.allocator, "file://{s}", .{path}) catch "" else "";
-		defer if (url.len > 0) self.allocator.free(url);
+		const alias = std.mem.trim(u8, raw, " \t\r\n");
+		if (!std.mem.eql(u8, alias, name)) self.remember(alias, hit.name);
+		const url = if (hit.path.len > 0) std.fmt.allocPrint(self.allocator, "file://{s}", .{hit.path}) catch "" else "";
+		defer self.allocator.free(url);
 
 		self.store(name, url);
 
-		const alias = std.mem.trim(u8, raw, " \t\r\n");
 		if (!std.mem.eql(u8, alias, name)) self.store(alias, url);
 	}
 
@@ -336,9 +331,7 @@ pub const Icons = struct {
 
 		if (self.names.getPtr(cleaned)) |value| {
 			if (std.mem.eql(u8, value.*, icon)) return;
-			const copy = self.allocator.dupe(u8, icon) catch return;
-			self.allocator.free(value.*);
-			value.* = copy;
+			setStr(self.allocator, value, icon) catch return;
 			self.cache.clear(self.allocator);
 			return;
 		}
@@ -401,38 +394,28 @@ pub const Icons = struct {
 
 	fn encode(self: *Icons, writer: *Writer) !void {
 		try writer.writeAll("{\"map\":{");
-
-		var it = self.asked.iterator();
-		var first = true;
-
-		while (it.next()) |entry| {
-			if (!first) try writer.writeAll(",");
-			first = false;
-
-			try json.write(writer, entry.key_ptr.*);
-			try writer.writeAll(":");
-			try json.write(writer, entry.value_ptr.*);
-		}
-
+		try writeMap(writer, &self.asked);
 		try writer.writeAll("},\"theme\":");
 		try json.write(writer, self.theme_buf[0..self.theme_len]);
 		try writer.writeAll(",\"names\":{");
-
-		var names = self.names.iterator();
-		first = true;
-
-		while (names.next()) |entry| {
-			if (!first) try writer.writeAll(",");
-			first = false;
-
-			try json.write(writer, entry.key_ptr.*);
-			try writer.writeAll(":");
-			try json.write(writer, entry.value_ptr.*);
-		}
-
+		try writeMap(writer, &self.names);
 		try writer.writeAll("}}");
 	}
 };
+
+fn writeMap(writer: *Writer, map: *const std.StringHashMapUnmanaged([]u8)) !void {
+	var it = map.iterator();
+	var first = true;
+
+	while (it.next()) |entry| {
+		if (!first) try writer.writeAll(",");
+		first = false;
+
+		try json.write(writer, entry.key_ptr.*);
+		try writer.writeAll(":");
+		try json.write(writer, entry.value_ptr.*);
+	}
+}
 
 fn themeOf(body: []const u8) []const u8 {
 	var in_icons = false;

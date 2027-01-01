@@ -1,4 +1,4 @@
-use crate::{Backend, Record, now_ms};
+use crate::{Backend, Record, now_ms, split};
 use anyhow::{Result, bail};
 use futures::future::BoxFuture;
 use serde_json::{Value, json};
@@ -6,8 +6,6 @@ use std::sync::Mutex;
 
 #[derive(Default)]
 pub struct Ram(Mutex<(u64, Vec<Record>)>);
-
-fn words(s: &str) -> Vec<String> { s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(String::from).collect() }
 
 impl Ram {
     fn run(&self, method: &str, a: &Value) -> Result<Value> {
@@ -32,8 +30,8 @@ impl Ram {
             "forget" => { let ids: Vec<u64> = a["ids"].as_array().into_iter().flatten().filter_map(Value::as_u64).collect(); g.1.retain(|r| !ids.contains(&r.id)); json!({"forgotten": ids.len()}) }
             "list" => { let mut v: Vec<&Record> = g.1.iter().filter(|r| fits(r)).collect(); v.sort_by_key(|r| std::cmp::Reverse((r.at, r.id))); v.truncate(limit); out(v) }
             "search" => {
-                let q = words(a["query"].as_str().unwrap_or(""));
-                for r in g.1.iter_mut() { let w = words(&format!("{} {} {}", r.title, r.text, r.app)); r.score = q.iter().filter(|x| w.contains(x)).count() as f32 }
+                let q = split(a["query"].as_str().unwrap_or(""));
+                for r in g.1.iter_mut() { let w = split(&format!("{} {} {}", r.title, r.text, r.app)); r.score = q.iter().filter(|x| w.contains(x)).count() as f32 }
                 let mut v: Vec<&Record> = g.1.iter().filter(|r| r.score > 0.0 && fits(r)).collect();
                 v.sort_by(|a, b| b.score.total_cmp(&a.score).then(b.at.cmp(&a.at)));
                 v.truncate(limit);

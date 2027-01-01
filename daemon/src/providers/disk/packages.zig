@@ -187,12 +187,8 @@ pub fn uninstall(io: Io, allocator: Allocator, args: json.Value, helper: bool) !
 	var results: std.ArrayList(u8) = .empty;
 	if (user_flatpak.items.len > 0) {
 		var argv: std.ArrayList([]const u8) = .empty;
-		try argv.append(allocator, "flatpak");
-		try argv.append(allocator, "uninstall");
-		try argv.append(allocator, "--user");
-		try argv.append(allocator, "--noninteractive");
-		try argv.append(allocator, "--assume-yes");
-		for (user_flatpak.items) |name| try argv.append(allocator, name);
+		try argv.appendSlice(allocator, &.{ "flatpak", "uninstall", "--user", "--noninteractive", "--assume-yes" });
+		try argv.appendSlice(allocator, user_flatpak.items);
 		const result = exec.run(io, allocator, argv.items) catch null;
 		if (result) |value| {
 			defer value.deinit(allocator);

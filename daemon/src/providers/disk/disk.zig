@@ -9,6 +9,7 @@ const json = @import("../../lib/text/json.zig");
 const proc = @import("../../lib/sys/proc.zig");
 const paths = @import("../../lib/sys/paths.zig");
 const fmt = @import("../../lib/text/fmt.zig");
+const rank = @import("../../lib/text/rank.zig");
 const exec = @import("../../lib/sys/exec.zig");
 const guardmod = @import("../../lib/fs/guard.zig");
 const scanner = @import("../../lib/fs/scanner.zig");
@@ -85,40 +86,39 @@ pub const Disk = struct {
 	}
 
 	pub const calls = [_]catalog.Call(Disk){
-		.{ .spec = .{ .name = "scan", .summary = "Start a full disk scan through the root helper", .args = &.{catalog.s("path")}, .safety = .safe }, .run = CallHandler("scan").run },
-		.{ .spec = .{ .name = "view", .summary = "Focus a folder in the disk view", .args = &.{catalog.s("path")}, .safety = .safe }, .run = CallHandler("view").run },
-		.{ .spec = .{ .name = "search", .summary = "Search the loaded disk cache", .args = &.{catalog.s("query")}, .safety = .safe, .reads = true }, .run = CallHandler("search").run },
-		.{ .spec = .{ .name = "stat", .summary = "Stat a path in the disk view", .args = &.{catalog.s("path")}, .safety = .safe, .reads = true }, .run = CallHandler("stat").run },
-		.{ .spec = .{ .name = "mark", .summary = "Mark a path in the disk view", .args = &.{catalog.s("path")}, .safety = .safe }, .run = CallHandler("mark").run },
-		.{ .spec = .{ .name = "unmark", .summary = "Remove a disk view mark", .args = &.{catalog.s("path")}, .safety = .safe }, .run = CallHandler("unmark").run },
-		.{ .spec = .{ .name = "trash", .summary = "Move a path to the trash", .args = &.{catalog.s("path")}, .safety = .confirm }, .run = CallHandler("trash").run },
-		.{ .spec = .{ .name = "delete", .summary = "Delete a path permanently", .args = &.{catalog.s("path")}, .safety = .confirm }, .run = CallHandler("delete").run },
-		.{ .spec = .{ .name = "remove", .summary = "Delete a path permanently", .args = &.{catalog.s("path")}, .safety = .confirm }, .run = CallHandler("remove").run },
-		.{ .spec = .{ .name = "move", .summary = "Move a file or folder", .args = &.{ catalog.s("from"), catalog.s("to") }, .safety = .confirm }, .run = CallHandler("move").run },
-		.{ .spec = .{ .name = "rename", .summary = "Rename a file or folder", .args = &.{ catalog.s("from"), catalog.s("to") }, .safety = .confirm }, .run = CallHandler("rename").run },
-		.{ .spec = .{ .name = "copy", .summary = "Copy a file or folder", .args = &.{ catalog.s("from"), catalog.s("to") }, .safety = .confirm }, .run = CallHandler("copy").run },
-		.{ .spec = .{ .name = "packages", .summary = "List installed packages", .args = &.{}, .safety = .safe, .reads = true }, .run = CallHandler("packages").run },
-		.{ .spec = .{ .name = "uninstall", .summary = "Uninstall packages after confirmation", .args = &.{ catalog.a("names"), catalog.b("confirm") }, .safety = .confirm }, .run = CallHandler("uninstall").run },
-		.{ .spec = .{ .name = "caches", .summary = "List cleanable caches", .args = &.{}, .safety = .safe, .reads = true }, .run = CallHandler("caches").run },
-		.{ .spec = .{ .name = "rows", .summary = "Filter and sort the last loaded package or cache list", .args = &.{ catalog.e("tab", &.{ "packages", "caches" }), catalog.s("query"), catalog.e("sortKey", &.{ "name", "size" }), catalog.b("desc") }, .safety = .safe }, .run = CallHandler("rows").run },
-		.{ .spec = .{ .name = "clean", .summary = "Clean a cache for good, after confirmation", .args = &.{ catalog.s("id"), catalog.b("confirm") }, .safety = .confirm }, .run = CallHandler("clean").run },
-		.{ .spec = .{ .name = "cleanSelection", .summary = "Delete, clean and uninstall selected items", .args = &.{ catalog.a("paths"), catalog.a("caches"), catalog.a("packages") }, .safety = .confirm }, .run = CallHandler("cleanSelection").run },
-		.{ .spec = .{ .name = "watch", .summary = "Watch a folder for changes", .args = &.{ catalog.s("path"), catalog.ir("seconds", 1, 60) }, .safety = .safe }, .run = CallHandler("watch").run },
-		.{ .spec = .{ .name = "app", .summary = "Open the disk usage app", .args = &.{}, .safety = .safe }, .run = CallHandler("app").run },
+		.{ .spec = .{ .name = "scan", .summary = "Start a full disk scan through the root helper", .args = &.{catalog.s("path")}, .safety = .safe }, .run = scan },
+		.{ .spec = .{ .name = "view", .summary = "Focus a folder in the disk view", .args = &.{catalog.s("path")}, .safety = .safe }, .run = setView },
+		.{ .spec = .{ .name = "search", .summary = "Search the loaded disk cache", .args = &.{catalog.s("query")}, .safety = .safe, .reads = true }, .run = search },
+		.{ .spec = .{ .name = "stat", .summary = "Stat a path in the disk view", .args = &.{catalog.s("path")}, .safety = .safe, .reads = true }, .run = stat },
+		.{ .spec = .{ .name = "mark", .summary = "Mark a path in the disk view", .args = &.{catalog.s("path")}, .safety = .safe }, .run = callMark },
+		.{ .spec = .{ .name = "unmark", .summary = "Remove a disk view mark", .args = &.{catalog.s("path")}, .safety = .safe }, .run = callUnmark },
+		.{ .spec = .{ .name = "trash", .summary = "Move a path to the trash", .args = &.{catalog.s("path")}, .safety = .confirm }, .run = trash },
+		.{ .spec = .{ .name = "delete", .summary = "Delete a path permanently", .args = &.{catalog.s("path")}, .safety = .confirm }, .run = delete },
+		.{ .spec = .{ .name = "remove", .summary = "Delete a path permanently", .args = &.{catalog.s("path")}, .safety = .confirm }, .run = delete },
+		.{ .spec = .{ .name = "move", .summary = "Move a file or folder", .args = &.{ catalog.s("from"), catalog.s("to") }, .safety = .confirm }, .run = move },
+		.{ .spec = .{ .name = "rename", .summary = "Rename a file or folder", .args = &.{ catalog.s("from"), catalog.s("to") }, .safety = .confirm }, .run = move },
+		.{ .spec = .{ .name = "copy", .summary = "Copy a file or folder", .args = &.{ catalog.s("from"), catalog.s("to") }, .safety = .confirm }, .run = copy },
+		.{ .spec = .{ .name = "packages", .summary = "List installed packages", .args = &.{}, .safety = .safe, .reads = true }, .run = listPackages },
+		.{ .spec = .{ .name = "uninstall", .summary = "Uninstall packages after confirmation", .args = &.{ catalog.a("names"), catalog.b("confirm") }, .safety = .confirm }, .run = uninstall },
+		.{ .spec = .{ .name = "caches", .summary = "List cleanable caches", .args = &.{}, .safety = .safe, .reads = true }, .run = listCaches },
+		.{ .spec = .{ .name = "rows", .summary = "Filter and sort the last loaded package or cache list", .args = &.{ catalog.e("tab", &.{ "packages", "caches" }), catalog.s("query"), catalog.e("sortKey", &.{ "name", "size" }), catalog.b("desc") }, .safety = .safe }, .run = listView },
+		.{ .spec = .{ .name = "clean", .summary = "Clean a cache for good, after confirmation", .args = &.{ catalog.s("id"), catalog.b("confirm") }, .safety = .confirm }, .run = clean },
+		.{ .spec = .{ .name = "cleanSelection", .summary = "Delete, clean and uninstall selected items", .args = &.{ catalog.a("paths"), catalog.a("caches"), catalog.a("packages") }, .safety = .confirm }, .run = cleanSelection },
+		.{ .spec = .{ .name = "watch", .summary = "Watch a folder for changes", .args = &.{ catalog.s("path"), catalog.ir("seconds", 1, 60) }, .safety = .safe }, .run = startWatch },
+		.{ .spec = .{ .name = "app", .summary = "Open the disk usage app", .args = &.{}, .safety = .safe }, .run = openApp },
 	};
 
 	pub fn provider(self: *Disk) hubmod.Provider {
 		return hubmod.Provider.of(Disk, "disk", self);
 	}
 
-	fn CallHandler(comptime method: []const u8) type {
-		return struct {
-			fn run(self: *Disk, args: json.Value, allocator: Allocator) anyerror![]u8 {
-				return self.callVerb(method, args, allocator);
-			}
-		};
+	fn callMark(self: *Disk, args: json.Value, alloc: Allocator) ![]u8 {
+		return self.mark(args, alloc, true);
 	}
 
+	fn callUnmark(self: *Disk, args: json.Value, alloc: Allocator) ![]u8 {
+		return self.mark(args, alloc, false);
+	}
 
 	fn loadCache(self: *Disk) void {
 		if (self.cache) |*old| old.deinit();
@@ -126,12 +126,15 @@ pub const Disk = struct {
 
 		if (self.cache) |*loaded| {
 			self.state = .ready;
-			const root = loaded.root();
-			if (self.root.len > 0) self.allocator.free(self.root);
-			self.root = self.allocator.dupe(u8, root) catch &.{};
-			if (self.focus.len > 0) self.allocator.free(self.focus);
-			self.focus = self.allocator.dupe(u8, root) catch &.{};
+			self.setRoot(loaded.root());
 		}
+	}
+
+	fn setRoot(self: *Disk, root: []const u8) void {
+		if (self.root.len > 0) self.allocator.free(self.root);
+		self.root = self.allocator.dupe(u8, root) catch &.{};
+		if (self.focus.len > 0) self.allocator.free(self.focus);
+		self.focus = self.allocator.dupe(u8, root) catch &.{};
 	}
 
 	fn loadMarks(self: *Disk) void {
@@ -163,29 +166,6 @@ pub const Disk = struct {
 
 	pub fn call(self: *Disk, method: []const u8, args: json.Value, alloc: Allocator) anyerror![]u8 {
 		return catalog.dispatchCall(Disk, self, Disk.calls, method, args, alloc);
-	}
-
-	fn callVerb(self: *Disk, method: []const u8, args: json.Value, alloc: Allocator) anyerror![]u8 {
-		if (std.mem.eql(u8, method, "scan")) return self.scan(args, alloc);
-		if (std.mem.eql(u8, method, "view")) return self.setView(args, alloc);
-		if (std.mem.eql(u8, method, "search")) return self.search(args, alloc);
-		if (std.mem.eql(u8, method, "stat")) return self.stat(args, alloc);
-		if (std.mem.eql(u8, method, "mark")) return self.mark(args, alloc, true);
-		if (std.mem.eql(u8, method, "unmark")) return self.mark(args, alloc, false);
-		if (std.mem.eql(u8, method, "trash")) return self.trash(args, alloc);
-		if (std.mem.eql(u8, method, "delete") or std.mem.eql(u8, method, "remove")) return self.delete(args, alloc);
-		if (std.mem.eql(u8, method, "move")) return self.move(args, alloc, false);
-		if (std.mem.eql(u8, method, "rename")) return self.move(args, alloc, true);
-		if (std.mem.eql(u8, method, "copy")) return self.copy(args, alloc);
-		if (std.mem.eql(u8, method, "packages")) return self.listPackages(args, alloc);
-		if (std.mem.eql(u8, method, "uninstall")) return self.uninstall(args, alloc);
-		if (std.mem.eql(u8, method, "caches")) return self.listCaches(args, alloc);
-		if (std.mem.eql(u8, method, "rows")) return self.listView(args, alloc);
-		if (std.mem.eql(u8, method, "clean")) return self.clean(args, alloc);
-		if (std.mem.eql(u8, method, "cleanSelection")) return self.cleanSelection(args, alloc);
-		if (std.mem.eql(u8, method, "watch")) return self.startWatch(args, alloc);
-		if (std.mem.eql(u8, method, "app")) return self.openApp(alloc);
-		return error.UnknownMethod;
 	}
 
 	fn scan(self: *Disk, args: json.Value, alloc: Allocator) ![]u8 {
@@ -231,9 +211,8 @@ pub const Disk = struct {
 		const allocator = arena.allocator();
 
 		var failure: ?[]const u8 = null;
-		var finished: ?cache.Cache = null;
 
-		finished = self.scanViaHelper(allocator, root) catch |err| blk: {
+		const finished: ?cache.Cache = self.scanViaHelper(allocator, root) catch |err| blk: {
 			failure = errorText(err);
 			break :blk null;
 		};
@@ -247,11 +226,7 @@ pub const Disk = struct {
 			self.cache = loaded;
 			self.state = .ready;
 			self.setError("");
-
-			if (self.root.len > 0) self.allocator.free(self.root);
-			self.root = self.allocator.dupe(u8, root) catch &.{};
-			if (self.focus.len > 0) self.allocator.free(self.focus);
-			self.focus = self.allocator.dupe(u8, root) catch &.{};
+			self.setRoot(root);
 		} else {
 			self.state = .failed;
 			self.setError(failure orelse "scan failed");
@@ -335,8 +310,8 @@ pub const Disk = struct {
 		for (loaded.nodes, 0..) |_, index| {
 			const name = loaded.nameOf(@intCast(index));
 			if (index == 0) continue;
-			if (!containsIgnoreCase(name, query)) continue;
-			if (self.isRemoved(try self.pathOf(alloc, loaded, @intCast(index)))) continue;
+			if (!rank.containsIgnoreCase(name, query)) continue;
+			if (self.isRemoved(try pathOf(alloc, loaded, @intCast(index)))) continue;
 			if (matches.items.len >= 200) break;
 			try matches.append(alloc, index);
 		}
@@ -348,7 +323,7 @@ pub const Disk = struct {
 		for (matches.items, 0..) |index, position| {
 			if (position > 0) try out.writer.writeAll(",");
 			const node = loaded.nodes[index];
-			const path = try self.pathOf(alloc, loaded, @intCast(index));
+			const path = try pathOf(alloc, loaded, @intCast(index));
 			try out.writer.writeAll("{\"name\":");
 			try json.encodeText(&out.writer, loaded.nameOf(@intCast(index)));
 			try out.writer.writeAll(",\"path\":");
@@ -367,7 +342,7 @@ pub const Disk = struct {
 
 		const index = loaded.find(path) orelse return error.NoPath;
 		const node = loaded.nodes[index];
-		const full = try self.pathOf(alloc, loaded, index);
+		const full = try pathOf(alloc, loaded, index);
 		if (self.isRemoved(full)) return error.NoPath;
 
 		var out: std.Io.Writer.Allocating = .init(alloc);
@@ -427,7 +402,7 @@ pub const Disk = struct {
 		guardmod.removeTree(path, &guard, root) catch |err| switch (err) {
 			error.Denied, error.RemoveFailed => {
 				if (!helperAvailable(self.io)) return error.Denied;
-				try self.helperRemove(alloc, path, root);
+				try helperAction(alloc, "remove", "path", path, "root", root);
 			},
 			else => return err,
 		};
@@ -437,41 +412,14 @@ pub const Disk = struct {
 		return std.fmt.allocPrint(alloc, "{{\"ok\":true,\"path\":{f}}}", .{std.json.fmt(path, .{})});
 	}
 
-	fn helperRemove(self: *Disk, alloc: Allocator, path: []const u8, root: []const u8) !void {
-		_ = self;
-		var out: std.Io.Writer.Allocating = .init(alloc);
-		try out.writer.writeAll("{\"action\":\"remove\",\"path\":");
-		try json.encodeText(&out.writer, path);
-		try out.writer.writeAll(",\"root\":");
-		try json.encodeText(&out.writer, root);
-		try out.writer.writeAll("}");
-
-		var reply = try fsd.request(alloc, out.written());
-		reply.deinit();
-	}
-
-	fn helperMove(self: *Disk, alloc: Allocator, from: []const u8, to: []const u8) !void {
-		_ = self;
-		var out: std.Io.Writer.Allocating = .init(alloc);
-		try out.writer.writeAll("{\"action\":\"move\",\"from\":");
-		try json.encodeText(&out.writer, from);
-		try out.writer.writeAll(",\"to\":");
-		try json.encodeText(&out.writer, to);
-		try out.writer.writeAll("}");
-
-		var reply = try fsd.request(alloc, out.written());
-		reply.deinit();
-	}
-
-	fn move(self: *Disk, args: json.Value, alloc: Allocator, rename: bool) ![]u8 {
+	fn move(self: *Disk, args: json.Value, alloc: Allocator) ![]u8 {
 		const from = json.textAt(args, "from");
 		const to = json.textAt(args, "to");
 		if (from.len == 0 or to.len == 0) return error.NoPath;
-		_ = rename;
 
 		std.Io.Dir.cwd().rename(from, std.Io.Dir.cwd(), to, self.io) catch |err| {
 			if (!helperAvailable(self.io)) return err;
-			try self.helperMove(alloc, from, to);
+			try helperAction(alloc, "move", "from", from, "to", to);
 		};
 		return std.fmt.allocPrint(alloc, "{{\"ok\":true,\"from\":{f},\"to\":{f}}}", .{ std.json.fmt(from, .{}), std.json.fmt(to, .{}) });
 	}
@@ -643,7 +591,7 @@ pub const Disk = struct {
 		for (json.listAt(reply.value, "names")) |item| {
 			const name = json.text(item);
 			if (name.len == 0 or name.len > 255) continue;
-			const entry = liveEntry(self.io, self.allocator, path, name) catch continue;
+			const entry = liveEntry(self.allocator, path, name) catch continue;
 			self.live_entries.append(self.allocator, entry) catch {};
 		}
 		self.mutex.unlock(self.io);
@@ -671,44 +619,11 @@ pub const Disk = struct {
 		return isRemovedPath(self.removed_paths.items, path);
 	}
 
-	fn openApp(self: *Disk, alloc: Allocator) ![]u8 {
+	fn openApp(self: *Disk, _: json.Value, alloc: Allocator) ![]u8 {
 		var exe_buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
 		exec.detach(self.io, &.{ "setsid", proc.selfExe(self.io, &exe_buffer), "app", "open", "disk" }) catch return error.SpawnFailed;
 
 		return alloc.dupe(u8, "{\"ok\":true}");
-	}
-
-	fn pathOf(self: *Disk, alloc: Allocator, loaded: cache.Cache, index: u32) ![]const u8 {
-		_ = self;
-		if (index == 0) return alloc.dupe(u8, loaded.root());
-
-		var names: std.ArrayList([]const u8) = .empty;
-		defer names.deinit(alloc);
-
-		var current = index;
-		while (current != 0) {
-			const node = loaded.nodes[current];
-			try names.append(alloc, loaded.nameOf(current));
-			current = node.parent;
-			if (current == scanner.none) break;
-		}
-
-		var out: std.Io.Writer.Allocating = .init(alloc);
-		const root = loaded.root();
-		if (root.len > 0 and root[root.len - 1] == '/') {
-			try out.writer.writeAll(root[0 .. root.len - 1]);
-		} else {
-			try out.writer.writeAll(root);
-		}
-
-		var position = names.items.len;
-		while (position > 0) {
-			position -= 1;
-			try out.writer.writeAll("/");
-			try out.writer.writeAll(names.items[position]);
-		}
-
-		return out.written();
 	}
 
 	pub fn render(self: *Disk, writer: *Writer) !void {
@@ -807,11 +722,7 @@ fn listRows(arena: Allocator, tab: Tab, body: []const u8) ![]const ListRow {
 	for (groups) |group| for (json.listAt(parsed.value, group)) |entry| {
 		const size: u64 = @intCast(@max(json.integer(json.field(entry, "size")), 0));
 		const size_text = try humanSize(arena, size);
-		var raw: std.json.ObjectMap = .empty;
-		if (entry == .object) {
-			var it = entry.object.iterator();
-			while (it.next()) |field| try raw.put(arena, field.key_ptr.*, field.value_ptr.*);
-		}
+		var raw: std.json.ObjectMap = if (entry == .object) try entry.object.clone(arena) else .empty;
 		try raw.put(arena, "sizeText", .{ .string = size_text });
 		const repo = json.textAt(entry, "repo");
 		try rows.append(arena, if (tab == .packages) .{
@@ -878,16 +789,14 @@ const LiveEntry = struct {
 	kind: scanner.Kind,
 };
 
-fn liveEntry(io: Io, allocator: Allocator, base: []const u8, name: []const u8) !LiveEntry {
-	_ = io;
+fn liveEntry(allocator: Allocator, base: []const u8, name: []const u8) !LiveEntry {
 	const path = if (std.mem.eql(u8, base, "/"))
 		try std.fmt.allocPrint(allocator, "/{s}", .{name})
 	else
 		try std.fmt.allocPrint(allocator, "{s}/{s}", .{ base, name });
 	defer allocator.free(path);
 
-	const z = try allocator.allocSentinel(u8, path.len, 0);
-	@memcpy(z, path);
+	const z = try allocator.dupeSentinel(u8, path, 0);
 	defer allocator.free(z);
 
 	var st: linux.Statx = undefined;
@@ -913,10 +822,24 @@ fn helperAvailable(io: Io) bool {
 	return proc.exists(io, guardmod.fsdSocket());
 }
 
+fn helperAction(alloc: Allocator, action: []const u8, first_key: []const u8, first: []const u8, second_key: []const u8, second: []const u8) !void {
+	var out: std.Io.Writer.Allocating = .init(alloc);
+	defer out.deinit();
+	try out.writer.writeAll("{\"action\":");
+	try json.encodeText(&out.writer, action);
+	try out.writer.print(",\"{s}\":", .{first_key});
+	try json.encodeText(&out.writer, first);
+	try out.writer.print(",\"{s}\":", .{second_key});
+	try json.encodeText(&out.writer, second);
+	try out.writer.writeAll("}");
+
+	var reply = try fsd.request(alloc, out.written());
+	reply.deinit();
+}
+
 fn deleteAbsolute(allocator: Allocator, path: []const u8) void {
-	const z = allocator.allocSentinel(u8, path.len, 0) catch return;
+	const z = allocator.dupeSentinel(u8, path, 0) catch return;
 	defer allocator.free(z);
-	@memcpy(z, path);
 	_ = linux.unlink(z.ptr);
 }
 
@@ -949,10 +872,8 @@ const StatFs = extern struct {
 };
 
 fn diskUsage(path: []const u8) Usage {
-	const allocator = std.heap.smp_allocator;
-	const z = allocator.allocSentinel(u8, path.len, 0) catch return .{};
-	defer allocator.free(z);
-	@memcpy(z, path);
+	const z = std.heap.smp_allocator.dupeSentinel(u8, path, 0) catch return .{};
+	defer std.heap.smp_allocator.free(z);
 
 	var st: StatFs = undefined;
 	const result = linux.syscall2(.statfs, @intFromPtr(z.ptr), @intFromPtr(&st));
@@ -968,7 +889,7 @@ fn diskUsage(path: []const u8) Usage {
 
 fn renderView(writer: *Writer, allocator: Allocator, loaded: cache.Cache, index: u32, depth: u32, top_n: u32, removed: []const []const u8) !void {
 	const node = loaded.nodes[index];
-	const path = try pathOfCache(allocator, loaded, index);
+	const path = try pathOf(allocator, loaded, index);
 
 	if (depth == 0) {
 		try writer.print("{{\"path\":{f},\"size\":{d},\"kind\":\"{s}\",\"children\":[]}}", .{
@@ -998,7 +919,7 @@ fn renderView(writer: *Writer, allocator: Allocator, loaded: cache.Cache, index:
 	var emitted: usize = 0;
 	for (children.items[0..@min(top_n, children.items.len)]) |entry| {
 		const child_node = loaded.nodes[entry.index];
-		const child_path = try pathOfCache(allocator, loaded, entry.index);
+		const child_path = try pathOf(allocator, loaded, entry.index);
 		if (isRemovedPath(removed, child_path)) continue;
 		if (emitted > 0) try writer.writeAll(",");
 		emitted += 1;
@@ -1035,11 +956,12 @@ fn childCount(loaded: cache.Cache, index: u32) u32 {
 }
 
 fn humanSize(allocator: Allocator, size: u64) ![]const u8 {
-	if (size >= 1024 * 1024 * 1024 * 1024) return std.fmt.allocPrint(allocator, "{d:.1} TB", .{@as(f64, @floatFromInt(size)) / (1024.0 * 1024.0 * 1024.0 * 1024.0)});
-	if (size >= 1024 * 1024 * 1024) return std.fmt.allocPrint(allocator, "{d:.1} GB", .{@as(f64, @floatFromInt(size)) / (1024.0 * 1024.0 * 1024.0)});
-	if (size >= 1024 * 1024) return std.fmt.allocPrint(allocator, "{d:.1} MB", .{@as(f64, @floatFromInt(size)) / (1024.0 * 1024.0)});
-	if (size >= 1024) return std.fmt.allocPrint(allocator, "{d:.1} kB", .{@as(f64, @floatFromInt(size)) / 1024.0});
-	return std.fmt.allocPrint(allocator, "{d} B", .{size});
+	const units = [_][]const u8{ "B", "kB", "MB", "GB", "TB" };
+	var value: f64 = @floatFromInt(size);
+	var unit: usize = 0;
+	while (unit + 1 < units.len and value >= 1024) : (unit += 1) value /= 1024;
+	if (unit == 0) return std.fmt.allocPrint(allocator, "{d} B", .{size});
+	return std.fmt.allocPrint(allocator, "{d:.1} {s}", .{ value, units[unit] });
 }
 
 fn kindName(kind: scanner.Kind) []const u8 {
@@ -1057,7 +979,7 @@ fn isRemovedPath(removed: []const []const u8, path: []const u8) bool {
 	return false;
 }
 
-fn pathOfCache(allocator: Allocator, loaded: cache.Cache, index: u32) ![]const u8 {
+fn pathOf(allocator: Allocator, loaded: cache.Cache, index: u32) ![]const u8 {
 	if (index == 0) return allocator.dupe(u8, loaded.root());
 
 	var names: std.ArrayList([]const u8) = .empty;
@@ -1086,17 +1008,6 @@ fn pathOfCache(allocator: Allocator, loaded: cache.Cache, index: u32) ![]const u
 	}
 
 	return out.written();
-}
-
-fn containsIgnoreCase(haystack: []const u8, needle: []const u8) bool {
-	if (needle.len == 0) return true;
-	if (needle.len > haystack.len) return false;
-
-	var index: usize = 0;
-	while (index + needle.len <= haystack.len) : (index += 1) {
-		if (std.ascii.eqlIgnoreCase(haystack[index .. index + needle.len], needle)) return true;
-	}
-	return false;
 }
 
 fn copyPath(io: Io, allocator: Allocator, from: []const u8, to: []const u8) !void {

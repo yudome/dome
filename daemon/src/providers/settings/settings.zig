@@ -16,16 +16,10 @@ const Output = struct {
 	scale: f64,
 };
 
-const OutputOut = struct {
-	name: []const u8,
-	mode: []const u8,
-	scale: f64,
-};
-
 const Out = struct {
 	fallbackMode: []const u8,
 	fallbackScale: f64,
-	outputs: []OutputOut,
+	outputs: []const Output,
 	record: []const u8,
 };
 
@@ -34,7 +28,6 @@ pub const Settings = struct {
 	io: Io,
 	hub: *Hub,
 	mutex: std.Io.Mutex = .init,
-	scratch: std.heap.ArenaAllocator,
 	fallback_mode: []u8 = &.{},
 	fallback_scale: f64 = 1,
 	outputs: std.ArrayListUnmanaged(Output) = .empty,
@@ -46,7 +39,6 @@ pub const Settings = struct {
 			.allocator = allocator,
 			.io = io,
 			.hub = hub,
-			.scratch = std.heap.ArenaAllocator.init(allocator),
 		};
 
 		return self;
@@ -63,7 +55,7 @@ pub const Settings = struct {
 	}
 
 	fn path(self: *Settings, allocator: Allocator) []const u8 {
-		return @constCast(paths.stateFile(self.io, allocator, "hypr/display.lua"));
+		return paths.stateFile(self.io, allocator, "hypr/display.lua");
 	}
 
 	fn watchLoop(self: *Settings) void {
@@ -106,8 +98,8 @@ pub const Settings = struct {
 		while (lines.next()) |raw| {
 			const line = std.mem.trim(u8, raw, " \t\r");
 
-			if (startsWithKey(line, "fallback")) {
-				const mode_at = std.mem.indexOf(u8, line, "mode") orelse 0;
+			if (std.mem.startsWith(u8, line, "fallback")) {
+				const mode_at = std.mem.find(u8, line, "mode") orelse 0;
 				const mode = quoted(line[mode_at..]) orelse "";
 				const scale = scaleAfter(line);
 
@@ -116,10 +108,10 @@ pub const Settings = struct {
 				continue;
 			}
 
-			if (std.mem.indexOf(u8, line, "[\"")) |at| {
-				const close = std.mem.indexOfScalarPos(u8, line, at + 2, '"') orelse continue;
+			if (std.mem.find(u8, line, "[\"")) |at| {
+				const close = std.mem.findScalarPos(u8, line, at + 2, '"') orelse continue;
 				const name = line[at + 2 .. close];
-				const mode_at = std.mem.indexOf(u8, line[close..], "mode") orelse continue;
+				const mode_at = std.mem.find(u8, line[close..], "mode") orelse continue;
 				const mode = quoted(line[close + mode_at ..]) orelse "";
 				const scale = scaleAfter(line);
 
@@ -136,18 +128,10 @@ pub const Settings = struct {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
 
-		_ = self.scratch.reset(.retain_capacity);
-		const arena = self.scratch.allocator();
-
-		var outputs: std.ArrayListUnmanaged(OutputOut) = .empty;
-		for (self.outputs.items) |entry| {
-			try outputs.append(arena, .{ .name = entry.name, .mode = entry.mode, .scale = entry.scale });
-		}
-
 		const out = Out{
 			.fallbackMode = self.fallback_mode,
 			.fallbackScale = self.fallback_scale,
-			.outputs = outputs.items,
+			.outputs = self.outputs.items,
 			.record = self.record,
 		};
 
@@ -155,21 +139,17 @@ pub const Settings = struct {
 	}
 };
 
-fn startsWithKey(line: []const u8, key: []const u8) bool {
-	return std.mem.startsWith(u8, line, key);
-}
-
 fn quoted(text: []const u8) ?[]const u8 {
-	const open = std.mem.indexOfScalar(u8, text, '"') orelse return null;
-	const close = std.mem.indexOfScalarPos(u8, text, open + 1, '"') orelse return null;
+	const open = std.mem.findScalar(u8, text, '"') orelse return null;
+	const close = std.mem.findScalarPos(u8, text, open + 1, '"') orelse return null;
 
 	return text[open + 1 .. close];
 }
 
 fn scaleAfter(line: []const u8) f64 {
-	const at = std.mem.indexOf(u8, line, "scale") orelse return 1;
+	const at = std.mem.find(u8, line, "scale") orelse return 1;
 	const rest = line[at + "scale".len ..];
-	const eq = std.mem.indexOfScalar(u8, rest, '=') orelse return 1;
+	const eq = std.mem.findScalar(u8, rest, '=') orelse return 1;
 	const value = std.mem.trim(u8, rest[eq + 1 ..], " \t,}");
 
 	var end: usize = 0;

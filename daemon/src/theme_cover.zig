@@ -34,8 +34,8 @@ fn loadTheme(allocator: Allocator, io: Io, path: []const u8) !Theme {
 	const palette_keys = [_][]const u8{ "borderFallbackColor", "cpuBase", "memoryBase", "weatherBase", "yellow", "red" };
 	var lines = std.mem.splitScalar(u8, body, '\n');
 	while (lines.next()) |raw| {
-		const line = std.mem.trim(u8, if (std.mem.indexOfScalar(u8, raw, '#')) |at| raw[0..at] else raw, " \t\r");
-		const equals = std.mem.indexOfScalar(u8, line, '=') orelse continue;
+		const line = std.mem.trim(u8, if (std.mem.findScalar(u8, raw, '#')) |at| raw[0..at] else raw, " \t\r");
+		const equals = std.mem.findScalar(u8, line, '=') orelse continue;
 		const key = std.mem.trim(u8, line[0..equals], " \t");
 		var value = std.mem.trim(u8, line[equals + 1 ..], " \t");
 		if (value.len < 2 or value[0] != '"' or value[value.len - 1] != '"') continue;
@@ -70,10 +70,8 @@ fn blend(pixels: []u8, x: usize, y: usize, color: Rgb, alpha: f32) void {
 	}
 }
 fn rect(pixels: []u8, x0: usize, y0: usize, x1: usize, y1: usize, color: Rgb) void {
-	var y = y0;
-	while (y < y1 and y < height) : (y += 1) {
-		var x = x0;
-		while (x < x1 and x < width) : (x += 1) blend(pixels, x, y, color, 1);
+	for (y0..@min(y1, height)) |y| {
+		for (x0..@min(x1, width)) |x| blend(pixels, x, y, color, 1);
 	}
 }
 fn render(allocator: Allocator, theme: Theme) ![]u8 {

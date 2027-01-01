@@ -3,14 +3,12 @@
 #include "capture.h"
 #include "glyphs.h"
 #include "glwin.h"
+#include "wl.h"
 
 #include <math.h>
-#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
-#include <unistd.h>
 
 #include <wayland-client.h>
 #include <EGL/egl.h>
@@ -27,7 +25,6 @@
 struct ov;
 
 struct view {
-	struct ov *ov;
 	int index;
 	char name[64];
 	int scale120;
@@ -75,17 +72,6 @@ struct ov {
 	int64_t deadline;
 };
 
-static int64_t now_ms(void) {
-	struct timespec ts;
-	clock_gettime(CLOCK_MONOTONIC, &ts);
-	return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
-static int fail(char *err, int len, const char *msg) {
-	if (err && len > 0) snprintf(err, len, "%s", msg);
-	return -1;
-}
-
 static int scalar(int v, int scale120) {
 	return v >= 0 ? (v * scale120 + 60) / 120 : -((-v * scale120 + 60) / 120);
 }
@@ -93,6 +79,16 @@ static int scalar(int v, int scale120) {
 static int native(double v, int scale120) {
 	if (scale120 <= 0) scale120 = 120;
 	return (int)lround(v * scale120 / 120.0);
+}
+
+static shot_rect drag_rect(const struct ov *o, int scale120) {
+	double x0 = o->drag_ax < o->drag_cx ? o->drag_ax : o->drag_cx;
+	double y0 = o->drag_ay < o->drag_cy ? o->drag_ay : o->drag_cy;
+	double x1 = o->drag_ax < o->drag_cx ? o->drag_cx : o->drag_ax;
+	double y1 = o->drag_ay < o->drag_cy ? o->drag_cy : o->drag_ay;
+	int nx0 = native(x0, scale120), nx1 = native(x1, scale120);
+	int ny0 = native(y0, scale120), ny1 = native(y1, scale120);
+	return (shot_rect){ nx0, ny0, nx1 - nx0, ny1 - ny0 };
 }
 
 void shot_scale_rect(int x, int y, int w, int h, int scale120, shot_rect *out) {
@@ -352,7 +348,6 @@ static void draw_text(struct ov *o, struct view *v, int x, int y, const char *te
 
 static void draw_view(struct ov *o, struct view *v) {
 	if (ensure_surface(o, v) != 0) return;
-	if (glw_surface_begin(&o->gl, &v->gs) != 0) return;
 
 	int w = v->img.w, h = v->img.h;
 	int scale = v->scale120 > 0 ? v->scale120 : 120;
@@ -378,13 +373,7 @@ static void draw_view(struct ov *o, struct view *v) {
 			have_sel = 1;
 		}
 	} else if (o->drag_active && o->drag_view == v->index) {
-		double x0 = o->drag_ax < o->drag_cx ? o->drag_ax : o->drag_cx;
-		double y0 = o->drag_ay < o->drag_cy ? o->drag_ay : o->drag_cy;
-		double x1 = o->drag_ax < o->drag_cx ? o->drag_cx : o->drag_ax;
-		double y1 = o->drag_ay < o->drag_cy ? o->drag_cy : o->drag_ay;
-		int nx0 = native(x0, v->scale120), nx1 = native(x1, v->scale120);
-		int ny0 = native(y0, v->scale120), ny1 = native(y1, v->scale120);
-		sel = (shot_rect){ nx0, ny0, nx1 - nx0, ny1 - ny0 };
+		sel = drag_rect(o, v->scale120);
 		if (sel.w > 0 && sel.h > 0) have_sel = 1;
 	}
 
@@ -603,13 +592,7 @@ static void pointer_button(void *data, struct wl_surface *surf, uint32_t button,
 
 	if (!o->drag_active || o->drag_view != o->ptr_view) return;
 
-	double x0 = o->drag_ax < o->drag_cx ? o->drag_ax : o->drag_cx;
-	double y0 = o->drag_ay < o->drag_cy ? o->drag_ay : o->drag_cy;
-	double x1 = o->drag_ax < o->drag_cx ? o->drag_cx : o->drag_ax;
-	double y1 = o->drag_ay < o->drag_cy ? o->drag_cy : o->drag_ay;
-	int nx0 = native(x0, v->scale120), nx1 = native(x1, v->scale120);
-	int ny0 = native(y0, v->scale120), ny1 = native(y1, v->scale120);
-	shot_rect r = { nx0, ny0, nx1 - nx0, ny1 - ny0 };
+	shot_rect r = drag_rect(o, v->scale120);
 	o->drag_active = 0;
 	if (r.w > 1 && r.h > 1) finish_rect(o, o->drag_view, r, -1);
 	else mark_all(o);
@@ -683,7 +666,6 @@ static void view_destroy(struct ov *o, struct view *v) {
 static int capture_view(struct ov *o, int index, const shot_output *req, char *err, int errlen) {
 	struct view *v = &o->views[index];
 	char why[128] = "";
-	v->ov = o;
 	v->index = index;
 	snprintf(v->name, sizeof v->name, "%s", req->name);
 	v->scale120 = req->scale120 > 0 ? req->scale120 : 120;
@@ -728,10 +710,10 @@ static int ov_open(struct ov *o, const shot_request *req, char *err, int errlen)
 		.global = reg_global,
 	};
 	if (glw_open(&o->gl, &listener, err, errlen) != 0) return -1;
-	if (!o->shell) return fail(err, errlen, "compositor lacks layer-shell");
+	if (!o->shell) return wl_fail(err, errlen, "compositor lacks layer-shell");
 
 	o->mode_allowed = req->window_mode;
-	if (gl_programs(o) != 0) return fail(err, errlen, "no GLES context");
+	if (gl_programs(o) != 0) return wl_fail(err, errlen, "no GLES context");
 	return 0;
 }
 
@@ -741,7 +723,7 @@ static int ov_freeze(struct ov *o, const shot_request *req, char *err, int errle
 		if (capture_view(o, i, &req->outputs[i], err, errlen) != 0) return -1;
 
 	for (int i = 0; i < req->n_outputs; i++)
-		if (map_view(o, i) != 0) return fail(err, errlen, "cannot map an overlay");
+		if (map_view(o, i) != 0) return wl_fail(err, errlen, "cannot map an overlay");
 
 	for (int i = 0; i < req->n_windows && o->n_wins < MAX_WINDOWS; i++) {
 		const shot_window *w = &req->windows[i];
@@ -765,7 +747,7 @@ int shot_select(const shot_request *req, shot_result *out, char *err, int errlen
 
 	memset(out, 0, sizeof *out);
 	if (err && errlen > 0) err[0] = 0;
-	if (!req || !req->outputs || req->n_outputs <= 0 || req->n_outputs > MAX_VIEWS) return fail(err, errlen, "no outputs");
+	if (!req || !req->outputs || req->n_outputs <= 0 || req->n_outputs > MAX_VIEWS) return wl_fail(err, errlen, "no outputs");
 
 	o.dim = req->dim;
 	o.edge = req->edge;
@@ -777,7 +759,7 @@ int shot_select(const shot_request *req, shot_result *out, char *err, int errlen
 	o.ptr_view = -1;
 	o.hover_view = -1;
 	o.finished_window = -1;
-	o.deadline = now_ms() + (req->timeout_ms > 0 ? req->timeout_ms : 120000);
+	o.deadline = wl_now_ms() + (req->timeout_ms > 0 ? req->timeout_ms : 120000);
 	if (req->font_path) snprintf(o.font_path, sizeof o.font_path, "%s", req->font_path);
 
 	if (ov_open(&o, req, err, errlen) != 0) goto done;
@@ -787,7 +769,7 @@ int shot_select(const shot_request *req, shot_result *out, char *err, int errlen
 		int all = 1;
 		for (int i = 0; i < o.n_views; i++) if (!o.views[i].configured) all = 0;
 		if (all) break;
-		int left = (int)(o.deadline - now_ms());
+		int left = (int)(o.deadline - wl_now_ms());
 		if (left <= 0 || glw_pump(&o.gl, left) < 0) {
 			o.cancelled = 1;
 			goto result;
@@ -798,7 +780,7 @@ int shot_select(const shot_request *req, shot_result *out, char *err, int errlen
 	redraw(&o);
 
 	while (!o.done) {
-		int left = (int)(o.deadline - now_ms());
+		int left = (int)(o.deadline - wl_now_ms());
 		if (left <= 0 || glw_pump(&o.gl, left) < 0) {
 			o.cancelled = 1;
 			break;
@@ -817,18 +799,18 @@ result:
 	shot_rect r = o.finish;
 	clamp_rect(&r, v->img.w, v->img.h);
 	if (r.w <= 0 || r.h <= 0) {
-		fail(err, errlen, "empty selection");
+		wl_fail(err, errlen, "empty selection");
 		goto done;
 	}
 	out->px = malloc((size_t)r.w * r.h * 4);
 	if (!out->px) {
-		fail(err, errlen, "out of memory");
+		wl_fail(err, errlen, "out of memory");
 		goto done;
 	}
 	if (shot_crop_rgba(v->img.px, v->img.w, v->img.h, r, out->px) != 0) {
 		free(out->px);
 		out->px = NULL;
-		fail(err, errlen, "crop failed");
+		wl_fail(err, errlen, "crop failed");
 		goto done;
 	}
 	out->len = (size_t)r.w * r.h * 4;

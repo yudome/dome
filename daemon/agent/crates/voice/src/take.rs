@@ -60,7 +60,6 @@ impl Take {
     fn from(&self) -> usize { self.seen.saturating_sub(LAP) }
 
     pub fn room(&self) -> bool { self.buf.len() < FULL }
-    pub fn held(&self) -> usize { self.buf.len() }
     pub fn finish(&mut self) { self.ending = true }
     pub fn ending(&self) -> bool { self.ending }
     pub fn heard(&self) -> bool { self.heard }
@@ -98,11 +97,9 @@ impl Take {
         let Some(last) = self.spans.last().copied() else {
             let keep = if self.ending { 0 } else { ROLL };
             self.drop_front(len.min(self.buf.len()).saturating_sub(keep));
-            if self.ending && self.buf.is_empty() { return Some(Say::Final(std::mem::take(&mut self.done))) }
-            if self.ending { return None }
+            if self.ending { return self.buf.is_empty().then(|| Say::Final(std::mem::take(&mut self.done))) }
             let still = secs(known.saturating_sub(self.quiet));
-            if !self.o.hold && ((!self.heard && still >= self.o.wait && self.o.wait > 0.0) || (self.heard && still >= self.o.silence)) { return Some(Say::Final(std::mem::take(&mut self.done))) }
-            return None;
+            return (!self.o.hold && ((!self.heard && still >= self.o.wait && self.o.wait > 0.0) || (self.heard && still >= self.o.silence))).then(|| Say::Final(std::mem::take(&mut self.done)));
         };
         self.heard = true;
         self.quiet = known - len.saturating_sub((last.1 * RATE as f32) as usize).min(known);
@@ -138,7 +135,7 @@ mod tests {
         let mut feed = chunks.into_iter();
         loop {
             match feed.next() { Some(c) => t.push(&c), None if stop => t.finish(), None => { assert!(longest <= RATE * 2, "voice detection reads only what is new"); return (parts, None, most) } }
-            most = most.max(t.held());
+            most = most.max(t.buf.len());
             while let Some(j) = t.next() {
                 let say = match j {
                     Job::Spans(p) => { longest = longest.max(p.len()); let s = fake(&p); t.spans(s, p.len()) }

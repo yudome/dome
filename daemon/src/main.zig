@@ -74,31 +74,23 @@ const fmt = @import("lib/text/fmt.zig");
 const sleep = @import("lib/sys/sleep.zig");
 const vsock = @import("providers/vms/vsock.zig");
 const environ = @import("lib/sys/environ.zig");
-const exec = @import("lib/sys/exec.zig");
 
 pub const allocator = std.heap.c_allocator;
 
 const Context = struct {
-	allocator: std.mem.Allocator,
-	io: std.Io,
 	hub: *hubmod.Hub,
 	opencode: *opencode.Opencode,
 	github: *github.Github,
-	plugins: *plugins.Plugins,
 	weather: *weather.Weather,
-	config: *config_provider.Config,
-	wallpaper: *wallpaper.Wallpaper,
-	ink: *ink.Ink,
-	terminal: *terminal.Terminal,
 	subscriptions: *subscriptions.Subscriptions,
 	control: wallpaper.Control,
 	vms: *vms.Vms,
 	lockscreen: *lockscreen.Lockscreen,
 	windows: *windows.Windows,
 	screen: *screen.Screen,
+	system: *system.System,
 	actions: *actions.Actions = undefined,
 	boot: u64,
-	socket_path: []const u8,
 };
 
 fn desktopChanged(ctx: *anyopaque, pending: workspaces.Changes) void {
@@ -345,21 +337,19 @@ fn remoteProbe(ctx: *anyopaque, a: std.mem.Allocator) anyerror!@import("provider
 	return source.resources.glance(source.io, a);
 }
 
-const RemoteGuard = struct { lockscreen: *lockscreen.Lockscreen, system: *system.System };
-
 fn remoteLock(ctx: *anyopaque) void {
-	const source: *RemoteGuard = @ptrCast(@alignCast(ctx));
-	source.lockscreen.lock();
+	const context: *Context = @ptrCast(@alignCast(ctx));
+	context.lockscreen.lock();
 }
 
 fn remoteLeave(ctx: *anyopaque) void {
-	const source: *RemoteGuard = @ptrCast(@alignCast(ctx));
-	source.system.logout();
+	const context: *Context = @ptrCast(@alignCast(ctx));
+	context.system.logout();
 }
 
 fn remoteBrace(ctx: *anyopaque, on: bool) void {
-	const source: *RemoteGuard = @ptrCast(@alignCast(ctx));
-	source.lockscreen.brace(on);
+	const context: *Context = @ptrCast(@alignCast(ctx));
+	context.lockscreen.brace(on);
 }
 
 fn remoteWanted(ctx: *anyopaque) bool {
@@ -739,17 +729,10 @@ fn run(io: std.Io) !void {
 
 	const context = try allocator.create(Context);
 	context.* = .{
-		.allocator = allocator,
-		.io = io,
 		.hub = hub,
 		.opencode = opencode_provider,
 		.github = github_provider,
-		.plugins = plugins_provider,
 		.weather = weather_provider,
-		.config = config_settings,
-		.wallpaper = wallpaper_provider,
-		.ink = ink_provider,
-		.terminal = terminal_engine,
 		.subscriptions = subscriptions_provider,
 		.control = .{
 			.allocator = allocator,
@@ -764,8 +747,8 @@ fn run(io: std.Io) !void {
 		.lockscreen = lockscreen_provider,
 		.windows = windows_provider,
 		.screen = screen_provider,
+		.system = system_provider,
 		.boot = @intCast(fmt.nowMs(io)),
-		.socket_path = socket_path,
 	};
 	context.actions = try actions.Actions.create(allocator, io, hub, .{ .ctx = context, .state = targetState }, .{ .ctx = context, .of = targetOf });
 	try hub.add(context.actions.provider());
@@ -783,9 +766,7 @@ fn run(io: std.Io) !void {
 	remote_provider.notes = .{ .ctx = notify_provider, .show = remoteNote };
 	remote_provider.probe = .{ .ctx = system_provider, .read = remoteProbe };
 	lockscreen_provider.reachable = .{ .ctx = remote_provider, .wanted = remoteWanted };
-	const remote_guard = try allocator.create(RemoteGuard);
-	remote_guard.* = .{ .lockscreen = lockscreen_provider, .system = system_provider };
-	remote_provider.guard = .{ .ctx = remote_guard, .lock = remoteLock, .brace = remoteBrace, .leave = remoteLeave };
+	remote_provider.guard = .{ .ctx = context, .lock = remoteLock, .brace = remoteBrace, .leave = remoteLeave };
 	remote_provider.stands = true;
 	lockscreen_provider.on_unlock = .{ .ctx = remote_provider, .run = remote.Remote.unlocked };
 	settings_service.onChange(.{ .ctx = remote_provider, .run = remote.Remote.changed });
@@ -817,9 +798,9 @@ fn run(io: std.Io) !void {
 	} else |err| std.debug.print("lupa: the planned jobs could not be read: {s}\n", .{@errorName(err)});
 	lockscreen_provider.on_lock = .{ .ctx = lupa_provider, .run = lupa.Lupa.interrupt };
 
-	std.debug.print("yudaemond listening on {s}\n", .{context.socket_path});
+	std.debug.print("yudaemond listening on {s}\n", .{socket_path});
 
-	hub.ipc = try ipc.Ipc.init(allocator, io, context.socket_path, .{
+	hub.ipc = try ipc.Ipc.init(allocator, io, socket_path, .{
 		.ctx = context,
 		.snapshots = hub.snapshots(),
 		.dismiss = dismissThunk,

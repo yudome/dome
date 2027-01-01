@@ -29,7 +29,6 @@ const STRANGERS: usize = 16;
 const CROWD: usize = 256;
 const CALLS: usize = 8;
 const COPIES: usize = 4;
-const NOTED: &[(&str, &str, &str)] = &[("system", "end", "ended")];
 const ALERTS: Duration = Duration::from_secs(30);
 const FIRST_LOOK: Duration = Duration::from_secs(3);
 const BYE: Duration = Duration::from_secs(2);
@@ -60,8 +59,6 @@ type Lupa = (Inbox<OwnedReadHalf>, OwnedWriteHalf);
 
 fn trouble(e: &anyhow::Error) -> Value { json!({"agent": {"ev": "error", "text": e.to_string()}}) }
 
-fn noted(target: &str, name: &str) -> Option<&'static str> { NOTED.iter().find(|n| (n.0, n.1) == (target, name)).map(|n| n.2) }
-
 fn told(r: Rights) -> Value { json!({"preset": r.preset(), "may": r}) }
 
 impl Gate {
@@ -80,8 +77,8 @@ impl Gate {
     async fn talk(self: Arc<Self>, s: Incoming, door: Arc<Semaphore>, crowd: Arc<Semaphore>) -> Result<()> {
         let Ok(meeting) = crowd.try_acquire_owned() else { s.refuse(); return Ok(()) };
         let line = timeout(WAIT, s).await.context("no connection")??;
-        let paired = self.keys.open(&line.remote_id().to_string()).is_ok();
-        let stranger = if paired { None } else {
+        let key = line.remote_id().to_string();
+        let stranger = if self.keys.open(&key).is_ok() { None } else {
             let Ok(slot) = door.try_acquire_owned() else { line.close(0u32.into(), b""); return Ok(()) };
             Some(slot)
         };
@@ -90,7 +87,7 @@ impl Gate {
         let mut inbox = Inbox::new(r, HELLO);
         let said = async {
             let Some(first) = timeout(WAIT, inbox.next()).await.context("nothing was said")?? else { return Ok(()) };
-            let device = self.greet(&first, &line.remote_id().to_string())?;
+            let device = self.greet(&first, &key)?;
             drop(stranger);
             put(&mut w, &json!({"hello": {"v": VERSION, "id": device.id, "computer": self.name, "rights": told(device.rights)}})).await?;
             inbox.max = LINE;
@@ -115,7 +112,7 @@ impl Gate {
                 look.tick().await;
                 if self.keys.now(device).is_err() { tokio::time::sleep(BYE).await; return }
                 let direct = net::direct(line);
-                self.sessions.send_if_modified(|all| all.iter_mut().find(|s| s.n == n).is_some_and(|s| std::mem::replace(&mut s.direct, direct) != direct));
+                self.mark(n, |s| std::mem::replace(&mut s.direct, direct) != direct);
             }
         };
         let files = async {
@@ -143,6 +140,10 @@ impl Gate {
     }
 
     fn rights(&self, who: Option<&Device>) -> Result<Rights> { who.map_or(Ok(Rights::all()), |d| self.keys.now(d)) }
+
+    fn mark(&self, n: usize, f: impl FnOnce(&mut Session) -> bool) {
+        self.sessions.send_if_modified(|all| all.iter_mut().find(|s| s.n == n).is_some_and(f));
+    }
 
     pub async fn here(&self, r: impl AsyncRead + Unpin, mut w: impl AsyncWrite + Unpin) -> Result<()> {
         put(&mut w, &json!({"hello": {"v": VERSION, "id": "", "computer": self.name, "rights": told(Rights::all())}})).await?;
@@ -201,7 +202,7 @@ impl Gate {
                     let rights = self.rights(who)?;
                     if v.get("ping").is_some() { 
                         put(w, &json!({"pong": true})).await?;
-                        if let (true, Some((_, line))) = (rights.has(Right::Hide) && hiding.load(Ordering::Relaxed), far) {
+                        if rights.has(Right::Hide) && hiding.load(Ordering::Relaxed) && let Some((_, line)) = far {
                             let (daemon, say, hiding, by) = (self.daemon.clone(), say.clone(), hiding.clone(), line.stable_id());
                             tokio::spawn(async move { if daemon.internal("remote", "beat", &json!({"by": by})).await.is_ok_and(|v| v["hidden"] == false) && hiding.swap(false, Ordering::Relaxed) { let _ = say.send(json!({"hidden": false})); } });
                         }
@@ -220,24 +221,24 @@ impl Gate {
                     else if let Some(ask) = v.get("screen") {
                         screen = None;
                         if !rights.has(Right::Screen) { put(w, &json!({"screen": {"trouble": FORBIDDEN}})).await? }
-                        else if let (true, Some((_, line))) = (ask.is_object(), far) { screen = Some(Task(tokio::spawn(screen::show(line.clone(), self.screen.clone(), ask.clone(), say.clone())))) }
+                        else if ask.is_object() && let Some((_, line)) = far { screen = Some(Task(tokio::spawn(screen::show(line.clone(), self.screen.clone(), ask.clone(), say.clone())))) }
                     }
                     else if let Some(run) = v.get("sound") {
                         sound = None;
                         if !rights.has(Right::Sound) { put(w, &json!({"sound": {"trouble": FORBIDDEN}})).await? }
-                        else if let (Some(run), Some((_, line))) = (run.as_u64(), far) { sound = Some(Task(tokio::spawn(sound::play(line.clone(), self.screen.clone(), run as u32, say.clone())))) }
+                        else if let Some(run) = run.as_u64() && let Some((_, line)) = far { sound = Some(Task(tokio::spawn(sound::play(line.clone(), self.screen.clone(), run as u32, say.clone())))) }
                     }
                     else if let Some(on) = v.get("clip") {
                         clip = None;
                         if !rights.has(Right::Clipboard) { put(w, &json!({"clip": {"trouble": FORBIDDEN}})).await? }
-                        else if let (true, Some((_, line))) = (on == true, far) { clip = Some(Task(tokio::spawn(clip::share(line.clone(), self.screen.clone(), say.clone())))) }
+                        else if on == true && let Some((_, line)) = far { clip = Some(Task(tokio::spawn(clip::share(line.clone(), self.screen.clone(), say.clone())))) }
                     }
                     else if let Some(i) = v.get("input") {
                         if !rights.has(Right::Input) { hands = None; if i.get("take").is_some() { put(w, &json!({"input": {"trouble": FORBIDDEN}})).await? } }
                         else if i.is_null() { hands = None }
                         else if let (Some(output), Some((_, line))) = (i["take"].as_str(), far) {
                             let n = line.stable_id();
-                            self.sessions.send_if_modified(|all| all.iter_mut().find(|s| s.n == n).is_some_and(|s| !std::mem::replace(&mut s.hands, true)));
+                            self.mark(n, |s| !std::mem::replace(&mut s.hands, true));
                             drop(hands.take()); hands = Some(input::Hands::new(self.screen.clone(), output, say.clone()))
                         }
                         else if let Some(h) = &hands { h.press(i) }
@@ -256,7 +257,7 @@ impl Gate {
                             let opened = match t["open"].as_u64() { Some(id) => self.shells.open(id, &t["size"], say.clone()), None => self.shells.start(&self.screen, &t["new"], say.clone(), who.map_or("", |d| &d.id)) };
                             match opened {
                                 Ok(s) => {
-                                    if let (Some(d), true) = (who, t.get("new").is_some()) { self.keys.note(&d.name, "opened a terminal")? }
+                                    if let Some(d) = who && t.get("new").is_some() { self.keys.note(&d.name, "opened a terminal")? }
                                     put(w, &json!({"term": {"tabs": self.shells.tabs(), "open": s.id}})).await?;
                                     seat = Some(s);
                                 }
@@ -281,7 +282,7 @@ impl Gate {
                                         hiding.store(on, Ordering::Relaxed);
                                         if let Some(who) = &who { let _ = keys.note(who, if on { "hid the screen" } else { "showed the screen again" }); }
                                     }
-                                    if let (Ok(v), Some(who), Some(what)) = (&said, who, noted(target, name)) { let _ = keys.note(&who, &format!("{what} {}", v["name"].as_str().unwrap_or("")).trim()); }
+                                    if let (Ok(v), Some(who), "system", "end") = (&said, who, target, name) { let _ = keys.note(&who, format!("ended {}", v["name"].as_str().unwrap_or("")).trim()); }
                                     match said {
                                         Ok(v) => json!({"answer": {"n": n, "ok": v}}),
                                         Err(e) => json!({"answer": {"n": n, "error": e.to_string()}}),

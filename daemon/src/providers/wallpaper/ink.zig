@@ -108,7 +108,7 @@ pub const Ink = struct {
 
 	pub const commands = [_]catalog.Command(Ink){
 		.{ .spec = .{ .name = "band", .summary = "Set the bar ink band height", .args = &.{catalog.i("band")}, .safety = .safe }, .run = cmdBand },
-		.{ .spec = .{ .name = "bare", .summary = "Toggle bare bar ink sampling", .args = &.{catalog.b("bare")}, .safety = .safe }, .run = cmdBare },
+		.{ .spec = .{ .name = "bare", .summary = "Toggle bare bar ink sampling", .args = &.{catalog.b("bare")}, .safety = .safe }, .run = cmdBand },
 	};
 
 	pub const calls = [_]catalog.Call(Ink){
@@ -122,12 +122,6 @@ pub const Ink = struct {
 	}
 
 	fn cmdBand(self: *Ink, value: json.Value) void {
-		const band = json.integer(json.field(value, "band"));
-		const bare = if (json.field(value, "bare") != null) json.flag(value, "bare") else null;
-		self.set(band, bare);
-	}
-
-	fn cmdBare(self: *Ink, value: json.Value) void {
 		const band = json.integer(json.field(value, "band"));
 		const bare = if (json.field(value, "bare") != null) json.flag(value, "bare") else null;
 		self.set(band, bare);
@@ -341,41 +335,39 @@ pub const Ink = struct {
 		const source = try a.dupeSentinel(u8, path, 0);
 
 		var out: Writer.Allocating = .init(alloc);
-		if (std.mem.eql(u8, method, "filmstrip")) {
-			const prefix = try std.fmt.allocPrintSentinel(a, "{s}/{x}-k", .{ dir, key }, 0);
-			var times: [32]f64 = undefined;
-			const strip = wallmod.filmstrip(source, 240, prefix, &times) orelse return error.DecodeFailed;
-			const still = if (self.stills) |store| store.get(store.ctx, path).still else 0;
-			try out.writer.print("{{\"fps\":{d},\"duration\":{d},\"still\":{d},\"frames\":[", .{ strip.fps, strip.duration, still });
-			for (times[0..strip.count], 0..) |t, index| {
-				if (index > 0) try out.writer.writeAll(",");
-				try out.writer.print("{{\"t\":{d},\"thumb\":", .{t});
-				try json.write(&out.writer, try std.fmt.allocPrint(a, "{s}{d:0>2}.jpg", .{ prefix[0..prefix.len], index }));
-				try out.writer.writeAll("}");
-			}
-			try out.writer.writeAll("]}");
-			return out.toOwnedSlice();
+		switch (std.meta.stringToEnum(enum { filmstrip, preview, frame }, method) orelse return error.UnknownMethod) {
+			.filmstrip => {
+				const prefix = try std.fmt.allocPrintSentinel(a, "{s}/{x}-k", .{ dir, key }, 0);
+				var times: [32]f64 = undefined;
+				const strip = wallmod.filmstrip(source, 240, prefix, &times) orelse return error.DecodeFailed;
+				const still = if (self.stills) |store| store.get(store.ctx, path).still else 0;
+				try out.writer.print("{{\"fps\":{d},\"duration\":{d},\"still\":{d},\"frames\":[", .{ strip.fps, strip.duration, still });
+				for (times[0..strip.count], 0..) |t, index| {
+					if (index > 0) try out.writer.writeAll(",");
+					try out.writer.print("{{\"t\":{d},\"thumb\":", .{t});
+					try json.write(&out.writer, try std.fmt.allocPrint(a, "{s}{d:0>2}.jpg", .{ prefix[0..prefix.len], index }));
+					try out.writer.writeAll("}");
+				}
+				try out.writer.writeAll("]}");
+				return out.toOwnedSlice();
+			},
+			.preview => {
+				const t = @max(0, json.numberAt(args, "t"));
+				const ms: u64 = @intFromFloat(t * 1000);
+				const dest = try std.fmt.allocPrintSentinel(a, "{s}/{x}-p{d}.jpg", .{ dir, key, ms }, 0);
+				if (!proc.exists(self.io, dest) and !wallmod.thumb(source, t, 1280, 85, dest)) return error.DecodeFailed;
+				try out.writer.writeAll("{\"thumb\":");
+				try json.write(&out.writer, dest);
+				try out.writer.print(",\"t\":{d}}}", .{t});
+				return out.toOwnedSlice();
+			},
+			.frame => {
+				const t = json.numberAt(args, "t");
+				if (t < 0) return error.BadTime;
+				self.saveStill(path, t);
+				return std.fmt.allocPrint(alloc, "{{\"t\":{d}}}", .{t});
+			},
 		}
-
-		if (std.mem.eql(u8, method, "preview")) {
-			const t = @max(0, json.numberAt(args, "t"));
-			const ms: u64 = @intFromFloat(t * 1000);
-			const dest = try std.fmt.allocPrintSentinel(a, "{s}/{x}-p{d}.jpg", .{ dir, key, ms }, 0);
-			if (!proc.exists(self.io, dest) and !wallmod.thumb(source, t, 1280, 85, dest)) return error.DecodeFailed;
-			try out.writer.writeAll("{\"thumb\":");
-			try json.write(&out.writer, dest);
-			try out.writer.print(",\"t\":{d}}}", .{t});
-			return out.toOwnedSlice();
-		}
-
-		if (std.mem.eql(u8, method, "frame")) {
-			const t = json.numberAt(args, "t");
-			if (t < 0) return error.BadTime;
-			self.saveStill(path, t);
-			return std.fmt.allocPrint(alloc, "{{\"t\":{d}}}", .{t});
-		}
-
-		return error.UnknownMethod;
 	}
 
 	/// Saves `t` as the still frame of `path` (the active wallpaper when empty) and shows it.
@@ -449,9 +441,9 @@ pub const Ink = struct {
 		if (!on) return;
 		var arena = std.heap.ArenaAllocator.init(self.allocator);
 		defer arena.deinit();
-		const lib = self.wallpaper orelse return;
-		const path = lib.still_path(self.io, arena.allocator(), "x") catch return;
-		std.Io.Dir.cwd().createDirPath(self.io, std.fs.path.dirname(path) orelse return) catch {};
+		if (self.wallpaper == null) return;
+		const dir = paths.cacheDir(self.io, arena.allocator());
+		std.Io.Dir.cwd().createDirPath(self.io, dir) catch {};
 	}
 
 	/// Draws plugin `id`'s saved still under the live grid; nothing when there is none yet.
@@ -651,7 +643,7 @@ pub const Ink = struct {
 		defer arena.deinit();
 
 		const allocator = arena.allocator();
-		const path = paths.cacheFile(self.io, self.allocator, "bar-ink.json");
+		const path = paths.cacheFile(self.io, allocator, "bar-ink.json");
 
 		var buffer: Writer.Allocating = .init(allocator);
 		self.render(&buffer.writer) catch return;
@@ -663,7 +655,7 @@ pub const Ink = struct {
 		defer arena.deinit();
 
 		const allocator = arena.allocator();
-		const path = paths.cacheFile(self.io, self.allocator, "bar-ink.json");
+		const path = paths.cacheFile(self.io, allocator, "bar-ink.json");
 
 		const raw = proc.readFile(self.io, allocator, path) catch return;
 		const parsed = json.parse(allocator, raw) catch return;
@@ -730,21 +722,20 @@ fn writePapers(writer: *Writer, papers: []const Paper, paused: bool) !void {
 fn inGuest(io: Io, allocator: Allocator) bool {
 	const vendor = proc.readFile(io, allocator, "/sys/class/dmi/id/sys_vendor") catch return false;
 	defer allocator.free(vendor);
-	return std.mem.indexOf(u8, vendor, "QEMU") != null;
+	return std.mem.find(u8, vendor, "QEMU") != null;
 }
 
 /// The host's ink for the guest: every guest output takes the verdict of the host's first output.
 fn hostInk(root: json.Value) ?[]const u8 {
 	const inks = json.field(root, "inks") orelse return null;
 	if (inks != .object) return null;
-	var names: std.ArrayListUnmanaged([]const u8) = .empty;
-	var buffer: [16][]const u8 = undefined;
-	names = .initBuffer(&buffer);
 	var it = inks.object.iterator();
-	while (it.next()) |entry| names.appendBounded(entry.key_ptr.*) catch break;
-	if (names.items.len == 0) return null;
-	sortmod.stable([]const u8, names.items, {}, lessThan);
-	const colour = json.text(inks.object.get(names.items[0]).?);
+	const head = it.next() orelse return null;
+	var name = head.key_ptr.*;
+	while (it.next()) |entry| {
+		if (std.mem.lessThan(u8, entry.key_ptr.*, name)) name = entry.key_ptr.*;
+	}
+	const colour = json.text(inks.object.get(name).?);
 	if (std.mem.eql(u8, colour, black_ink)) return black_ink;
 	if (std.mem.eql(u8, colour, white_ink)) return white_ink;
 	return null;
@@ -790,8 +781,7 @@ fn shouldPause(allocator: Allocator, mode: PauseMode, monitors_raw: []const u8, 
 
 fn configured(io: Io, allocator: Allocator) []const u8 {
 	const cfg = Settings.load(io, allocator) orelse return "fade";
-	const settings = paths.stateFile(io, allocator, "settings.lua");
-	const body = proc.readFile(io, allocator, settings) catch "";
+	const body = proc.readFile(io, allocator, paths.stateFile(io, allocator, "settings.lua")) catch "";
 
 	if (strmod.luaString(body, "wallpaperTransition")) |id| return id;
 
@@ -1061,6 +1051,6 @@ test "an unplugged output's wallpaper is kept but not published" {
 	var buffer: Writer.Allocating = .init(std.testing.allocator);
 	defer buffer.deinit();
 	try writePapers(&buffer.writer, &.{ .{ .output = "DP-1", .path = "/gone.mp4", .away = true }, .{ .path = "/a.png" } }, false);
-	try std.testing.expect(std.mem.indexOf(u8, buffer.written(), "gone") == null);
-	try std.testing.expect(std.mem.indexOf(u8, buffer.written(), "[{") != null);
+	try std.testing.expect(std.mem.find(u8, buffer.written(), "gone") == null);
+	try std.testing.expect(std.mem.find(u8, buffer.written(), "[{") != null);
 }

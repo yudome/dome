@@ -24,13 +24,13 @@ pub const Kind = enum { heap, js, gpu, driver, shm, files, code };
 
 pub fn kindOf(name: []const u8) Kind {
 	if (name.len == 0 or name[0] == '[') return if (std.mem.eql(u8, name, "[vdso]") or std.mem.eql(u8, name, "[vvar]") or std.mem.eql(u8, name, "[vsyscall]")) .code else .heap;
-	if (std.mem.indexOf(u8, name, "JSGCHeap") != null) return .js;
+	if (std.mem.find(u8, name, "JSGCHeap") != null) return .js;
 	if (std.mem.startsWith(u8, name, "/dev/nvidia") or std.mem.startsWith(u8, name, "/dev/dri") or std.mem.startsWith(u8, name, "anon_inode:")) return .gpu;
 	for ([_][]const u8{ "nvidia", "LLVM", "gallium", "libGL", "libEGL", "mesa", "vulkan", "libdrm", "/dri/" }) |driver| {
-		if (std.mem.indexOf(u8, name, driver) != null) return .driver;
+		if (std.mem.find(u8, name, driver) != null) return .driver;
 	}
 	if (std.mem.startsWith(u8, name, "/memfd:") or std.mem.startsWith(u8, name, "/dev/shm") or std.mem.startsWith(u8, name, "/SYSV")) return .shm;
-	if (std.mem.indexOf(u8, name, ".so") != null or std.mem.indexOf(u8, name, "/bin/") != null) return .code;
+	if (std.mem.find(u8, name, ".so") != null or std.mem.find(u8, name, "/bin/") != null) return .code;
 	return .files;
 }
 
@@ -75,8 +75,8 @@ pub fn foldSmaps(allocator: Allocator, body: []const u8, sample: *Sample) !void 
 	var lines = std.mem.splitScalar(u8, body, '\n');
 
 	while (lines.next()) |line| {
-		const first = line[0 .. std.mem.indexOfScalar(u8, line, ' ') orelse line.len];
-		if (first.len > 0 and first[first.len - 1] != ':' and std.mem.indexOfScalar(u8, first, '-') != null) {
+		const first = line[0 .. std.mem.findScalar(u8, line, ' ') orelse line.len];
+		if (first.len > 0 and first[first.len - 1] != ':' and std.mem.findScalar(u8, first, '-') != null) {
 			var words = std.mem.tokenizeScalar(u8, line, ' ');
 			for (0..5) |_| _ = words.next();
 			current = std.mem.trim(u8, words.rest(), " ");
@@ -120,9 +120,8 @@ fn measure(io: Io, allocator: Allocator, info: proc.ProcessInfo) Sample {
 	sample.threads = field(status, "Threads");
 
 	const path = std.fmt.allocPrint(allocator, "/proc/{d}/smaps", .{info.pid}) catch return sample;
-	if (proc.readFileLimit(io, allocator, path, 64 * 1024 * 1024)) |smaps| {
-		foldSmaps(allocator, smaps, &sample) catch {};
-	} else |_| {}
+	const smaps = proc.readFileLimit(io, allocator, path, 64 * 1024 * 1024) catch return sample;
+	foldSmaps(allocator, smaps, &sample) catch {};
 
 	return sample;
 }
@@ -327,6 +326,8 @@ fn writeTable(w: *Io.Writer, samples: []const Sample, maps: usize) !void {
 	}
 }
 
+const Verb = enum { measure, check, leak, blame, cpu };
+
 const Options = struct {
 	verb: []const u8 = "",
 	as_json: bool = false,
@@ -359,7 +360,7 @@ fn parseArgs(allocator: Allocator, args: []const []const u8) !Options {
 		} else if (std.mem.eql(u8, arg, "--budget")) {
 			options.budget = next;
 			index += 1;
-		} else if (options.verb.len == 0 and options.names.items.len == 0 and (std.mem.eql(u8, arg, "measure") or std.mem.eql(u8, arg, "check") or std.mem.eql(u8, arg, "leak") or std.mem.eql(u8, arg, "blame") or std.mem.eql(u8, arg, "cpu"))) {
+		} else if (options.verb.len == 0 and options.names.items.len == 0 and std.meta.stringToEnum(Verb, arg) != null) {
 			options.verb = arg;
 		} else if (std.mem.startsWith(u8, arg, "-")) {
 			return error.Usage;
@@ -457,7 +458,7 @@ fn gate(w: *Io.Writer, name: []const u8, what: []const u8, value: f64, limit: f6
 
 fn leak(io: Io, allocator: Allocator, w: *Io.Writer, spec: json.Value) !bool {
 	const pid = shellPid(io, allocator) orelse return error.NoShell;
-	const shell = try shellPath(allocator, pid);
+	const shell = try std.fmt.allocPrint(allocator, "/proc/{d}/exe", .{pid});
 	const warmup: usize = @intCast(@max(1, json.integer(json.field(spec, "warmup"))));
 	const rounds: usize = @intCast(@max(2, json.integer(json.field(spec, "rounds"))));
 	const settle: u64 = @intCast(@max(500, json.integer(json.field(spec, "settleMs"))));
@@ -591,6 +592,10 @@ const Blame = struct {
 		if (a.keptRssKb == b.keptRssKb) return a.openRssKb > b.openRssKb;
 		return a.keptRssKb > b.keptRssKb;
 	}
+
+	fn byOpenRss(_: void, a: Blame, b: Blame) bool {
+		return a.openRssKb > b.openRssKb;
+	}
 };
 
 fn showGrowth(w: *Io.Writer, growth: ?Growth) !void {
@@ -632,11 +637,7 @@ fn report(w: *Io.Writer, rows: []Blame, cpu: bool, as_json: bool) !void {
 		try w.writeAll("\n");
 	}
 	if (rows[0].keptRssKb > 0) try w.print("Repeat with 'nix run .#blame -- mem {s}' to check for cache warmup.\n", .{rows[0].surface});
-	sortmod.stable(Blame, rows, {}, struct {
-		fn more(_: void, a: Blame, b: Blame) bool {
-			return a.openRssKb > b.openRssKb;
-		}
-	}.more);
+	sortmod.stable(Blame, rows, {}, Blame.byOpenRss);
 	try w.writeAll("\nWhile open      total RSS  RSS delta  anon delta    PSS growth\n");
 	for (rows) |r| {
 		try w.print("{s:<15} {d:>9.1} {d:>10.1} {d:>10.1}", .{ r.surface, mb(r.rssKbWhileOpen), mb(r.openRssKb), mb(r.openKb) });
@@ -660,7 +661,7 @@ fn blame(io: Io, allocator: Allocator, w: *Io.Writer, spec: json.Value, options:
 		}
 	}
 	const pid = shellPid(io, allocator) orelse return error.NoShell;
-	const shell = try shellPath(allocator, pid);
+	const shell = try std.fmt.allocPrint(allocator, "/proc/{d}/exe", .{pid});
 	const settle: u64 = @intCast(@max(500, json.integer(json.field(spec, "settleMs"))));
 	const hold: u64 = @intCast(@max(500, 3 * json.integer(json.field(spec, "stepMs"))));
 	var rows: std.ArrayList(Blame) = .empty;
@@ -733,7 +734,7 @@ const Memory = struct { rss_kb: i64, anon_kb: i64, shared_kb: i64 };
 
 fn parseMemory(status: []const u8) !Memory {
 	const rss = field(status, "VmRSS");
-	if (rss <= 0 or std.mem.indexOf(u8, status, "RssAnon:") == null or std.mem.indexOf(u8, status, "RssShmem:") == null) return error.MissingMemoryCounters;
+	if (rss <= 0 or std.mem.find(u8, status, "RssAnon:") == null or std.mem.find(u8, status, "RssShmem:") == null) return error.MissingMemoryCounters;
 	return .{ .rss_kb = rss, .anon_kb = field(status, "RssAnon"), .shared_kb = field(status, "RssShmem") };
 }
 
@@ -742,10 +743,6 @@ fn shellMemory(io: Io, allocator: Allocator, pid: i32) !Memory {
 	const status = try proc.readFile(io, allocator, try std.fmt.bufPrint(&buf, "/proc/{d}/status", .{pid}));
 	defer allocator.free(status);
 	return parseMemory(status);
-}
-
-fn shellPath(allocator: Allocator, pid: i32) ![]const u8 {
-	return std.fmt.allocPrint(allocator, "/proc/{d}/exe", .{pid});
 }
 
 test "kindOf sorts mappings into buckets" {

@@ -3,16 +3,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 
 pub fn containsIgnoreCase(text: []const u8, needle: []const u8) bool {
-	if (needle.len == 0) return true;
-	if (needle.len > text.len) return false;
-
-	var index: usize = 0;
-
-	while (index + needle.len <= text.len) : (index += 1) {
-		if (std.ascii.eqlIgnoreCase(text[index .. index + needle.len], needle)) return true;
-	}
-
-	return false;
+	return std.ascii.findIgnoreCase(text, needle) != null;
 }
 
 pub fn fuzzyScore(arena: Allocator, text: []const u8, search: []const u8) ?f64 {
@@ -38,7 +29,7 @@ pub fn fuzzyMatch(target: []const u8, needle: []const u8) ?f64 {
 	if (needle.len == 0) return 0;
 	if (std.mem.eql(u8, target, needle)) return 1000;
 
-	var found = std.mem.indexOf(u8, target, needle) orelse return null;
+	var found = std.mem.find(u8, target, needle) orelse return null;
 	var bonus: f64 = 0;
 
 	while (true) {
@@ -47,9 +38,9 @@ pub fn fuzzyMatch(target: []const u8, needle: []const u8) ?f64 {
 			break;
 		}
 
-		if (std.mem.indexOfScalar(u8, " -_/.", target[found - 1]) != null) bonus = 100;
+		if (std.mem.findScalar(u8, " -_/.", target[found - 1]) != null) bonus = 100;
 
-		found = std.mem.indexOfPos(u8, target, found + 1, needle) orelse break;
+		found = std.mem.findPos(u8, target, found + 1, needle) orelse break;
 	}
 
 	const slack = @as(f64, @floatFromInt(target.len - needle.len));
@@ -58,13 +49,7 @@ pub fn fuzzyMatch(target: []const u8, needle: []const u8) ?f64 {
 }
 
 pub fn lowerAlloc(arena: Allocator, text: []const u8) ![]const u8 {
-	const out = try arena.alloc(u8, text.len);
-
-	for (text, 0..) |ch, index| {
-		out[index] = std.ascii.toLower(ch);
-	}
-
-	return out;
+	return std.ascii.allocLowerString(arena, text);
 }
 
 test "an exact name outranks a prefix and a miss scores nothing" {

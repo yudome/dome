@@ -31,7 +31,7 @@ impl Ocr for Tesseract {
 }
 
 pub fn lines(tsv: &str, scale: i32) -> Vec<Text> {
-    let mut out: Vec<(Vec<String>, Text)> = vec![];
+    let mut out: Vec<(Vec<&str>, Text)> = vec![];
     for l in tsv.lines().skip(1) {
         let f: Vec<&str> = l.splitn(12, '\t').collect();
         if f.len() < 12 || f[0] != "5" || f[11].trim().is_empty() { continue }
@@ -39,7 +39,7 @@ pub fn lines(tsv: &str, scale: i32) -> Vec<Text> {
         let sure = n(10) / 100.0;
         if sure < 0.2 { continue }
         let at = Rect { x: n(6) as i32 / scale, y: n(7) as i32 / scale, w: n(8) as i32 / scale, h: n(9) as i32 / scale };
-        let row: Vec<String> = f[1..5].iter().map(|s| s.to_string()).collect();
+        let row = f[1..5].to_vec();
         match out.last_mut().filter(|(r, t)| *r == row && at.x - (t.at.x + t.at.w) < t.at.h.max(at.h) * 3 / 2) {
             Some((_, t)) => { t.text += " "; t.text += f[11]; t.sure = t.sure.min(sure); t.at = crate::join(t.at, at); }
             None => out.push((row, Text { at, text: f[11].into(), sure })),

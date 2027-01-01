@@ -143,24 +143,22 @@ pub const Calendar = struct {
 		self.hub.publish();
 	}
 
-	pub fn shiftMonths(self: *Calendar, months: i64) void {
+	fn shiftBy(self: *Calendar, years: i64, months: i64) void {
 		self.mutex.lockUncancelable(self.io);
 		const date = fmt.dateFromDay(self.cursor);
-		const moved = shift(date.year, date.month, 0, months);
+		const moved = shift(date.year, date.month, years, months);
 		self.cursor = fmt.daysFromCivil(moved.year, moved.month, @min(date.day, fmt.daysInMonth(moved.year, moved.month)));
 		self.mutex.unlock(self.io);
 
 		self.hub.publish();
 	}
 
-	pub fn shiftYears(self: *Calendar, years: i64) void {
-		self.mutex.lockUncancelable(self.io);
-		const date = fmt.dateFromDay(self.cursor);
-		const moved = shift(date.year, date.month, years, 0);
-		self.cursor = fmt.daysFromCivil(moved.year, moved.month, @min(date.day, fmt.daysInMonth(moved.year, moved.month)));
-		self.mutex.unlock(self.io);
+	pub fn shiftMonths(self: *Calendar, months: i64) void {
+		self.shiftBy(0, months);
+	}
 
-		self.hub.publish();
+	pub fn shiftYears(self: *Calendar, years: i64) void {
+		self.shiftBy(years, 0);
 	}
 
 	pub fn reset(self: *Calendar) void {
@@ -227,19 +225,8 @@ fn today(io: Io, offset_ms: i64) Stamp {
 }
 
 fn shift(year: i64, month: i64, years: i64, months: i64) fmt.Date {
-	var moved = fmt.Date{ .year = year + years, .month = month + months, .day = 1 };
-
-	while (moved.month > 12) {
-		moved.month -= 12;
-		moved.year += 1;
-	}
-
-	while (moved.month < 1) {
-		moved.month += 12;
-		moved.year -= 1;
-	}
-
-	return moved;
+	const index = year * 12 + month - 1 + years * 12 + months;
+	return .{ .year = @divFloor(index, 12), .month = @mod(index, 12) + 1, .day = 1 };
 }
 
 fn weekdays(arena: Allocator, week_start: i64) ![]const []const u8 {

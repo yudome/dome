@@ -8,7 +8,6 @@ const claudemod = @import("claude.zig");
 const planmod = @import("quota.zig");
 const fmt = @import("../../lib/text/fmt.zig");
 const looper = @import("../../services/loop.zig");
-const sleep = @import("../../lib/sys/sleep.zig");
 const Settings = @import("../../services/settings.zig").Settings;
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -92,11 +91,7 @@ pub const Subscriptions = struct {
 	}
 
 	fn loop(self: *Subscriptions) void {
-		var waited: usize = 0;
-
-		while (waited < 40) : (waited += 1) sleep.ms(250);
-
-		var runner = looper.Loop{ .interval_ms = interval_ms };
+		var runner = looper.Loop{ .interval_ms = interval_ms, .first_ms = 10_000 };
 		runner.run(Subscriptions, self, tick);
 	}
 
@@ -119,11 +114,11 @@ pub const Subscriptions = struct {
 		defer self.mutex.unlock(self.io);
 		_ = self.shape_arena.reset(.retain_capacity);
 		const arena = self.shape_arena.allocator();
-		self.shape = .{
-			.opencode_title = cfg.text("agentPlanName", arena) orelse "OpenCode Go",
-			.opencode_icon = cfg.text("agentPlanIcon", arena) orelse "opencode",
-			.ring_warn = cfg.num("agentRingWarnPercent", 60),
-		};
+		var shape: Shape = .{};
+		shape.opencode_title = cfg.text("agentPlanName", arena) orelse shape.opencode_title;
+		shape.opencode_icon = cfg.text("agentPlanIcon", arena) orelse shape.opencode_icon;
+		shape.ring_warn = cfg.num("agentRingWarnPercent", shape.ring_warn);
+		self.shape = shape;
 	}
 
 	pub fn render(self: *Subscriptions, writer: *Writer) !void {
@@ -163,7 +158,7 @@ fn limitNamed(list: []const limits.Limit, title: []const u8) ?limits.Limit {
 
 fn ringFirst(_: void, a: RingOut, b: RingOut) bool {
 	if (a.percent != b.percent) return a.percent > b.percent;
-	if (a.resetsAt.len == 0 or b.resetsAt.len == 0) return b.resetsAt.len == 0 and a.resetsAt.len > 0;
+	if (a.resetsAt.len == 0 or b.resetsAt.len == 0) return a.resetsAt.len > 0;
 	return std.mem.order(u8, a.resetsAt, b.resetsAt) == .lt;
 }
 

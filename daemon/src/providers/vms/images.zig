@@ -6,10 +6,6 @@ const json = @import("../../lib/text/json.zig");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
 
-pub fn overlay(io: Io, allocator: Allocator, name: []const u8) ![]u8 {
-	return overlayFrom(io, allocator, name, "");
-}
-
 pub fn overlayFrom(io: Io, allocator: Allocator, name: []const u8, tag: []const u8) ![]u8 {
 	const repo = proc.repo(io, allocator);
 	const script = try std.fs.path.join(allocator, &.{ repo, "vm", "images" });
@@ -111,16 +107,6 @@ test "a relative path under vm/runs lands in the runs folder" {
 	try std.testing.expectEqualStrings("/s/vms/shots/a.png", try landing(a, "/repo", "/s/vms", "vm/runs/shots/a.png"));
 	try std.testing.expectEqualStrings("/repo/out.png", try landing(a, "/repo", "/s/vms", "out.png"));
 	try std.testing.expectEqualStrings("/tmp/a", try landing(a, "/repo", "/s/vms", "/tmp/a"));
-}
-
-pub fn ensure(io: Io, allocator: Allocator) !void {
-	const repo = proc.repo(io, allocator);
-	const script = try std.fs.path.join(allocator, &.{ repo, "vm", "images" });
-
-	const result = try exec.runWith(io, allocator, &.{ "bash", script, "ensure" }, .{ .limit = 1024 * 1024 });
-	defer result.deinit(allocator);
-
-	if (result.code != 0) return error.ImageFailed;
 }
 
 test "the boot files come from the first image in the chain that has a kernel" {

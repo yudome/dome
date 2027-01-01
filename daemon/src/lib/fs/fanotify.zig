@@ -31,12 +31,14 @@ pub const Watcher = struct {
 		_ = linux.close(self.fd);
 	}
 
-	pub fn mark(self: *Watcher, path: []const u8) !void {
+	fn markPath(self: *Watcher, path: []const u8, flags: linux.fanotify.MarkFlags, mask: linux.fanotify.MarkMask) !bool {
 		const z = try std.heap.smp_allocator.allocSentinel(u8, path.len, 0);
 		defer std.heap.smp_allocator.free(z);
 		@memcpy(z, path);
+		return linux.errno(linux.fanotify_mark(self.fd, flags, mask, linux.AT.FDCWD, z.ptr)) == .SUCCESS;
+	}
 
-		const flags: linux.fanotify.MarkFlags = .{ .ADD = true, .FILESYSTEM = true };
+	pub fn mark(self: *Watcher, path: []const u8) !void {
 		const mask: linux.fanotify.MarkMask = .{
 			.CREATE = true,
 			.DELETE = true,
@@ -46,21 +48,11 @@ pub const Watcher = struct {
 			.CLOSE_WRITE = true,
 			.ONDIR = true,
 		};
-
-		var result = linux.fanotify_mark(self.fd, flags, mask, linux.AT.FDCWD, z.ptr);
-		if (linux.errno(result) != .SUCCESS) {
-			const mount_flags: linux.fanotify.MarkFlags = .{ .ADD = true, .MOUNT = true };
-			result = linux.fanotify_mark(self.fd, mount_flags, mask, linux.AT.FDCWD, z.ptr);
-		}
-		if (linux.errno(result) != .SUCCESS) return error.MarkFailed;
+		if (try self.markPath(path, .{ .ADD = true, .FILESYSTEM = true }, mask)) return;
+		if (!try self.markPath(path, .{ .ADD = true, .MOUNT = true }, mask)) return error.MarkFailed;
 	}
 
 	pub fn markDir(self: *Watcher, path: []const u8) !void {
-		const z = try std.heap.smp_allocator.allocSentinel(u8, path.len, 0);
-		defer std.heap.smp_allocator.free(z);
-		@memcpy(z, path);
-
-		const flags: linux.fanotify.MarkFlags = .{ .ADD = true };
 		const mask: linux.fanotify.MarkMask = .{
 			.CREATE = true,
 			.DELETE = true,
@@ -71,9 +63,7 @@ pub const Watcher = struct {
 			.EVENT_ON_CHILD = true,
 			.ONDIR = true,
 		};
-
-		const result = linux.fanotify_mark(self.fd, flags, mask, linux.AT.FDCWD, z.ptr);
-		if (linux.errno(result) != .SUCCESS) return error.MarkFailed;
+		if (!try self.markPath(path, .{ .ADD = true }, mask)) return error.MarkFailed;
 	}
 
 	pub const Batch = struct {

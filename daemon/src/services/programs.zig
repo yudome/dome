@@ -1,4 +1,5 @@
 const std = @import("std");
+const escape = @import("../lib/text/escape.zig");
 const paths = @import("../lib/sys/paths.zig");
 const proc = @import("../lib/sys/proc.zig");
 const persist = @import("persist.zig");
@@ -44,12 +45,9 @@ fn render(arena: Allocator, body: []const u8, role: Role, command: []const u8) !
 	try out.writer.writeAll("return {\n");
 	for (roles) |each| {
 		const kept = if (each == role) command else value(arena, body, each) orelse continue;
-		try out.writer.print("    {s} = \"", .{@tagName(each)});
-		for (kept) |byte| {
-			if (byte == '"' or byte == '\\') try out.writer.writeByte('\\');
-			try out.writer.writeByte(byte);
-		}
-		try out.writer.writeAll("\",\n");
+		try out.writer.print("    {s} = ", .{@tagName(each)});
+		try escape.lua(&out.writer, kept);
+		try out.writer.writeAll(",\n");
 	}
 	try out.writer.writeAll("}\n");
 	return out.written();

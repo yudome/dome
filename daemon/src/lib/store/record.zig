@@ -159,7 +159,7 @@ pub const Journal = struct {
 
 	pub fn find(bytes: []const u8, from: usize, generation: u64) ?Batch {
 		var at = from;
-		while (std.mem.indexOfPos(u8, bytes, at, batch_magic)) |found| : (at = found + 1) {
+		while (std.mem.findPos(u8, bytes, at, batch_magic)) |found| : (at = found + 1) {
 			if (read(bytes, found, generation)) |batch_found| return batch_found;
 		}
 		return null;

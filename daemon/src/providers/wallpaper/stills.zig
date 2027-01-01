@@ -68,10 +68,7 @@ pub const Stills = struct {
 			self.mutex.unlock(self.io);
 			return;
 		};
-		slot.rest = seconds;
-		if (slot.mtime != stamp.mtime or slot.size != stamp.size) {
-			slot.* = .{ .rest = seconds };
-		}
+		if (slot.mtime != stamp.mtime or slot.size != stamp.size) slot.* = .{ .rest = seconds } else slot.rest = seconds;
 		self.mutex.unlock(self.io);
 		self.save();
 	}
@@ -211,8 +208,6 @@ pub const Stills = struct {
 		};
 		self.mutex.unlock(self.io);
 
-		const dir = cachepaths.stateDir(self.io, allocator);
-		std.Io.Dir.cwd().createDirPath(self.io, dir) catch {};
 		const path = cachepaths.stateFile(self.io, allocator, "wallpaper-videos.json");
 		proc.writeFileAtomic(self.io, self.allocator, path, buffer.written()) catch return;
 	}

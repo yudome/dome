@@ -205,7 +205,7 @@ pub const Files = struct {
 		const to = try Spot.exact(arena, change.to);
 		defer to.close(self.io);
 		switch (change.op) {
-			.made => to.dir.createDir(self.io, to.name, .default_dir) catch |err| return if (err == error.PathAlreadyExists) error.AlreadyExists else err,
+			.made => try makeDir(self.io, to),
 			.wrote => {
 				var file = to.dir.createFile(self.io, to.name, .{ .exclusive = true }) catch |err| return if (err == error.PathAlreadyExists) error.AlreadyExists else err;
 				defer file.close(self.io);
@@ -236,7 +236,7 @@ pub const Files = struct {
 			.extracted => {
 				const from = try self.checked(arena, step);
 				defer from.close(self.io);
-				to.dir.createDir(self.io, to.name, .default_dir) catch |err| return if (err == error.PathAlreadyExists) error.AlreadyExists else err;
+				try makeDir(self.io, to);
 				try self.tar(arena, &.{ "tar", "--extract", "--no-same-owner", "--no-same-permissions", "--keep-old-files", "--file", change.from, "--directory", change.to });
 			},
 			.edited, .trashed, .deleted, .restored => unreachable,
@@ -465,10 +465,7 @@ const Builder = struct {
 				const op: Op = if (request.action == .move) .moved else .copied;
 				const from = try self.sources(request);
 				const to = try self.files.resolve(self.arena, request.to);
-				if (from.len == 1 and self.namesFile(from[0], to)) {
-					const dir = try self.folder(std.fs.path.dirname(to) orelse return error.BadPath);
-					return self.transfer(op, from[0], try join(self.arena, dir, std.fs.path.basename(to)));
-				}
+				if (from.len == 1 and self.namesFile(from[0], to)) return self.transfer(op, from[0], try self.inFolder(to));
 				const dir = try self.folder(request.to);
 				for (from) |path| try self.transfer(op, path, try join(self.arena, dir, std.fs.path.basename(path)));
 			},
@@ -488,9 +485,7 @@ const Builder = struct {
 			},
 			.folder => _ = try self.folder(request.to),
 			.file => {
-				const to = try self.files.resolve(self.arena, request.to);
-				const dir = try self.folder(std.fs.path.dirname(to) orelse return error.BadPath);
-				const path = try join(self.arena, dir, std.fs.path.basename(to));
+				const path = try self.inFolder(try self.files.resolve(self.arena, request.to));
 				if (try self.files.emptied(self.scratch, path)) self.plan.risky = true;
 				try self.add(.{ .change = .{ .op = .wrote, .to = path }, .text = try self.arena.dupe(u8, request.text) });
 			},
@@ -519,17 +514,16 @@ const Builder = struct {
 				const from = try self.sources(request);
 				const to = try self.files.resolve(self.arena, request.to);
 				if (std.mem.indexOf(u8, std.fs.path.basename(to), ".tar") == null) return error.ArchiveType;
-				const dir = try self.folder(std.fs.path.dirname(to) orelse return error.BadPath);
+				const path = try self.inFolder(to);
 				for (from) |source| _ = try self.see(source) orelse return error.NotFound;
 				if (from.len == 0) return error.NothingMatches;
-				try self.add(.{ .change = .{ .op = .archived, .to = try join(self.arena, dir, std.fs.path.basename(to)) }, .sources = from });
+				try self.add(.{ .change = .{ .op = .archived, .to = path }, .sources = from });
 			},
 			.extract => {
 				const from = try self.single(request);
 				const seen = try self.see(from) orelse return error.NotFound;
-				const to = try self.files.resolve(self.arena, request.to);
-				const dir = try self.folder(std.fs.path.dirname(to) orelse return error.BadPath);
-				try self.add(.{ .change = .{ .op = .extracted, .from = from, .to = try join(self.arena, dir, std.fs.path.basename(to)) }, .seen = seen });
+				const to = try self.inFolder(try self.files.resolve(self.arena, request.to));
+				try self.add(.{ .change = .{ .op = .extracted, .from = from, .to = to }, .seen = seen });
 			},
 			.organize => try self.organize(request),
 		}
@@ -608,19 +602,15 @@ const Builder = struct {
 		return spot.path;
 	}
 
+	fn refuse(self: *Builder, path: []const u8, why: []const u8) !?Identity {
+		try self.skip(path, why);
+		return null;
+	}
+
 	fn see(self: *Builder, path: []const u8) !?Identity {
-		if (self.mounts.isRemoveProtected(path) or self.mounts.isMount(path, "/") or guardmod.hasPrefix(self.files.home, path)) {
-			try self.skip(path, "Protected");
-			return null;
-		}
-		for (self.files.private) |entry| if (guardmod.hasPrefix(entry, path)) {
-			try self.skip(path, "Protected");
-			return null;
-		};
-		for (self.mounts.mounts) |mount| if (guardmod.hasPrefix(mount, path)) {
-			try self.skip(path, "MountPoint");
-			return null;
-		};
+		if (self.mounts.isRemoveProtected(path) or self.mounts.isMount(path, "/") or guardmod.hasPrefix(self.files.home, path)) return self.refuse(path, "Protected");
+		for (self.files.private) |entry| if (guardmod.hasPrefix(entry, path)) return self.refuse(path, "Protected");
+		for (self.mounts.mounts) |mount| if (guardmod.hasPrefix(mount, path)) return self.refuse(path, "MountPoint");
 		const spot = try Spot.exact(self.arena, path);
 		defer spot.close(self.files.io);
 		const seen = spot.identity() catch |err| {
@@ -633,6 +623,11 @@ const Builder = struct {
 		}
 		if (!guardmod.hasPrefix(path, self.files.home)) self.plan.risky = true;
 		return seen;
+	}
+
+	fn inFolder(self: *Builder, to: []const u8) ![]const u8 {
+		const dir = try self.folder(std.fs.path.dirname(to) orelse return error.BadPath);
+		return join(self.arena, dir, std.fs.path.basename(to));
 	}
 
 	fn folder(self: *Builder, text: []const u8) ![]const u8 {
@@ -831,6 +826,10 @@ pub fn kindFolder(mime: []const u8) []const u8 {
 	};
 	for (parts) |part| if (std.mem.indexOf(u8, mime, part[0]) != null) return part[1];
 	return "Other";
+}
+
+fn makeDir(io: Io, to: Spot) !void {
+	to.dir.createDir(io, to.name, .default_dir) catch |err| return if (err == error.PathAlreadyExists) error.AlreadyExists else err;
 }
 
 fn isFolder(io: Io, path: []const u8) bool {

@@ -85,9 +85,14 @@ pub const Guard = struct {
 		allocator.free(self.mounts);
 	}
 
-	pub fn isProtected(self: *const Guard, path: []const u8, root: []const u8) bool {
+	fn blocked(self: *const Guard, path: []const u8) bool {
 		if (isSystem(path)) return true;
 		for (self.extra) |entry| if (hasPrefix(path, entry)) return true;
+		return false;
+	}
+
+	pub fn isProtected(self: *const Guard, path: []const u8, root: []const u8) bool {
+		if (self.blocked(path)) return true;
 
 		for (self.mounts) |mount| {
 			if (std.mem.eql(u8, mount, root)) continue;
@@ -108,9 +113,7 @@ pub const Guard = struct {
 	}
 
 	pub fn isRemoveProtected(self: *const Guard, path: []const u8) bool {
-		if (isSystem(path)) return true;
-		for (self.extra) |entry| if (hasPrefix(path, entry)) return true;
-		return false;
+		return self.blocked(path);
 	}
 
 	pub fn mountRoot(self: *const Guard, path: []const u8) []const u8 {
@@ -139,17 +142,8 @@ pub fn mountPoints(allocator: Allocator, io: Io) ![][]u8 {
 		if (line.len == 0) continue;
 
 		var fields = std.mem.tokenizeAny(u8, line, " \t");
-		var index: usize = 0;
-		var raw: []const u8 = "";
-
-		while (fields.next()) |field| : (index += 1) {
-			if (index == 4) {
-				raw = field;
-				break;
-			}
-		}
-
-		if (raw.len == 0) continue;
+		for (0..4) |_| _ = fields.next();
+		const raw = fields.next() orelse continue;
 		try out.append(allocator, try unescape(allocator, raw));
 	}
 

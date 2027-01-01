@@ -35,41 +35,40 @@ const fixed = [_]Entry{
 	.{ .id = "rootfs", .label = "rootfs builds", .path = "{home}/rootfs-build", .tool = "" },
 };
 
+fn loadEntries(io: Io, allocator: Allocator, home: []const u8) !std.ArrayList(Entry) {
+	var entries: std.ArrayList(Entry) = .empty;
+	for (fixed) |entry| {
+		try entries.append(allocator, .{
+			.id = entry.id,
+			.label = entry.label,
+			.path = try expand(allocator, entry.path, home),
+			.tool = entry.tool,
+			.root = entry.root,
+		});
+	}
+
+	const cache_root = try std.fmt.allocPrint(allocator, "{s}/.cache", .{home});
+	var dir = std.Io.Dir.cwd().openDir(io, cache_root, .{ .iterate = true }) catch return entries;
+	defer dir.close(io);
+	var it = dir.iterate();
+	while (try it.next(io)) |child| {
+		if (child.kind != .directory or !std.mem.startsWith(u8, child.name, "yudae")) continue;
+		try entries.append(allocator, .{
+			.id = try std.fmt.allocPrint(allocator, "yudae:{s}", .{child.name}),
+			.label = try allocator.dupe(u8, child.name),
+			.path = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ cache_root, child.name }),
+			.tool = "",
+		});
+	}
+	return entries;
+}
+
 pub fn render(io: Io, allocator: Allocator) ![]u8 {
 	var arena = std.heap.ArenaAllocator.init(allocator);
 	defer arena.deinit();
 	const inner = arena.allocator();
 	const home = proc.home(io, inner);
-
-	var entries: std.ArrayList(Entry) = .empty;
-	defer entries.deinit(inner);
-
-	for (fixed) |entry| {
-		try entries.append(inner, .{
-			.id = try inner.dupe(u8, entry.id),
-			.label = try inner.dupe(u8, entry.label),
-			.path = try expand(inner, entry.path, home),
-			.tool = try inner.dupe(u8, entry.tool),
-			.root = entry.root,
-		});
-	}
-
-	const yudae_dir = try std.fmt.allocPrint(inner, "{s}/.cache", .{home});
-	if (std.Io.Dir.cwd().openDir(io, yudae_dir, .{ .iterate = true })) |dir| {
-		defer dir.close(io);
-		var it = dir.iterate();
-		while (try it.next(io)) |child| {
-			if (child.kind != .directory) continue;
-			if (!std.mem.startsWith(u8, child.name, "yudae")) continue;
-
-			try entries.append(inner, .{
-				.id = try std.fmt.allocPrint(inner, "yudae:{s}", .{child.name}),
-				.label = try std.fmt.allocPrint(inner, "{s}", .{child.name}),
-				.path = try std.fmt.allocPrint(inner, "{s}/{s}", .{ yudae_dir, child.name }),
-				.tool = "",
-			});
-		}
-	} else |_| {}
+	const entries = try loadEntries(io, inner, home);
 
 	var total: u64 = 0;
 	var out: std.Io.Writer.Allocating = .init(allocator);
@@ -106,33 +105,7 @@ pub fn clean(io: Io, allocator: Allocator, args: json.Value, helper: bool) ![]u8
 	defer arena.deinit();
 	const inner = arena.allocator();
 	const home = proc.home(io, inner);
-
-	var entries: std.ArrayList(Entry) = .empty;
-
-	for (fixed) |entry| {
-		try entries.append(inner, .{
-			.id = entry.id,
-			.label = entry.label,
-			.path = try expand(inner, entry.path, home),
-			.tool = entry.tool,
-			.root = entry.root,
-		});
-	}
-
-	const cache_root = try std.fmt.allocPrint(inner, "{s}/.cache", .{home});
-	if (std.Io.Dir.cwd().openDir(io, cache_root, .{ .iterate = true })) |dir| {
-		defer dir.close(io);
-		var it = dir.iterate();
-		while (try it.next(io)) |child| {
-			if (child.kind != .directory or !std.mem.startsWith(u8, child.name, "yudae")) continue;
-			try entries.append(inner, .{
-				.id = try std.fmt.allocPrint(inner, "yudae:{s}", .{child.name}),
-				.label = child.name,
-				.path = try std.fmt.allocPrint(inner, "{s}/{s}", .{ cache_root, child.name }),
-				.tool = "",
-			});
-		}
-	} else |_| {}
+	const entries = try loadEntries(io, inner, home);
 
 	var matched: std.ArrayList(Entry) = .empty;
 	for (entries.items) |entry| {
@@ -177,7 +150,7 @@ pub fn clean(io: Io, allocator: Allocator, args: json.Value, helper: bool) ![]u8
 			const tool = if (std.mem.eql(u8, entry.tool, "journalctl")) "journal" else entry.tool;
 			try helperCache(inner, tool);
 		} else if (entry.tool.len > 0) {
-			const argv = toolArgv(inner, entry.tool, entry.path) catch {
+			const argv = toolArgv(entry.tool) catch {
 				try removePath(io, inner, entry.path);
 				continue;
 			};
@@ -248,12 +221,10 @@ fn dirSize(io: Io, allocator: Allocator, path: []const u8, depth: usize) u64 {
 	return total;
 }
 
-fn toolArgv(allocator: Allocator, tool: []const u8, path: []const u8) ![]const []const u8 {
-	_ = path;
+fn toolArgv(tool: []const u8) ![]const []const u8 {
 	if (std.mem.eql(u8, tool, "npm")) return &.{ "npm", "cache", "clean", "--force" };
 	if (std.mem.eql(u8, tool, "bun")) return &.{ "bun", "pm", "cache", "rm" };
 	if (std.mem.eql(u8, tool, "go")) return &.{ "go", "clean", "-modcache" };
-	_ = allocator;
 	return error.NoTool;
 }
 

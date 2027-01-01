@@ -23,7 +23,6 @@ pub const IndexEntry = struct {
 };
 
 pub const Index = struct {
-	data: []u8,
 	pool: []const u8,
 	refs: []IndexRef,
 	ids: []u32,
@@ -71,7 +70,6 @@ pub fn loadIndexFile(io: Io, allocator: Allocator) !*Index {
 	var decompress: std.compress.flate.Decompress = .init(&input, .gzip, &window);
 	var output: Io.Writer = .fixed(data);
 	try decompress.reader.streamExact64(&output, size);
-	if (output.end != data.len) return error.BadIndex;
 
 	return parseIndex(allocator, data);
 }
@@ -108,7 +106,6 @@ pub fn parseIndex(allocator: Allocator, data: []u8) !*Index {
 	errdefer allocator.destroy(index);
 
 	index.* = .{
-		.data = data,
 		.pool = data[index_header..pool_end],
 		.refs = refs,
 		.ids = ids,
@@ -139,15 +136,6 @@ pub fn parseIndex(allocator: Allocator, data: []u8) !*Index {
 		const id_len = std.mem.readInt(u16, data[pos + 29 ..][0..2], .little);
 		const id_end = @as(usize, id_start) + id_len;
 
-		entry.* = .{
-			.kind = data[pos],
-			.text = "",
-			.name = "",
-			.name_lower = "",
-			.id_start = id_start,
-			.id_count = id_len,
-		};
-
 		const text_off = readU32(data, pos + 1);
 		const text_len = readU32(data, pos + 5);
 		const name_off = readU32(data, pos + 9);
@@ -160,9 +148,14 @@ pub fn parseIndex(allocator: Allocator, data: []u8) !*Index {
 			!inPool(index.pool, lower_off, lower_len) or
 			id_end > ids.len) return error.BadIndex;
 
-		entry.text = index.pool[text_off..][0..text_len];
-		entry.name = index.pool[name_off..][0..name_len];
-		entry.name_lower = index.pool[lower_off..][0..lower_len];
+		entry.* = .{
+			.kind = data[pos],
+			.text = index.pool[text_off..][0..text_len],
+			.name = index.pool[name_off..][0..name_len],
+			.name_lower = index.pool[lower_off..][0..lower_len],
+			.id_start = id_start,
+			.id_count = id_len,
+		};
 	}
 
 	return index;

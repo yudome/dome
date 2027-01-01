@@ -12,25 +12,16 @@ const Io = std.Io;
 const Writer = std.Io.Writer;
 const Hub = hubmod.Hub;
 
-const Out = struct {
-	valid: bool,
-	x: f64,
-	y: f64,
-};
-
 pub const Cursor = struct {
 	allocator: Allocator,
 	io: Io,
 	hub: *Hub,
 	mutex: std.Io.Mutex = .init,
-	scratch: std.heap.ArenaAllocator,
 	x: f64 = 0,
 	y: f64 = 0,
 	valid: bool = false,
-	ready: bool = false,
 	last_sent: i64 = 0,
 	held: ?[2]f64 = null,
-	published: bool = false,
 
 	pub fn create(allocator: Allocator, io: Io, hub: *Hub) !*Cursor {
 		const self = try allocator.create(Cursor);
@@ -38,7 +29,6 @@ pub const Cursor = struct {
 			.allocator = allocator,
 			.io = io,
 			.hub = hub,
-			.scratch = std.heap.ArenaAllocator.init(allocator),
 		};
 
 		return self;
@@ -185,10 +175,7 @@ pub const Cursor = struct {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
 
-		_ = self.scratch.reset(.retain_capacity);
-
-		const out = Out{ .valid = self.valid, .x = self.x, .y = self.y };
-		try writer.print("{f}", .{std.json.fmt(out, .{})});
+		try json.write(writer, .{ .valid = self.valid, .x = self.x, .y = self.y });
 	}
 };
 
@@ -198,7 +185,6 @@ test "cursor lines parse two numbers" {
 		.io = std.Io.Threaded.global_single_threaded.io(),
 		.hub = undefined,
 		.valid = true,
-		.scratch = std.heap.ArenaAllocator.init(std.testing.allocator),
 	};
 
 	const point = cursor.parse("12.5 -3.25");

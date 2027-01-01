@@ -15,13 +15,11 @@ fn chart(bars: &[Bar], room: usize) -> Vec<Line<'static>> {
     let bars = &bars[bars.len().saturating_sub(space)..];
     let slot = (space / bars.len().max(1)).clamp(1, 8);
     let (wide, gap) = if slot > 1 { (slot - 1, " ") } else { (1, "") };
+    let fulls: Vec<usize> = bars.iter().map(|b| (b.tokens as f64 / most.max(1) as f64 * (TALL * 8) as f64).ceil() as usize).collect();
     let mut out: Vec<Line> = (0..TALL).rev().map(|level| {
         let mark = if level == TALL - 1 { short(most) } else if level == 0 { "0".into() } else { String::new() };
         let mut spans = vec![Span::raw(format!("{mark:>6}  ")).dark_gray()];
-        spans.extend(bars.iter().map(|b| {
-            let full = (b.tokens as f64 / most.max(1) as f64 * (TALL * 8) as f64).ceil() as usize;
-            Span::raw(format!("{}{gap}", STEPS[full.saturating_sub(level * 8).min(8)].repeat(wide))).fg(INK)
-        }));
+        spans.extend(fulls.iter().map(|full| Span::raw(format!("{}{gap}", STEPS[full.saturating_sub(level * 8).min(8)].repeat(wide))).fg(INK)));
         Line::from(spans)
     }).collect();
     let mut under = " ".repeat(8);
@@ -39,7 +37,7 @@ pub fn lines(u: &Usage, days: u32, room: usize) -> Vec<Line<'static>> {
     if t.requests == 0 { out.push(Line::from("Nothing used in this time").dark_gray()); return out }
     out.push(fact("Tokens", short(t.tokens()), format!("{} in, {} out", short(t.input), short(t.output))));
     out.push(fact("From cache", format!("{}%", percent(t.cached, t.input)), format!("{} of what went in", short(t.cached))));
-    out.push(fact("Requests", short(t.requests), format!("{} finished, {}, {} retried", percent(t.finished, t.requests).to_string() + "%", plural(t.calls, "model call"), short(t.retries))));
+    out.push(fact("Requests", short(t.requests), format!("{}% finished, {}, {} retried", percent(t.finished, t.requests), plural(t.calls, "model call"), short(t.retries))));
     if t.cost > 0.0 { out.push(fact("Cost", price(t.cost), "about, for models with a known price".into())) }
     out.push(Line::default());
     out.push(Line::from(if days == 1 { "Tokens by hour" } else { "Tokens by day" }).bold());

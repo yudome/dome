@@ -50,14 +50,11 @@ pub fn encodeTagged(allocator: Allocator, width: usize, height: usize, stride: u
 
 	try out.appendSlice(allocator, &signature);
 
-	var header: [13]u8 = undefined;
+	var header: [13]u8 = @splat(0);
 	std.mem.writeInt(u32, header[0..4], @intCast(width), .big);
 	std.mem.writeInt(u32, header[4..8], @intCast(height), .big);
 	header[8] = 8;
 	header[9] = 6;
-	header[10] = 0;
-	header[11] = 0;
-	header[12] = 0;
 	try chunk(allocator, &out, "IHDR", &header);
 	for (tags) |tag| {
 		const body = try std.mem.concat(allocator, u8, &.{ tag[0], "\x00", tag[1] });

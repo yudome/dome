@@ -82,17 +82,13 @@ pub fn run(io: Io, allocator: Allocator, argv: []const []const u8) !Result {
 }
 
 pub fn runWith(io: Io, allocator: Allocator, argv: []const []const u8, options: Options) !Result {
-	return runFull(io, allocator, argv, options.env, options.limit, options.cwd);
-}
-
-fn runFull(io: Io, allocator: Allocator, argv: []const []const u8, environ_map: ?*const std.process.Environ.Map, limit: usize, cwd: ?[]const u8) !Result {
 	var child = try start(io, .{
 		.argv = argv,
-		.cwd = if (cwd) |path| .{ .path = path } else .inherit,
+		.cwd = if (options.cwd) |path| .{ .path = path } else .inherit,
 		.stdin = .ignore,
 		.stdout = .pipe,
 		.stderr = .pipe,
-		.environ_map = environ_map,
+		.environ_map = options.env,
 	});
 
 	var multi_buffer: Io.File.MultiReader.Buffer(2) = undefined;
@@ -101,7 +97,7 @@ fn runFull(io: Io, allocator: Allocator, argv: []const []const u8, environ_map: 
 	defer multi.deinit();
 
 	while (multi.fill(64, .none)) |_| {
-		if (multi.reader(0).buffered().len > limit) {
+		if (multi.reader(0).buffered().len > options.limit) {
 			if (child.id) |pid| _ = std.posix.kill(pid, std.posix.SIG.KILL) catch {};
 			break;
 		}
@@ -113,14 +109,11 @@ fn runFull(io: Io, allocator: Allocator, argv: []const []const u8, environ_map: 
 
 	try multi.checkAnyError();
 
-	const term = child.wait(io) catch {
-		return .{ .code = 1, .out = try multi.toOwnedSlice(0), .err = try multi.toOwnedSlice(1) };
-	};
-
-	const code: u8 = switch (term) {
+	const term: ?std.process.Child.Term = child.wait(io) catch null;
+	const code: u8 = if (term) |finished| switch (finished) {
 		.exited => |status| status,
 		else => 1,
-	};
+	} else 1;
 
 	return .{ .code = code, .out = try multi.toOwnedSlice(0), .err = try multi.toOwnedSlice(1) };
 }

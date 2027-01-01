@@ -100,10 +100,7 @@ pub fn write(io: Io, allocator: Allocator, path: []const u8, scan: *const scanne
 	const w = &writer.interface;
 
 	try w.writeAll(std.mem.asBytes(&header));
-	if (header_size > @sizeOf(Header)) {
-		const zeros: [header_size]u8 = @splat(0);
-		try w.writeAll(zeros[0 .. header_size - @sizeOf(Header)]);
-	}
+	try w.splatByteAll(0, header_size - @sizeOf(Header));
 	try w.writeAll(std.mem.sliceAsBytes(scan.nodes.items));
 	try w.writeAll(scan.names.items);
 	try w.flush();

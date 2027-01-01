@@ -222,7 +222,8 @@ pub const Index = struct {
 				return sink.found < sink.out.len;
 			}
 		} = .{ .out = out };
-		self.scan(query, 0, std.math.maxInt(u32), &sink);
+		var walk = self.scanner(query);
+		_ = walk.run(0, std.math.maxInt(u32), &sink);
 		return sink.found;
 	}
 
@@ -239,11 +240,6 @@ pub const Index = struct {
 		if (self.gather(needle, &lists) == 0) return 0;
 		const span: usize = if (needle.len < 3) coarse else 1;
 		return lists[0].left * span * block_size;
-	}
-
-	pub fn scan(self: *const Index, query: []const u8, from: u32, to: u32, ctx: anytype) void {
-		var walk = self.scanner(query);
-		_ = walk.run(from, to, ctx);
 	}
 
 	pub fn scanner(self: *const Index, query: []const u8) Scanner {
@@ -411,10 +407,6 @@ pub fn tailMatch(name: []const u8, at: usize, needle: []const u8) bool {
 	return true;
 }
 
-pub fn contains(buf: *const [256]u8, len: usize, needle: []const u8) bool {
-	return firstFrom(buf, len, needle, 0) != null;
-}
-
 pub fn firstFrom(buf: *const [256]u8, len: usize, needle: []const u8, from: usize) ?usize {
 	if (needle.len == 0) return from;
 	if (needle.len > len) return null;
@@ -547,13 +539,13 @@ test "contains finds a lowered needle anywhere in the name" {
 	for (cases) |case| {
 		@memset(&buf, 'x');
 		@memcpy(buf[0..case.name.len], case.name);
-		try std.testing.expectEqual(case.want, contains(&buf, case.name.len, case.needle));
+		try std.testing.expectEqual(case.want, firstFrom(&buf, case.name.len, case.needle, 0) != null);
 	}
 	@memset(&buf, 'c');
-	try std.testing.expect(contains(&buf, 256, "cc"));
-	try std.testing.expect(!contains(&buf, 256, "cd"));
+	try std.testing.expect(firstFrom(&buf, 256, "cc", 0) != null);
+	try std.testing.expect(firstFrom(&buf, 256, "cd", 0) == null);
 	buf[255] = 'd';
-	try std.testing.expect(contains(&buf, 256, "cd"));
+	try std.testing.expect(firstFrom(&buf, 256, "cd", 0) != null);
 }
 
 test "fold lowers ascii, latin, greek and cyrillic in place" {

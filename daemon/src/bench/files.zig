@@ -94,7 +94,7 @@ pub fn run(io: Io, args: []const []const u8) !void {
 		try printRow(io, as_json, row);
 	}
 
-	if (baseline_row) |row| _ = try gate(io, allocator, row);
+	if (baseline_row) |row| try gate(io, allocator, row);
 }
 
 fn measure(io: Io, allocator: Allocator, root: []const u8, home: []const u8, out: []const u8, cold: bool, fixture: []const u8) !Row {
@@ -164,11 +164,7 @@ fn queryTimes(allocator: Allocator, loaded: *const index.Index) !struct { p50: f
 	}
 
 	if (samples.items.len == 0) return .{ .p50 = 0, .p99 = 0, .hit = hit };
-	sortmod.stable(f64, samples.items, {}, struct {
-		fn less(_: void, a: f64, b: f64) bool {
-			return a < b;
-		}
-	}.less);
+	sortmod.stable(f64, samples.items, {}, std.sort.asc(f64));
 
 	return .{
 		.p50 = samples.items[samples.items.len / 2],
@@ -213,7 +209,6 @@ fn live(io: Io, allocator: Allocator) !void {
 	try w.flush();
 }
 
-
 fn printRow(io: Io, as_json: bool, row: Row) !void {
 	var buffer: [8192]u8 = undefined;
 	var writer = std.Io.File.stdout().writer(io, &buffer);
@@ -228,20 +223,17 @@ fn printRow(io: Io, as_json: bool, row: Row) !void {
 	try w.flush();
 }
 
-
-fn gate(io: Io, allocator: Allocator, row: Row) !bool {
+fn gate(io: Io, allocator: Allocator, row: Row) !void {
 	const files_gate = switch (try report.baseline(io, allocator, "files", row, row.accuracy)) {
-		.missing => return false,
-		.seeded => return true,
+		.missing, .seeded => return,
 		.found => |section| section,
 	};
 
 	const baseline = json.number(json.field(files_gate, "entriesPerSecond"));
-	if (baseline <= 0) return false;
+	if (baseline <= 0) return;
 	if (row.entriesPerSecond < baseline * 0.8) {
 		std.debug.print("bench files: throughput {d:.0}/s below 80% of baseline {d:.0}/s\n", .{ row.entriesPerSecond, baseline });
 		std.process.exit(1);
 	}
-	return false;
 }
 

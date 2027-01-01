@@ -109,7 +109,7 @@ pub const Windows = struct {
 		const a = arena.allocator();
 		const client = try windowname.find(try hypr.clients(self.io, a), json.textAt(args, "window"));
 		const address = json.textAt(client, "address");
-		if (self.usingLua()) {
+		if (hypr.usingLua(self.io, self.allocator)) {
 			const done = try hypr.ctl(self.io, a, &.{ "eval", try std.fmt.allocPrint(a, "hl.dispatch(hl.dsp.window.close({{window = \"address:{s}\"}}))", .{address}) });
 			done.deinit(a);
 		} else _ = try hypr.request(self.io, a, try std.fmt.allocPrint(a, "dispatch closewindow address:{s}", .{address}));
@@ -144,7 +144,7 @@ pub const Windows = struct {
 		defer arena.deinit();
 
 		const allocator = arena.allocator();
-		const versions = self.versionsFile(allocator);
+		const versions = proc.readFile(self.io, allocator, paths.stateFile(self.io, allocator, "hypr/versions.json")) catch "";
 		const next = parseClients(allocator, body, parseVersions(allocator, versions)) catch return;
 
 		self.mutex.lockUncancelable(self.io);
@@ -165,15 +165,6 @@ pub const Windows = struct {
 		self.mutex.unlock(self.io);
 
 		self.hub.publish();
-	}
-
-	fn versionsFile(self: *Windows, allocator: Allocator) []const u8 {
-		const path = paths.stateFile(self.io, allocator, "hypr/versions.json");
-		return proc.readFile(self.io, allocator, path) catch "";
-	}
-
-	fn usingLua(self: *Windows) bool {
-		return hypr.usingLua(self.io, self.allocator);
 	}
 
 	pub fn setQuery(self: *Windows, query: []const u8) void {
@@ -249,7 +240,7 @@ pub const Windows = struct {
 	}
 
 	fn dispatch(self: *Windows, allocator: Allocator, address: []const u8, slot: i64, version: i64) void {
-		if (self.usingLua()) {
+		if (hypr.usingLua(self.io, self.allocator)) {
 			const script = std.fmt.allocPrint(allocator, "require(\"binds.versions\").visit({d}, {d}); hl.dispatch(hl.dsp.focus({{window = \"address:{s}\"}}))", .{ slot, version, address }) catch return;
 			const result = hypr.ctl(self.io, self.allocator, &.{ "eval", script }) catch return;
 			result.deinit(self.allocator);
@@ -505,10 +496,7 @@ fn cloneList(allocator: Allocator, next: []const Window) ![]Window {
 }
 
 fn freeWindow(allocator: Allocator, window: Window) void {
-	allocator.free(window.address);
-	allocator.free(window.title);
-	allocator.free(window.app_id);
-	allocator.free(window.workspace);
+	for ([_][]const u8{ window.address, window.title, window.app_id, window.workspace }) |value| allocator.free(value);
 }
 
 fn freeList(allocator: Allocator, list: []Window) void {

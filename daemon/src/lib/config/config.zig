@@ -1,5 +1,4 @@
 const std = @import("std");
-const sortmod = @import("../sort.zig");
 const proc = @import("../sys/proc.zig");
 const json = @import("../text/json.zig");
 const paths = @import("../sys/paths.zig");
@@ -65,7 +64,7 @@ pub const Config = struct {
 			try names.append(allocator, try allocator.dupe(u8, entry.name));
 		}
 
-		sortmod.stable([]u8, names.items, {}, struct {
+		std.mem.sort([]u8, names.items, {}, struct {
 			fn less(_: void, a: []u8, b: []u8) bool {
 				return std.mem.lessThan(u8, a, b);
 			}
@@ -92,7 +91,13 @@ pub const Config = struct {
 
 	pub fn readDir(io: Io, allocator: Allocator, dir: []const u8) ![]u8 {
 		const list = try Config.files(io, allocator, dir);
-		defer Config.freeFiles(allocator, list);
+		defer {
+			for (list) |file| {
+				allocator.free(file.name);
+				allocator.free(file.body);
+			}
+			allocator.free(list);
+		}
 
 		var out: std.ArrayList(u8) = .empty;
 		errdefer out.deinit(allocator);
@@ -101,14 +106,6 @@ pub const Config = struct {
 			try out.append(allocator, '\n');
 		}
 		return out.toOwnedSlice(allocator);
-	}
-
-	pub fn freeFiles(allocator: Allocator, list: []File) void {
-		for (list) |file| {
-			allocator.free(file.name);
-			allocator.free(file.body);
-		}
-		allocator.free(list);
 	}
 
 	pub fn parse(allocator: Allocator, text: []const u8) !Config {
@@ -142,6 +139,13 @@ pub const Config = struct {
 
 	pub fn get(self: Config, name: []const u8) ?Value {
 		return find(self.root, name);
+	}
+
+	fn array(self: Config, name: []const u8) []const Value {
+		return switch (find(self.root, name) orelse return &.{}) {
+			.array => |items| items,
+			else => &.{},
+		};
 	}
 
 	fn find(table: *Table, name: []const u8) ?Value {
@@ -199,51 +203,8 @@ pub const Config = struct {
 		};
 	}
 
-	pub fn numbers(self: Config, name: []const u8, allocator: Allocator) ![]i64 {
-		const items = switch (find(self.root, name) orelse return &.{}) {
-			.array => |items| items,
-			else => return &.{},
-		};
-
-		var out: std.ArrayList(i64) = .empty;
-		errdefer out.deinit(allocator);
-
-		for (items) |item| {
-			const value: i64 = switch (item) {
-				.integer => |n| n,
-				.float => |n| @intFromFloat(n),
-				else => continue,
-			};
-
-			try out.append(allocator, value);
-		}
-
-		return out.toOwnedSlice(allocator);
-	}
-
-	pub fn floats(self: Config, name: []const u8, allocator: Allocator) ![]f64 {
-		const items = switch (find(self.root, name) orelse return &.{}) {
-			.array => |items| items,
-			else => return &.{},
-		};
-
-		const out = try allocator.alloc(f64, items.len);
-		for (items, 0..) |item, index| {
-			out[index] = switch (item) {
-				.integer => |n| @floatFromInt(n),
-				.float => |n| n,
-				else => return error.NotANumber,
-			};
-		}
-
-		return out;
-	}
-
 	pub fn strings(self: Config, name: []const u8, allocator: Allocator) ![][]u8 {
-		const items = switch (find(self.root, name) orelse return &.{}) {
-			.array => |items| items,
-			else => return &.{},
-		};
+		const items = self.array(name);
 
 		var out: std.ArrayList([]u8) = .empty;
 		errdefer out.deinit(allocator);
@@ -261,10 +222,7 @@ pub const Config = struct {
 	}
 
 	pub fn tableString(self: Config, name: []const u8, index: usize, key: []const u8, allocator: Allocator) ?[]u8 {
-		const items = switch (find(self.root, name) orelse return null) {
-			.array => |items| items,
-			else => return null,
-		};
+		const items = self.array(name);
 
 		if (index >= items.len) return null;
 
@@ -280,10 +238,7 @@ pub const Config = struct {
 	}
 
 	pub fn codeTable(self: Config, name: []const u8, allocator: Allocator) ![]CodeRow {
-		const items = switch (find(self.root, name) orelse return &.{}) {
-			.array => |items| items,
-			else => return &.{},
-		};
+		const items = self.array(name);
 
 		var out: std.ArrayList(CodeRow) = .empty;
 		errdefer out.deinit(allocator);
@@ -335,10 +290,6 @@ pub fn readDir(io: Io, allocator: Allocator, dir: []const u8) ![]u8 {
 	return Config.readDir(io, allocator, dir);
 }
 
-pub fn freeFiles(allocator: Allocator, list: []File) void {
-	Config.freeFiles(allocator, list);
-}
-
 fn flatten(writer: *std.Io.Writer, table: *Table, first: *bool) !void {
 	for (table.entries.items) |entry| {
 		if (entry.value == .table) {
@@ -383,6 +334,8 @@ pub fn writeJson(writer: *std.Io.Writer, value: Value) !void {
 }
 
 const Error = error{ InvalidToml, OutOfMemory };
+
+const booleans = std.StaticStringMap(bool).initComptime(.{ .{ "true", true }, .{ "false", false } });
 
 const Parser = struct {
 	text: []const u8,
@@ -583,10 +536,9 @@ const Parser = struct {
 		const text = self.text[start..self.pos];
 		if (text.len == 0) return error.InvalidToml;
 
-		if (std.mem.eql(u8, text, "true")) return .{ .boolean = true };
-		if (std.mem.eql(u8, text, "false")) return .{ .boolean = false };
+		if (booleans.get(text)) |flag| return .{ .boolean = flag };
 
-		if (std.mem.indexOfAny(u8, text, ".eE") != null) {
+		if (std.mem.findAny(u8, text, ".eE") != null) {
 			return .{ .float = std.fmt.parseFloat(f64, text) catch return error.InvalidToml };
 		}
 
@@ -704,11 +656,10 @@ test "escapes decode glyphs and quotes" {
 	try std.testing.expectEqualStrings("a\\b", cfg.color("slashed").?);
 }
 
-test "arrays hold strings, numbers and tables" {
+test "arrays hold strings and tables" {
 	const text =
 		"[network]\n" ++
 		"icons = [\"a\", \"b\",]\n" ++
-		"fonts = [\n\t10,\n\t11,\n]\n" ++
 		"actions = [\n\t{ name = \"Suspend\", glyph = \"\\uF04B2\" },\n\t{ name = \"Reboot\", glyph = \"\\uEAD2\" },\n]\n" ++
 		"codes = [\n\t{ code = 0, name = \"Clear\", glyph = \"\\U000F0599\" },\n]\n";
 
@@ -723,12 +674,6 @@ test "arrays hold strings, numbers and tables" {
 
 	try std.testing.expectEqual(@as(usize, 2), icons.len);
 	try std.testing.expectEqualStrings("b", icons[1]);
-
-	const fonts = try cfg.numbers("fonts", std.testing.allocator);
-	defer std.testing.allocator.free(fonts);
-
-	try std.testing.expectEqual(@as(usize, 2), fonts.len);
-	try std.testing.expectEqual(@as(i64, 11), fonts[1]);
 
 	const rows = try cfg.codeTable("codes", std.testing.allocator);
 	defer {
@@ -745,7 +690,6 @@ test "arrays hold strings, numbers and tables" {
 	try std.testing.expectEqualStrings("\u{f0599}", rows[0].glyph);
 
 	try std.testing.expectEqual(@as(usize, 0), (try cfg.strings("missing", std.testing.allocator)).len);
-	try std.testing.expectEqual(@as(usize, 0), (try cfg.numbers("missing", std.testing.allocator)).len);
 	try std.testing.expectEqual(@as(usize, 0), (try cfg.codeTable("missing", std.testing.allocator)).len);
 }
 

@@ -188,8 +188,7 @@ impl App {
                 self.turns.push(Turn { session: self.session.clone(), id, voice: from == Front::Voice, text, ..Default::default() });
             }
             Event::Reply { text, done, .. } => if let Some(t) = self.open() { if done { t.finish(&text); t.cut = true } else { t.say(&text) } },
-            Event::Status { text } | Event::Show { text, .. } => self.note(text),
-            Event::Job { text, .. } => self.note(text),
+            Event::Status { text } | Event::Show { text, .. } | Event::Job { text, .. } => self.note(text),
             Event::End { id, end, text } => {
                 let session = self.session.clone();
                 if let Some(t) = self.turns.iter_mut().find(|t| t.session == session && t.id == id) {
@@ -201,19 +200,17 @@ impl App {
                 self.settle();
                 self.close();
                 self.menu = None;
-                let draft = if fill { std::mem::take(&mut self.input) } else { String::new() };
-                if fill { self.at = 0 }
+                let draft = if fill { self.at = 0; std::mem::take(&mut self.input) } else { String::new() };
                 let choices = if fill { vec![] } else if choices.is_empty() { vec!["Yes".into(), "No".into()] } else { choices.into_iter().map(|c| c.label).collect() };
                 self.question = Some(Question { id, q, on: None, fill, draft, choices });
             }
-            Event::Answered { id, yes, text } => if self.question.as_ref().is_some_and(|q| q.id == id) {
-                let q = self.question.as_ref().unwrap().q.clone();
+            Event::Answered { id, yes, text } => if let Some(q) = self.question.as_ref().filter(|q| q.id == id).map(|q| q.q.clone()) {
                 self.settle();
                 self.note(format!("{q} {}", if !yes { "No" } else if text.is_empty() { "Yes" } else { &text }));
             },
             Event::Models { now, loaded, plan } => (self.model, self.loaded, self.plan) = (now, loaded, Some(plan)),
             Event::Offers { list } => self.models = list,
-            Event::Logins { .. } => {}
+            Event::Logins { .. } | Event::Window { .. } => {}
             Event::Chats { list } => {
                 self.chats = list;
                 if std::mem::take(&mut self.wants) { if self.chats.is_empty() { self.error = "No earlier chats".into() } else { self.menu = Some(Menu { chats: true, on: 0, find: String::new() }) } }
@@ -222,7 +219,6 @@ impl App {
             Event::Usage { today, .. } => self.tokens = today.total(),
             Event::State { s } => { self.state = Some(s); if s == State::Acting && let Some(t) = self.open() { t.cut = true } }
             Event::Error { text } => self.error = text,
-            Event::Window { .. } => {}
         }
     }
 
@@ -317,7 +313,7 @@ impl App {
             KeyCode::Char('k') if ctrl => row.map(|r| Act::Memory("pin", json!({"id": r.id, "pinned": !r.pinned}))),
             KeyCode::Char('r') if ctrl => { if let Some(r) = row.filter(|r| r.editable) { s.edit = Some(r.id); self.write(r.text) } None }
             KeyCode::Char('x') if ctrl => { if sure { return Some(row.map(|r| Act::Memory("forget", json!({"ids": [r.id]})))) } s.sure = row.is_some(); None }
-            KeyCode::Char('o' | 'p' | 'j' | 'k' | 'x') if ctrl => None,
+            KeyCode::Char('o' | 'p' | 'j') if ctrl => None,
             _ => {
                 let before = self.input.clone();
                 let _ = self.typing(k, ctrl, None);
@@ -471,7 +467,7 @@ impl App {
         match self.state { Some(State::Looking) => ("▮ ▮", "Looking", INK), Some(State::Acting) => ("▬ ▬", "Working", INK), _ => ("▀ ▀", "Thinking", INK) }
     }
 
-    fn shelving(&self, s: &Shelf, room: usize) -> (Vec<Line<'static>>, (usize, usize)) {
+    fn shelving(s: &Shelf, room: usize) -> (Vec<Line<'static>>, (usize, usize)) {
         let (mut out, mut spot) = (vec![], (0, 0));
         for (i, r) in s.rows.iter().enumerate() {
             let from = out.len();
@@ -583,7 +579,7 @@ impl App {
         let [talk, base] = Layout::vertical([Constraint::Min(0), Constraint::Length(below)]).areas(area);
         let inner = talk.width.saturating_sub(2) as usize;
         let Some(s) = &self.shelf else { return };
-        let (lines, (from, to)) = if s.tab == "usage" && s.ready && s.said.is_empty() { (usage::lines(&s.usage, s.days, inner), (s.top, s.top)) } else { self.shelving(s, inner) };
+        let (lines, (from, to)) = if s.tab == "usage" && s.ready && s.said.is_empty() { (usage::lines(&s.usage, s.days, inner), (s.top, s.top)) } else { Self::shelving(s, inner) };
         let high = talk.height as usize;
         let last = lines.len().saturating_sub(high);
         let top = if s.tab == "usage" { from } else { to.saturating_sub(high).min(from) }.min(last);
@@ -732,10 +728,9 @@ async fn drive(sock: &Path, link: Link, private: bool) -> anyhow::Result<()> {
                 (wide, high) = size()?;
                 paper.resize(wide as usize, high as usize);
             }
-            line = hear(&mut link) => match line {
-                Some(l) => if let Ok(e) = serde_json::from_str(&l) { app.apply(e) },
-                None => { link = None; app.lost(End::Failed) }
-            },
+            line = hear(&mut link) => if let Some(l) = line {
+                if let Ok(e) = serde_json::from_str(&l) { app.apply(e) }
+            } else { link = None; app.lost(End::Failed) },
         }
         match act {
             None => {}
@@ -750,7 +745,7 @@ async fn drive(sock: &Path, link: Link, private: bool) -> anyhow::Result<()> {
             Some(Act::Pair(args)) => { let _ = found.send((0, Ok(Found::Paired(crate::pair(&args))))); }
             Some(Act::Plan(what)) => {
                 if let Err(e) = desk.internal("lupa", "plan", &json!({"do": what})).await { app.error = e.to_string() }
-                if link.is_none() && what != "usage" { link = Link::open(sock).await.ok() }
+                if link.is_none() { link = Link::open(sock).await.ok() }
             }
             Some(act) => if let Some(s) = &app.shelf {
                 let (tab, days, query, asked, desk, found) = (s.tab, s.days, app.input.clone(), s.asked, desk.clone(), found.clone());

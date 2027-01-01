@@ -7,6 +7,8 @@ const json = @import("../../lib/text/json.zig");
 const color = @import("../../lib/text/color.zig");
 const Settings = @import("../../services/settings.zig").Settings;
 const proc = @import("../../lib/sys/proc.zig");
+const exec = @import("../../lib/sys/exec.zig");
+const hypr = @import("../../lib/desktop/hypr.zig");
 const inhibit = @import("../../lib/sys/inhibit.zig");
 const looper = @import("../../services/loop.zig");
 const resources = @import("resources.zig");
@@ -381,24 +383,20 @@ pub const System = struct {
 	}
 
 	fn specLine(allocator: Allocator, info: CpuInfo) ![]u8 {
-		var out: std.ArrayList(u8) = .empty;
-		errdefer out.deinit(allocator);
+		var out: std.Io.Writer.Allocating = .init(allocator);
+		errdefer out.deinit();
 
-		var buf: [64]u8 = undefined;
-
-		if (info.threads > 0) try out.appendSlice(allocator, try std.fmt.bufPrint(&buf, "{d} threads", .{info.threads}));
-		if (info.cores > 0 and info.cores != info.threads) try out.appendSlice(allocator, try std.fmt.bufPrint(&buf, "{s}{d} cores", .{if (out.items.len > 0) "  " else "", info.cores}));
-		if (info.mhz > 0) try out.appendSlice(allocator, try std.fmt.bufPrint(&buf, "{s}{d:.1} GHz", .{if (out.items.len > 0) "  " else "", info.mhz / 1000}));
+		if (info.threads > 0) try out.writer.print("{d} threads", .{info.threads});
+		if (info.cores > 0 and info.cores != info.threads) try out.writer.print("{s}{d} cores", .{if (out.written().len > 0) "  " else "", info.cores});
+		if (info.mhz > 0) try out.writer.print("{s}{d:.1} GHz", .{if (out.written().len > 0) "  " else "", info.mhz / 1000});
 		if (info.cache > 0) {
-			const part = if (info.cache >= 1024)
-				try std.fmt.bufPrint(&buf, "{s}{d} MB", .{if (out.items.len > 0) "  " else "", @as(i64, @intFromFloat(@round(info.cache / 1024)))})
+			if (info.cache >= 1024)
+				try out.writer.print("{s}{d} MB", .{if (out.written().len > 0) "  " else "", @as(i64, @intFromFloat(@round(info.cache / 1024)))})
 			else
-				try std.fmt.bufPrint(&buf, "{s}{d} KB", .{if (out.items.len > 0) "  " else "", @as(i64, @intFromFloat(info.cache))});
-
-			try out.appendSlice(allocator, part);
+				try out.writer.print("{s}{d} KB", .{if (out.written().len > 0) "  " else "", @as(i64, @intFromFloat(info.cache))});
 		}
 
-		return out.toOwnedSlice(allocator);
+		return out.toOwnedSlice();
 	}
 
 	fn loadCpuInfo(self: *System) void {
@@ -444,25 +442,13 @@ pub const System = struct {
 	}
 
 	fn sampleCpu(self: *System) void {
-		var buffer: [16384]u8 = undefined;
-		var file = std.Io.Dir.cwd().openFile(self.io, "/proc/stat", .{}) catch return;
-		defer file.close(self.io);
-
-		var reader = file.reader(self.io, &buffer);
-		var list: std.ArrayList(u8) = .empty;
-		defer list.deinit(self.allocator);
-
-		var chunk: [4096]u8 = undefined;
-		while (true) {
-			const count = reader.interface.readSliceShort(&chunk) catch break;
-			if (count == 0) break;
-			list.appendSlice(self.allocator, chunk[0..count]) catch break;
-		}
+		const body = proc.readFile(self.io, self.allocator, "/proc/stat") catch return;
+		defer self.allocator.free(body);
 
 		var now: [max_cores + 1][4]i64 = undefined;
 		var count_cores: usize = 0;
 
-		var lines = std.mem.splitScalar(u8, list.items, '\n');
+		var lines = std.mem.splitScalar(u8, body, '\n');
 		while (lines.next()) |line| {
 			if (!std.mem.startsWith(u8, line, "cpu")) continue;
 			if (count_cores >= max_cores + 1) break;
@@ -652,11 +638,11 @@ pub const System = struct {
 
 			all.append(self.allocator, candidate) catch {};
 
-			insertTopByMem(&mem_top, &mem_count, candidate);
+			insertTop(&mem_top, &mem_count, candidate, "rss_kb");
 
 			if (delta <= 0 and !first) continue;
 
-			insertTop(&top, &top_count, candidate);
+			insertTop(&top, &top_count, candidate, "cpu");
 		}
 
 		self.previous.deinit(self.allocator);
@@ -674,25 +660,10 @@ pub const System = struct {
 		previous_all.deinit(self.allocator);
 	}
 
-	fn insertTopByMem(list: *[max_top]Process, count: *usize, candidate: Process) void {
+	fn insertTop(list: *[max_top]Process, count: *usize, candidate: Process, comptime field: []const u8) void {
 		var at: usize = 0;
 
-		while (at < count.* and list[at].rss_kb >= candidate.rss_kb) : (at += 1) {}
-
-		if (at >= max_top) return;
-
-		const limit = @min(count.*, max_top - 1);
-		var index = limit;
-		while (index > at) : (index -= 1) list[index] = list[index - 1];
-
-		list[at] = candidate;
-		if (count.* < max_top) count.* += 1;
-	}
-
-	fn insertTop(list: *[max_top]Process, count: *usize, candidate: Process) void {
-		var at: usize = 0;
-
-		while (at < count.* and list[at].cpu >= candidate.cpu) : (at += 1) {}
+		while (at < count.* and @field(list[at], field) >= @field(candidate, field)) : (at += 1) {}
 
 		if (at >= max_top) return;
 
@@ -705,9 +676,6 @@ pub const System = struct {
 	}
 
 	pub fn logout(self: *System) void {
-		const exec = @import("../../lib/sys/exec.zig");
-		const hypr = @import("../../lib/desktop/hypr.zig");
-
 		if (exec.run(self.io, self.allocator, &.{ "systemctl", "start", "greetd" })) |result| {
 			result.deinit(self.allocator);
 		} else |_| {}
@@ -740,7 +708,6 @@ pub const System = struct {
 
 	fn governorThread(self: *System, name: []u8) void {
 		defer self.allocator.free(name);
-		const exec = @import("../../lib/sys/exec.zig");
 		const result = exec.run(self.io, self.allocator, &governorCommand(name)) catch return;
 		defer result.deinit(self.allocator);
 		const cancelled = 126;
@@ -901,6 +868,8 @@ pub const System = struct {
 			try graph.append(arena, @round(self.cpu_graph[at] * 10) / 10);
 		}
 
+		const foreground = try inkText(arena, self.palette.foreground);
+
 		var processes: std.ArrayListUnmanaged(ProcessOut) = .empty;
 		for (self.top[0..self.top_count]) |*entry| {
 			const load = @round(entry.cpu * 10) / 10;
@@ -912,7 +881,7 @@ pub const System = struct {
 				.value = load,
 				.valueText = try std.fmt.allocPrint(arena, "{d:.1}%", .{entry.cpu}),
 				.picture = self.pictureOf(entry.pid),
-				.color = try inkText(arena, self.palette.foreground),
+				.color = foreground,
 			});
 		}
 
@@ -925,7 +894,7 @@ pub const System = struct {
 				.value = @floatFromInt(entry.rss_kb),
 				.valueText = try kbText(arena, entry.rss_kb),
 				.picture = self.pictureOf(entry.pid),
-				.color = try inkText(arena, self.palette.foreground),
+				.color = foreground,
 			});
 		}
 
@@ -955,8 +924,8 @@ pub const System = struct {
 				.user = @round(self.cpu_user * 100) / 100,
 				.system = @round(self.cpu_system * 100) / 100,
 				.idle = @round(self.cpu_idle * 100) / 100,
-				.color = try inkText(arena, self.palette.foreground),
-				.ink = try inkText(arena, self.palette.foreground),
+				.color = foreground,
+				.ink = foreground,
 				.coreInk = core_ink.items,
 				.cores = cores.items,
 				.graph = graph.items,
@@ -969,8 +938,8 @@ pub const System = struct {
 				.lines = &cpu_lines,
 			},
 			.memory = .{
-				.color = try inkText(arena, self.palette.foreground),
-				.ink = try inkText(arena, self.palette.foreground),
+				.color = foreground,
+				.ink = foreground,
 				.total = self.mem_total,
 				.used = self.mem_used,
 				.available = self.mem_available,
@@ -1001,7 +970,7 @@ pub const System = struct {
 				.parts = try memoryParts(arena, self.mem_pool, .{ self.mem_used, self.mem_cached, self.mem_buffers, ram_free }, self.swap_used, swap_free),
 			},
 			.battery = .{
-				.color = try inkText(arena, self.palette.foreground),
+				.color = foreground,
 				.present = self.battery_present,
 				.pct = self.battery_pct,
 				.charging = self.battery_charging,

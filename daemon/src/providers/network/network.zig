@@ -149,7 +149,6 @@ pub const Network = struct {
 		if (json.flag(value, "speedCancel")) self.speedCancel();
 	}
 
-
 	pub fn start(self: *Network) !void {
 		const thread = try std.Thread.spawn(.{}, loop, .{self});
 		thread.detach();
@@ -183,12 +182,7 @@ pub const Network = struct {
 		const body = proc.readFile(self.io, self.allocator, "/proc/net/dev") catch return;
 		defer self.allocator.free(body);
 
-		self.mutex.lockUncancelable(self.io);
-		const iface = self.allocator.dupe(u8, self.iface) catch {
-			self.mutex.unlock(self.io);
-			return;
-		};
-		self.mutex.unlock(self.io);
+		const iface = self.ifaceCopy() orelse return;
 		defer self.allocator.free(iface);
 
 		const rx = proc.devBytes(body, iface, true);
@@ -266,22 +260,17 @@ pub const Network = struct {
 			return;
 		}
 
-		const wireless_path = std.fmt.allocPrint(self.allocator, "/sys/class/net/{s}/wireless", .{best_iface}) catch return;
-		defer self.allocator.free(wireless_path);
-
+		var path_buf: [128]u8 = undefined;
+		const wireless_path = std.fmt.bufPrint(&path_buf, "/sys/class/net/{s}/wireless", .{best_iface}) catch return;
 		const kind: []const u8 = if (proc.exists(self.io, wireless_path)) "wifi" else "ethernet";
 
-		const state_path = std.fmt.allocPrint(self.allocator, "/sys/class/net/{s}/operstate", .{best_iface}) catch return;
-		defer self.allocator.free(state_path);
-
+		const state_path = std.fmt.bufPrint(&path_buf, "/sys/class/net/{s}/operstate", .{best_iface}) catch return;
 		const state_body = proc.readFile(self.io, self.allocator, state_path) catch "";
 		defer if (state_body.len > 0) self.allocator.free(state_body);
 
 		const up = std.mem.startsWith(u8, state_body, "up");
 
-		const speed_path = std.fmt.allocPrint(self.allocator, "/sys/class/net/{s}/speed", .{best_iface}) catch return;
-		defer self.allocator.free(speed_path);
-
+		const speed_path = std.fmt.bufPrint(&path_buf, "/sys/class/net/{s}/speed", .{best_iface}) catch return;
 		const speed_body = proc.readFile(self.io, self.allocator, speed_path) catch "";
 		defer if (speed_body.len > 0) self.allocator.free(speed_body);
 
@@ -299,12 +288,7 @@ pub const Network = struct {
 	pub fn describe(self: *Network) void {
 		self.readCells();
 
-		self.mutex.lockUncancelable(self.io);
-		const iface = self.allocator.dupe(u8, self.iface) catch {
-			self.mutex.unlock(self.io);
-			return;
-		};
-		self.mutex.unlock(self.io);
+		const iface = self.ifaceCopy() orelse return;
 		defer self.allocator.free(iface);
 
 		if (iface.len > 0) {
@@ -406,12 +390,7 @@ pub const Network = struct {
 
 	pub fn dnsCmd(self: *Network, action: []const u8, raw_server: []const u8) void {
 		const server = std.mem.trim(u8, raw_server, " \t\r\n");
-		self.mutex.lockUncancelable(self.io);
-		const iface = self.allocator.dupe(u8, self.iface) catch {
-			self.mutex.unlock(self.io);
-			return;
-		};
-		self.mutex.unlock(self.io);
+		const iface = self.ifaceCopy() orelse return;
 		defer self.allocator.free(iface);
 
 		if (iface.len == 0) {
@@ -429,34 +408,25 @@ pub const Network = struct {
 		const write = std.mem.eql(u8, action, "set") and server.len > 0;
 		if (!reset and !write) return;
 
-		self.setPending(true);
+		self.mutex.lockUncancelable(self.io);
+		self.dns_pending = true;
+		self.mutex.unlock(self.io);
 		self.hub.publish();
 
-		var argv: std.ArrayList([]const u8) = .empty;
-		defer argv.deinit(self.allocator);
-
-		for ([_][]const u8{
-			"nmcli",       "device", "modify", iface,
-			"ipv4.dns",    if (reset) "" else server,
+		const result = exec.run(self.io, self.allocator, &.{
+			"nmcli", "device", "modify", iface,
+			"ipv4.dns", if (reset) "" else server,
 			"ipv4.ignore-auto-dns", if (reset) "no" else "yes",
-		}) |arg| argv.append(self.allocator, arg) catch return;
-
-		const result = exec.run(self.io, self.allocator, argv.items) catch {
+		}) catch {
 			self.finishDns("nmcli did not run");
 			return;
 		};
 		defer result.deinit(self.allocator);
 
-		const failure = if (result.code == 0) "" else wifi.failureText(&result);
+		const failure = if (result.code == 0) "" else wifi.summary(result.err);
 
 		self.readDns(iface);
 		self.finishDns(failure);
-	}
-
-	fn setPending(self: *Network, pending: bool) void {
-		self.mutex.lockUncancelable(self.io);
-		self.dns_pending = pending;
-		self.mutex.unlock(self.io);
 	}
 
 	fn finishDns(self: *Network, err: []const u8) void {
@@ -583,21 +553,16 @@ pub const Network = struct {
 		const url = if (download) speed_down_url else speed_up_url;
 		const bytes = if (download) speed_down_bytes else speed_up_bytes;
 
-		var argv: std.ArrayList([]const u8) = .empty;
-
-		if (download) {
+		const argv: []const []const u8 = if (download) blk: {
 			const target = std.fmt.allocPrint(allocator, "{s}?bytes={d}", .{ url, bytes }) catch return 0;
-
-			for ([_][]const u8{ "curl", "-s", "-m", speed_seconds_text, "-o", "/dev/null", target }) |arg|
-				argv.append(allocator, arg) catch return 0;
-		} else {
+			break :blk &.{ "curl", "-s", "-m", speed_seconds_text, "-o", "/dev/null", target };
+		} else blk: {
 			const script = std.fmt.allocPrint(allocator, "head -c {d} /dev/zero | curl -s -m {s} -o /dev/null -X POST --data-binary @- '{s}'", .{ bytes, speed_seconds_text, url }) catch return 0;
-
-			for ([_][]const u8{ "sh", "-c", script }) |arg| argv.append(allocator, arg) catch return 0;
-		}
+			break :blk &.{ "sh", "-c", script };
+		};
 
 		var child = exec.spawn(self.io, .{
-			.argv = argv.items,
+			.argv = argv,
 			.stdin = .ignore,
 			.stdout = .ignore,
 			.stderr = .ignore,
@@ -657,18 +622,19 @@ pub const Network = struct {
 	}
 
 	fn counter(self: *Network, download: bool) u64 {
-		self.mutex.lockUncancelable(self.io);
-		const iface = self.allocator.dupe(u8, self.iface) catch {
-			self.mutex.unlock(self.io);
-			return 0;
-		};
-		self.mutex.unlock(self.io);
+		const iface = self.ifaceCopy() orelse return 0;
 		defer self.allocator.free(iface);
 
 		const body = proc.readFile(self.io, self.allocator, "/proc/net/dev") catch return 0;
 		defer self.allocator.free(body);
 
 		return proc.devBytes(body, iface, download);
+	}
+
+	fn ifaceCopy(self: *Network) ?[]u8 {
+		self.mutex.lockUncancelable(self.io);
+		defer self.mutex.unlock(self.io);
+		return self.allocator.dupe(u8, self.iface) catch null;
 	}
 
 	pub fn setStr(self: *Network, slot: *[]u8, value: []const u8) void {
@@ -785,17 +751,14 @@ fn dnsList(allocator: Allocator, body: []const u8) ![]u8 {
 	var out: std.ArrayListUnmanaged(u8) = .empty;
 	errdefer out.deinit(allocator);
 
-	var lines = std.mem.splitScalar(u8, body, '\n');
-	while (lines.next()) |line| {
-		var servers = std.mem.splitScalar(u8, line, '|');
-		while (servers.next()) |raw| try pushServer(allocator, &out, std.mem.trim(u8, raw, " \t\r"));
-	}
+	var servers = std.mem.tokenizeAny(u8, body, "| \t\r\n");
+	while (servers.next()) |server| try pushServer(allocator, &out, server);
 
 	return out.toOwnedSlice(allocator);
 }
 
 fn afterColon(line: []const u8) []const u8 {
-	const at = std.mem.indexOfScalar(u8, line, ':') orelse return "";
+	const at = std.mem.findScalar(u8, line, ':') orelse return "";
 	return std.mem.trim(u8, line[at + 1 ..], " \t\r");
 }
 

@@ -93,13 +93,17 @@ impl Client {
         Ok(match self.request(target, method, args, None).await? { Reply::Value(v) => v, Reply::Acknowledged => Value::Null })
     }
 
-    pub async fn commands(&self) -> Result<Catalog> {
-        match self.request("daemon", "commands", &json!({}), None).await {
-            Ok(Reply::Value(v)) => Catalog::parse(&v),
-            Ok(Reply::Acknowledged) => Err(Error::Protocol("empty catalogue".into())),
+    async fn value(&self, target: &str, method: &str, args: &Value, empty: &str) -> Result<Value> {
+        match self.request(target, method, args, None).await {
+            Ok(Reply::Value(v)) => Ok(v),
+            Ok(Reply::Acknowledged) => Err(Error::Protocol(empty.into())),
             Err(Error::Unknown(e)) => Err(Error::Protocol(e)),
             Err(e) => Err(e),
         }
+    }
+
+    pub async fn commands(&self) -> Result<Catalog> {
+        Catalog::parse(&self.value("daemon", "commands", &json!({}), "empty catalogue").await?)
     }
 
     pub async fn call(&self, cmd: &Command, args: &Value) -> Result<Reply> {
@@ -114,12 +118,8 @@ impl Client {
 
     pub async fn prepare(&self, cmd: &Command, args: &Value) -> Result<Prepared> {
         cmd.check(args)?;
-        match self.request("actions", "prepare", &json!({"target": cmd.target, "method": cmd.method, "args": args}), None).await {
-            Ok(Reply::Value(v)) => serde_json::from_value(v).map_err(|e| Error::Protocol(e.to_string())),
-            Ok(Reply::Acknowledged) => Err(Error::Protocol("no target".into())),
-            Err(Error::Unknown(e)) => Err(Error::Protocol(e)),
-            Err(e) => Err(e),
-        }
+        let args = json!({"target": cmd.target, "method": cmd.method, "args": args});
+        serde_json::from_value(self.value("actions", "prepare", &args, "no target").await?).map_err(|e| Error::Protocol(e.to_string()))
     }
 
     pub async fn act(&self, cmd: &Command, args: &Value, op: &Op) -> Result<Reply> {

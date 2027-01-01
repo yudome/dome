@@ -36,7 +36,8 @@ pub fn clone(io: Io, allocator: Allocator, arena: Allocator, data: []const u8, r
 	const body = proc.readFile(io, allocator, try std.fmt.allocPrint(arena, "{s}/plugin.toml", .{dest0})) catch return error.NotAPlugin;
 	errdefer allocator.free(body);
 
-	const id = try manifestId(arena, body);
+	const cfg = configmod.Config.parse(arena, body) catch return error.BadManifest;
+	const id = cfg.string("id", arena) orelse return error.BadManifest;
 	if (!validId(id)) return error.BadManifestId;
 
 	const repo_plugin = try std.fmt.allocPrint(arena, "{s}/{s}", .{ repo, id });
@@ -58,16 +59,10 @@ pub fn pull(io: Io, allocator: Allocator, dir: []const u8) !void {
 	if (result.code != 0) return error.UpdateFailed;
 }
 
-fn manifestId(arena: Allocator, body: []const u8) ![]const u8 {
-	const cfg = configmod.Config.parse(arena, body) catch return error.BadManifest;
-	return cfg.string("id", arena) orelse error.BadManifest;
-}
-
-
 fn idFromUrl(allocator: Allocator, url: []const u8) ![]u8 {
 	var trimmed = std.mem.trimEnd(u8, url, "/");
 	if (std.mem.endsWith(u8, trimmed, ".git")) trimmed = trimmed[0 .. trimmed.len - 4];
-	const slash = std.mem.lastIndexOfScalar(u8, trimmed, '/') orelse std.mem.lastIndexOfScalar(u8, trimmed, ':') orelse return error.BadId;
+	const slash = std.mem.findScalarLast(u8, trimmed, '/') orelse std.mem.findScalarLast(u8, trimmed, ':') orelse return error.BadId;
 	return allocator.dupe(u8, trimmed[slash + 1 ..]);
 }
 

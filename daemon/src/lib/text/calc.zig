@@ -2,6 +2,8 @@ const std = @import("std");
 
 const Allocator = std.mem.Allocator;
 
+const constants = std.StaticStringMap(f64).initComptime(.{ .{ "pi", std.math.pi }, .{ "e", std.math.e } });
+
 pub const Entry = struct {
 	value: []u8,
 	text: []u8,
@@ -24,11 +26,7 @@ pub fn evaluate(arena: Allocator, query: []const u8) ?Entry {
 }
 
 fn hasDigit(text: []const u8) bool {
-	for (text) |character| {
-		if (std.ascii.isDigit(character)) return true;
-	}
-
-	return false;
+	return std.mem.findAny(u8, text, "0123456789") != null;
 }
 
 fn strip(arena: Allocator, text: []const u8) ![]const u8 {
@@ -69,38 +67,33 @@ const Parser = struct {
 	fn expression(self: *Parser) ?f64 {
 		var value = self.term() orelse return null;
 
-		while (true) {
-			if (self.eat('+')) {
-				const right = self.term() orelse return null;
-				value += right;
-			} else if (self.eat('-')) {
-				const right = self.term() orelse return null;
-				value -= right;
-			} else {
-				return value;
-			}
+		while (self.at < self.text.len) {
+			const op = self.text[self.at];
+			if (op != '+' and op != '-') break;
+			self.at += 1;
+			const right = self.term() orelse return null;
+			if (op == '+') value += right else value -= right;
 		}
+
+		return value;
 	}
 
 	fn term(self: *Parser) ?f64 {
 		var value = self.power() orelse return null;
 
-		while (true) {
-			if (self.eat('*')) {
-				const right = self.power() orelse return null;
-				value *= right;
-			} else if (self.eat('/')) {
-				const right = self.power() orelse return null;
-				if (right == 0) return null;
-				value /= right;
-			} else if (self.eat('%')) {
-				const right = self.power() orelse return null;
-				if (right == 0) return null;
-				value = @rem(value, right);
-			} else {
-				return value;
+		while (self.at < self.text.len) {
+			const op = self.text[self.at];
+			if (op != '*' and op != '/' and op != '%') break;
+			self.at += 1;
+			const right = self.power() orelse return null;
+			switch (op) {
+				'*' => value *= right,
+				'/' => value = if (right == 0) return null else value / right,
+				else => value = if (right == 0) return null else @rem(value, right),
 			}
 		}
+
+		return value;
 	}
 
 	fn power(self: *Parser) ?f64 {
@@ -144,10 +137,7 @@ const Parser = struct {
 				return apply(word, argument);
 			}
 
-			if (std.mem.eql(u8, word, "pi")) return std.math.pi;
-			if (std.mem.eql(u8, word, "e")) return std.math.e;
-
-			return null;
+			return constants.get(word);
 		}
 
 		return self.number();
@@ -177,13 +167,14 @@ const Parser = struct {
 };
 
 fn apply(word: []const u8, argument: f64) ?f64 {
-	if (std.mem.eql(u8, word, "sqrt")) return std.math.sqrt(argument);
-	if (std.mem.eql(u8, word, "abs")) return @abs(argument);
-	if (std.mem.eql(u8, word, "round")) return roundHalfUp(argument);
-	if (std.mem.eql(u8, word, "floor")) return @floor(argument);
-	if (std.mem.eql(u8, word, "ceil")) return @ceil(argument);
-
-	return null;
+	const name = std.meta.stringToEnum(enum { sqrt, abs, round, floor, ceil }, word) orelse return null;
+	return switch (name) {
+		.sqrt => std.math.sqrt(argument),
+		.abs => @abs(argument),
+		.round => roundHalfUp(argument),
+		.floor => @floor(argument),
+		.ceil => @ceil(argument),
+	};
 }
 
 fn roundHalfUp(value: f64) f64 {

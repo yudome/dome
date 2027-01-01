@@ -12,19 +12,12 @@ const daemon = @import("providers/system/daemon.zig");
 const allocator = std.heap.smp_allocator;
 const Io = std.Io;
 
-const Minimal = struct {
-	io: Io,
-	hub: *hubmod.Hub,
-	daemon: *daemon.Daemon,
-	socket_path: []const u8,
-};
-
 fn callThunk(ctx: *anyopaque, target: []const u8, method: []const u8, args: json.Value, allocator_: std.mem.Allocator) anyerror![]u8 {
-	const self: *Minimal = @ptrCast(@alignCast(ctx));
+	const hub: *hubmod.Hub = @ptrCast(@alignCast(ctx));
 	_ = method;
 	_ = args;
 
-	if (std.mem.eql(u8, target, "state") or std.mem.eql(u8, target, "ui")) return self.hub.syncSnapshot(allocator_);
+	if (std.mem.eql(u8, target, "state") or std.mem.eql(u8, target, "ui")) return hub.syncSnapshot(allocator_);
 
 	return allocator_.dupe(u8, "{}");
 }
@@ -61,18 +54,10 @@ fn run(io: Io) !void {
 	const daemon_provider = try daemon.Daemon.create(allocator, io, hub);
 	try hub.add(daemon_provider.provider());
 
-	const context = try allocator.create(Minimal);
-	context.* = .{
-		.io = io,
-		.hub = hub,
-		.daemon = daemon_provider,
-		.socket_path = socket_path,
-	};
-
 	std.debug.print("yudaemond-headless listening on {s}\n", .{socket_path});
 
 	hub.ipc = try ipc.Ipc.init(allocator, io, socket_path, .{
-		.ctx = context,
+		.ctx = hub,
 		.snapshots = hub.snapshots(),
 		.call = callThunk,
 	});
@@ -80,5 +65,5 @@ fn run(io: Io) !void {
 	try hub.ipc.?.start();
 	daemon_provider.markListening();
 
-	while (true) sleep.ms(1000);
+	sleep.forever();
 }

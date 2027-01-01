@@ -73,14 +73,7 @@ pub fn output(allocator: Allocator, name: []const u8, paint_cursors: bool, timeo
 
 	var raw: Raw = .{};
 	var err: [256]u8 = @splat(0);
-
-	if (cap_output(zname.ptr, @intFromBool(paint_cursors), @intCast(timeout_ms), &raw, &err, err.len) != 0) {
-		logFailure(&err);
-		return error.CaptureFailed;
-	}
-	defer cap_free(&raw);
-
-	return take(allocator, &raw);
+	return finish(allocator, &raw, &err, cap_output(zname.ptr, @intFromBool(paint_cursors), @intCast(timeout_ms), &raw, &err, err.len));
 }
 
 pub const Newer = struct { since: u64 = 0, wait_ms: u31 = 0 };
@@ -95,14 +88,16 @@ pub fn toplevel(allocator: Allocator, identifier: []const u8, title: []const u8,
 
 	var raw: Raw = .{};
 	var err: [256]u8 = @splat(0);
+	return finish(allocator, &raw, &err, cap_toplevel(zidentifier.ptr, ztitle.ptr, zapp.ptr, newer.since, newer.wait_ms, @intCast(timeout_ms), &raw, &err, err.len));
+}
 
-	if (cap_toplevel(zidentifier.ptr, ztitle.ptr, zapp.ptr, newer.since, newer.wait_ms, @intCast(timeout_ms), &raw, &err, err.len) != 0) {
-		logFailure(&err);
+fn finish(allocator: Allocator, raw: *Raw, err: *const [256]u8, code: c_int) !Image {
+	if (code != 0) {
+		logFailure(err);
 		return error.CaptureFailed;
 	}
-	defer cap_free(&raw);
-
-	return take(allocator, &raw);
+	defer cap_free(raw);
+	return take(allocator, raw);
 }
 
 fn logFailure(err: *const [256]u8) void {

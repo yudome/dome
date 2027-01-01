@@ -1,4 +1,4 @@
-use crate::{code::{self, Code}, more::{More, real}, Act, Call, Ctx, DynTool, End, Event, Fault, Halt, Model, Msg, Out, Result, Spec, State, Tier, Turn, Usage};
+use crate::{code::{self, Code}, more::{More, real}, Act, Call, Ctx, DynTool, End, Event, Fault, Halt, Model, Msg, Out, Rect, Result, Spec, State, Tier, Turn, Usage};
 use futures::future::join_all;
 use std::sync::Arc;
 
@@ -86,6 +86,8 @@ fn report(args: &serde_json::Value) -> bool {
 
 fn note(hist: &mut Vec<Msg>, text: &str) { hist.push(Msg::Assistant(Turn { text: text.into(), ..Default::default() })) }
 
+fn finish(cx: &Ctx, text: String, end: End, at: Option<Rect>, usage: Usage) -> Result<Done> { cx.emit(Event::Reply { text: text.clone(), done: true, at }); cx.emit(Event::State { s: State::Idle }); Ok(Done { text, end, usage }) }
+
 fn take_steer(cx: &Ctx, hist: &mut Vec<Msg>) -> bool {
     let said = cx.s.steer.take();
     if said.is_empty() { return false }
@@ -155,9 +157,7 @@ impl Agent {
 
     pub fn has(&self, name: &str) -> bool { self.tools.iter().any(|t| t.name() == name) }
 
-    pub async fn run(&self, cx: &Ctx, hist: &mut Vec<Msg>, user: String) -> Result<Done> { self.run_on(&self.model, cx, hist, user).await }
-
-    pub async fn run_on(&self, model: &Arc<dyn Model>, cx: &Ctx, hist: &mut Vec<Msg>, user: String) -> Result<Done> { self.run_after(model, cx, hist, user, None).await }
+    pub async fn run(&self, cx: &Ctx, hist: &mut Vec<Msg>, user: String) -> Result<Done> { self.run_after(&self.model, cx, hist, user, None).await }
 
     pub async fn run_after(&self, model: &Arc<dyn Model>, cx: &Ctx, hist: &mut Vec<Msg>, user: String, first: Option<Call>) -> Result<Done> {
         cx.log.lock().unwrap().asks = hist.iter().filter_map(|m| match m { Msg::User(t) => Some(t), _ => None }).chain([&user]).cloned().collect();
@@ -175,12 +175,7 @@ impl Agent {
         let specs = self.code.as_ref().unwrap_or(&self.specs);
         let fixed = self.sys.len() + specs.iter().map(|s| s.name.len() + s.desc.len() + s.schema.to_string().len()).sum::<usize>();
         let mut room = (model.context() as usize * 3).saturating_sub(fixed).max(4000);
-        let stop = |hist: &mut Vec<Msg>, text: String, usage| {
-            note(hist, &text);
-            cx.emit(Event::Reply { text: text.clone(), done: true, at: None });
-            cx.emit(Event::State { s: State::Idle });
-            Ok(Done { text, end: End::Partial, usage })
-        };
+        let stop = |hist: &mut Vec<Msg>, text: String, usage| { note(hist, &text); finish(cx, text, End::Partial, None, usage) };
         let says = self.tools.iter().any(|t| t.name() == SAY);
         let (mut steps, mut fast, mut all) = (0, 0, 0);
         let park = &cx.s.park;
@@ -238,9 +233,7 @@ impl Agent {
             if turn.stop == Halt::Refused {
                 let text = if says || turn.text.is_empty() { "The model declined to answer this.".to_string() } else { turn.text.clone() };
                 note(hist, &text);
-                cx.emit(Event::Reply { text: text.clone(), done: true, at: target });
-                cx.emit(Event::State { s: State::Idle });
-                return Ok(Done { text, end: End::Refused, usage });
+                return finish(cx, text, End::Refused, target, usage);
             }
             if turn.stop == Halt::Cut { return stop(hist, format!("{}\n(The answer was cut off by the model's length limit.)", if says { "" } else { &turn.text }).trim_start().into(), usage) }
             if turn.calls.is_empty() {
@@ -254,9 +247,7 @@ impl Agent {
                     return stop(hist, if tried { "The last step did not work, so this may not be finished." } else { "I have no answer for that." }.into(), usage)
                 }
                 let text = if says { "" } else { shown(&turn.text) }.to_string();
-                cx.emit(Event::Reply { text: text.clone(), done: true, at: target });
-                cx.emit(Event::State { s: State::Idle });
-                return Ok(Done { text, end: End::Completed, usage });
+                return finish(cx, text, End::Completed, target, usage);
             }
             hist.push(Msg::Assistant(turn.clone()));
             cx.emit(Event::State { s: State::Acting });
@@ -284,9 +275,7 @@ impl Agent {
                 if take_steer(cx, hist) { continue }
                 let text = new.iter().filter(|a| a.ok && over(&a.tool) && !report(&a.args)).filter_map(|a| a.args["text"].as_str()).collect::<Vec<_>>().join("\n");
                 note(hist, &text);
-                cx.emit(Event::Reply { text: text.clone(), done: true, at: target });
-                cx.emit(Event::State { s: State::Idle });
-                return Ok(Done { text, end: End::Completed, usage });
+                return finish(cx, text, End::Completed, target, usage);
             }
             if denied { return stop(hist, REFUSED.into(), usage).map(|d| Done { end: End::Refused, ..d }) }
             let last = cx.log.lock().unwrap().acts.last().map(|a| (a.tool.clone(), a.args.clone()));

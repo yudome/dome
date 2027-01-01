@@ -284,7 +284,7 @@ pub const Lockscreen = struct {
 	}
 
 	fn cursorPosition(text: []const u8) ?[2][]const u8 {
-		const comma = std.mem.indexOfScalar(u8, text, ',') orelse return null;
+		const comma = std.mem.findScalar(u8, text, ',') orelse return null;
 		const x = std.mem.trim(u8, text[0..comma], " \r\n\t");
 		const y = std.mem.trim(u8, text[comma + 1 ..], " \r\n\t");
 		_ = std.fmt.parseInt(i32, x, 10) catch return null;
@@ -477,7 +477,7 @@ fn writeUsers(w: *Writer, passwd: []const u8) !void {
 		if (count < 7) continue;
 		const uid = std.fmt.parseInt(u32, fields[2], 10) catch continue;
 		if (uid < 1000 or uid >= 65534) continue;
-		if (std.mem.indexOf(u8, fields[6], "nologin") != null or std.mem.endsWith(u8, fields[6], "false")) continue;
+		if (std.mem.find(u8, fields[6], "nologin") != null or std.mem.endsWith(u8, fields[6], "false")) continue;
 		if (!first) try w.writeAll(",");
 		first = false;
 		try w.writeAll("{\"name\":");

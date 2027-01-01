@@ -139,25 +139,25 @@ fn byName(_: void, left: Flat, right: Flat) bool {
 	return std.mem.lessThan(u8, left.name, right.name);
 }
 
+fn sameTexts(left: []const []const u8, right: []const []const u8) bool {
+	if (left.len != right.len) return false;
+	for (left, right) |x, y| if (!std.mem.eql(u8, x, y)) return false;
+	return true;
+}
+
+fn contains(list: []const []const u8, wanted: []const u8) bool {
+	for (list) |item| if (std.mem.eql(u8, item, wanted)) return true;
+	return false;
+}
+
 fn sameSpec(left: Spec, right: Spec) bool {
-	if (!std.mem.eql(u8, left.name, right.name)) return false;
-	if (!std.mem.eql(u8, left.summary, right.summary)) return false;
-	if (left.safety != right.safety) return false;
-	if (left.hidden != right.hidden or left.reads != right.reads) return false;
+	if (!std.mem.eql(u8, left.name, right.name) or !std.mem.eql(u8, left.summary, right.summary)) return false;
+	if (left.safety != right.safety or left.hidden != right.hidden or left.reads != right.reads) return false;
 	if (left.args.len != right.args.len) return false;
 	for (left.args, right.args) |left_arg, right_arg| {
-		if (!std.mem.eql(u8, left_arg.name, right_arg.name)) return false;
-		if (left_arg.kind != right_arg.kind) return false;
-		if (left_arg.optional != right_arg.optional) return false;
+		if (!std.mem.eql(u8, left_arg.name, right_arg.name) or left_arg.kind != right_arg.kind or left_arg.optional != right_arg.optional) return false;
 		if (left_arg.min != right_arg.min or left_arg.max != right_arg.max) return false;
-		if (left_arg.values.len != right_arg.values.len) return false;
-		for (left_arg.values, right_arg.values) |x, y| {
-			if (!std.mem.eql(u8, x, y)) return false;
-		}
-		if (left_arg.confirm_values.len != right_arg.confirm_values.len) return false;
-		for (left_arg.confirm_values, right_arg.confirm_values) |x, y| {
-			if (!std.mem.eql(u8, x, y)) return false;
-		}
+		if (!sameTexts(left_arg.values, right_arg.values) or !sameTexts(left_arg.confirm_values, right_arg.confirm_values)) return false;
 	}
 	return true;
 }
@@ -263,13 +263,7 @@ fn writeArgs(writer: *Writer, args: []const Arg) !void {
 			for (arg.values, 0..) |value, at| {
 				if (at > 0) try writer.writeByte('|');
 				try writer.writeAll(value);
-				if (arg.confirm_values.len > 0) {
-					var confirm = false;
-					for (arg.confirm_values) |marked| {
-						if (std.mem.eql(u8, marked, value)) confirm = true;
-					}
-					try writer.writeAll(if (confirm) "=confirm" else "=safe");
-				}
+				if (arg.confirm_values.len > 0) try writer.writeAll(if (contains(arg.confirm_values, value)) "=confirm" else "=safe");
 			}
 		}
 		if (arg.min) |min| {
@@ -304,13 +298,7 @@ pub fn validate(allocator: Allocator, providers: anytype) !void {
 					if (arg.name.len == 0) return error.EmptyArg;
 					if (arg.min != null and arg.max != null and arg.min.? > arg.max.?) return error.BadRange;
 					for (arg.values) |value| if (value.len == 0) return error.EmptyEnum;
-					for (arg.confirm_values) |marked| {
-						var found = false;
-						for (arg.values) |value| {
-							if (std.mem.eql(u8, value, marked)) found = true;
-						}
-						if (!found) return error.UnknownEnumSafety;
-					}
+					for (arg.confirm_values) |marked| if (!contains(arg.values, marked)) return error.UnknownEnumSafety;
 				}
 				const name = try std.fmt.allocPrint(allocator, "{s}.{s}", .{ provider.key, spec.name });
 				const entry = seen.getOrPut(allocator, name) catch |err| {

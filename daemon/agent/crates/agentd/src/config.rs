@@ -25,7 +25,7 @@ impl Config {
         let s = std::fs::read_to_string(&p).map_err(|e| anyhow::anyhow!("{}: {e}", p.display()))?;
         let mut c: Self = toml::from_str(&s)?;
         let dir = c.models_dir.clone().unwrap_or_else(|| dome_core::data_dir().join("models/llm"));
-        c.found(&dir.strip_prefix("~").map(|r| dome_core::home().join(r)).unwrap_or(dir.clone()));
+        c.found(&dome_core::expand(&dir));
         Ok(c)
     }
 

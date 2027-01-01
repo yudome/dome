@@ -70,10 +70,6 @@ const Slot = struct {
 	model_code: i64 = -1,
 	station_code: i64 = -1,
 	failed: bool = false,
-
-	fn code(self: Slot) i64 {
-		return if (self.station_code >= 0) self.station_code else self.model_code;
-	}
 };
 
 const SlotOut = struct {
@@ -110,7 +106,7 @@ const SuggestOut = struct {
 
 /// "Lisbon, Portugal" names its card "Lisbon".
 fn placeName(place: []const u8) []const u8 {
-	return std.mem.trim(u8, place[0 .. std.mem.indexOfScalar(u8, place, ',') orelse place.len], " ");
+	return std.mem.trim(u8, place[0 .. std.mem.findScalar(u8, place, ',') orelse place.len], " ");
 }
 
 const Out = struct {
@@ -153,8 +149,6 @@ pub const Weather = struct {
 	days_wanted: i64 = 7,
 	station_count: i64 = 0,
 	refresh_ms: u64 = 120_000,
-	default_location: []u8 = &.{},
-	stale_after: i64 = 120_000,
 	codes: []const config.CodeRow = &.{},
 	sun: []const u8 = &.{},
 
@@ -246,18 +240,16 @@ pub const Weather = struct {
 		self.station_count = cfg.int("weatherStationCount", 0);
 		self.refresh_ms = @intFromFloat(cfg.num("weatherRefreshMs", 120_000));
 		self.debounce_ms = @intCast(@max(0, cfg.int("weatherCardSearchDebounce", 60)));
-		self.stale_after = @intFromFloat(cfg.num("weatherCacheMs", 120_000));
-		self.default_location = cfg.text("weatherLocation", self.allocator) orelse &.{};
 		self.codes = cfg.codes("weatherCodes", self.allocator) catch &.{};
 		self.sun = cfg.text("iconSun", self.allocator) orelse self.allocator.dupe(u8, "\u{f522}") catch &.{};
 	}
 
 	fn placePath(self: *Weather, allocator: Allocator) []const u8 {
-		return @constCast(paths.stateFile(self.io, allocator, "weather/place"));
+		return paths.stateFile(self.io, allocator, "weather/place");
 	}
 
 	fn cachePath(self: *Weather, allocator: Allocator) []const u8 {
-		return @constCast(paths.cacheFile(self.io, allocator, "weather/current.json"));
+		return paths.cacheFile(self.io, allocator, "weather/current.json");
 	}
 
 	fn loop(self: *Weather) void {
@@ -346,16 +338,12 @@ pub const Weather = struct {
 			if (place.len > 0) self.allocator.free(place);
 			self.places[i] = rows[i];
 		}
-		self.index = self.firstFilledLocked();
+		self.index = 0;
+		for (self.places, 0..) |place, i| if (place.len > 0) {
+			self.index = i;
+			break;
+		};
 		self.mutex.unlock(self.io);
-	}
-
-	fn firstFilledLocked(self: *Weather) usize {
-		for (self.places, 0..) |place, i| {
-			if (place.len > 0) return i;
-		}
-
-		return 0;
 	}
 
 	fn loadCache(self: *Weather) void {
@@ -431,9 +419,7 @@ pub const Weather = struct {
 	}
 
 	fn refreshAll(self: *Weather, focused: usize) void {
-		const total = self.placesLen();
-
-		for (0..total) |i| {
+		for (0..max_places) |i| {
 			self.refreshSlot(i);
 		}
 
@@ -447,11 +433,10 @@ pub const Weather = struct {
 		self.hub.publish();
 	}
 
-	fn placesLen(self: *Weather) usize {
+	fn markFailed(self: *Weather, at: usize) void {
 		self.mutex.lockUncancelable(self.io);
-		defer self.mutex.unlock(self.io);
-
-		return max_places;
+		self.slots[at].failed = true;
+		self.mutex.unlock(self.io);
 	}
 
 	fn refreshSlot(self: *Weather, at: usize) void {
@@ -469,21 +454,9 @@ pub const Weather = struct {
 
 		var coord = [2]f64{ lat, lon };
 
-		if (coord[0] == 0 and coord[1] == 0) {
-			coord = self.geocode(place) orelse {
-				self.mutex.lockUncancelable(self.io);
-				self.slots[at].failed = true;
-				self.mutex.unlock(self.io);
-				return;
-			};
-		}
+		if (coord[0] == 0 and coord[1] == 0) coord = self.geocode(place) orelse return self.markFailed(at);
 
-		const data = self.forecast(coord[0], coord[1]) orelse {
-			self.mutex.lockUncancelable(self.io);
-			self.slots[at].failed = true;
-			self.mutex.unlock(self.io);
-			return;
-		};
+		const data = self.forecast(coord[0], coord[1]) orelse return self.markFailed(at);
 
 		self.mutex.lockUncancelable(self.io);
 		setStr(self.allocator, &self.slots[at].place, place) catch {};
@@ -537,7 +510,7 @@ pub const Weather = struct {
 		var wind_label = json.textAt(units, "wind_speed_10m");
 		if (wind_label.len == 0) wind_label = "km/h";
 
-		const code = @as(i64, @intFromFloat(@round(json.numberAt(current, "weather_code"))));
+		const code = roundI64(json.numberAt(current, "weather_code"));
 		const precip = json.numberAt(current, "precipitation");
 
 		var days: std.ArrayList(Day) = .empty;
@@ -554,13 +527,13 @@ pub const Weather = struct {
 			days.append(self.allocator, .{
 				.date = self.allocator.dupe(u8, stamp) catch continue,
 				.day = self.allocator.dupe(u8, dayLabel(stamp)) catch continue,
-				.code = @as(i64, @intFromFloat(@round(row_code))),
+				.code = roundI64(row_code),
 				.temp_max = self.tempText(value_at(daily, "temperature_2m_max", i), temp_label) catch continue,
 				.temp_min = self.tempText(value_at(daily, "temperature_2m_min", i), temp_label) catch continue,
 				.feels = self.tempText(apparent, temp_label) catch continue,
-				.wind = std.fmt.allocPrint(self.allocator, "{d} {s}", .{ @as(i64, @intFromFloat(@round(wind_max))), wind_label }) catch continue,
-				.humidity = std.fmt.allocPrint(self.allocator, "{d}%", .{@as(i64, @intFromFloat(@round(humidity_mean)))}) catch continue,
-				.precip = std.fmt.allocPrint(self.allocator, "{d}%", .{@as(i64, @intFromFloat(@round(precip_max)))}) catch continue,
+				.wind = std.fmt.allocPrint(self.allocator, "{d} {s}", .{ roundI64(wind_max), wind_label }) catch continue,
+				.humidity = std.fmt.allocPrint(self.allocator, "{d}%", .{roundI64(humidity_mean)}) catch continue,
+				.precip = std.fmt.allocPrint(self.allocator, "{d}%", .{roundI64(precip_max)}) catch continue,
 			}) catch continue;
 		}
 
@@ -568,24 +541,28 @@ pub const Weather = struct {
 			.code = if (precip > 0 and code <= 48) 61 else code,
 			.temp = self.tempText(json.numberAt(current, "temperature_2m"), temp_label) catch return null,
 			.feels = self.tempText(json.numberAt(current, "apparent_temperature"), temp_label) catch return null,
-			.wind = std.fmt.allocPrint(self.allocator, "{d} {s}", .{ @as(i64, @intFromFloat(@round(json.numberAt(current, "wind_speed_10m")))), wind_label }) catch return null,
-			.humidity = std.fmt.allocPrint(self.allocator, "{d}%", .{@as(i64, @intFromFloat(@round(json.numberAt(current, "relative_humidity_2m"))))}) catch return null,
+			.wind = std.fmt.allocPrint(self.allocator, "{d} {s}", .{ roundI64(json.numberAt(current, "wind_speed_10m")), wind_label }) catch return null,
+			.humidity = std.fmt.allocPrint(self.allocator, "{d}%", .{roundI64(json.numberAt(current, "relative_humidity_2m"))}) catch return null,
 			.days = days.items,
 		};
 	}
 
 	fn tempText(self: *Weather, value: f64, label: []const u8) ![]u8 {
-		return std.fmt.allocPrint(self.allocator, "{d}{s}", .{ @as(i64, @intFromFloat(@round(value))), label });
+		return std.fmt.allocPrint(self.allocator, "{d}{s}", .{ roundI64(value), label });
+	}
+
+	fn searchUrl(self: *Weather, query: []const u8, count: usize) ?[]u8 {
+		const escaped = http.encodeQuery(self.allocator, query) catch return null;
+		defer self.allocator.free(escaped);
+
+		return std.fmt.allocPrint(self.allocator, "https://geocoding-api.open-meteo.com/v1/search?name={s}&count={d}&language=en&format=json", .{ escaped, count }) catch null;
 	}
 
 	fn geocode(self: *Weather, place: []const u8) ?[2]f64 {
-		const city = std.mem.trim(u8, place[0 .. (std.mem.indexOfScalar(u8, place, ',') orelse place.len)], " ");
+		const city = placeName(place);
 		const region = regionOf(place, city);
 
-		const escaped = http.encodeQuery(self.allocator, city) catch return null;
-		defer self.allocator.free(escaped);
-
-		const target = std.fmt.allocPrint(self.allocator, "https://geocoding-api.open-meteo.com/v1/search?name={s}&count=10&language=en&format=json", .{escaped}) catch return null;
+		const target = self.searchUrl(city, 10) orelse return null;
 		defer self.allocator.free(target);
 
 		var arena = std.heap.ArenaAllocator.init(self.allocator);
@@ -598,10 +575,7 @@ pub const Weather = struct {
 	}
 
 	pub fn search(self: *Weather, query: []const u8) void {
-		const escaped = http.encodeQuery(self.allocator, std.mem.trim(u8, query, " ")) catch return;
-		defer self.allocator.free(escaped);
-
-		const target = std.fmt.allocPrint(self.allocator, "https://geocoding-api.open-meteo.com/v1/search?name={s}&count=20&language=en&format=json", .{escaped}) catch return;
+		const target = self.searchUrl(std.mem.trim(u8, query, " "), 20) orelse return;
 		defer self.allocator.free(target);
 
 		var arena = std.heap.ArenaAllocator.init(self.allocator);
@@ -637,11 +611,7 @@ pub const Weather = struct {
 		}.bigger);
 
 		self.mutex.lockUncancelable(self.io);
-		for (self.suggestions.items) |item| {
-			self.allocator.free(item.label);
-			self.allocator.free(item.name);
-		}
-		self.suggestions.deinit(self.allocator);
+		self.clearSuggestionsLocked();
 		self.suggestions = next;
 		self.mutex.unlock(self.io);
 
@@ -731,14 +701,8 @@ pub const Weather = struct {
 		self.slots[at].lat = lat;
 		self.slots[at].lon = lon;
 		self.slots[at].failed = false;
+		self.clearSuggestionsLocked();
 		self.mutex.unlock(self.io);
-
-		for (self.suggestions.items) |item| {
-			self.allocator.free(item.label);
-			self.allocator.free(item.name);
-		}
-		self.suggestions.deinit(self.allocator);
-		self.suggestions = .empty;
 
 		self.storePlaces();
 		self.refreshSlot(at);
@@ -771,22 +735,24 @@ pub const Weather = struct {
 
 	pub fn dismissSuggestions(self: *Weather) void {
 		self.mutex.lockUncancelable(self.io);
+		self.clearSuggestionsLocked();
+		self.mutex.unlock(self.io);
+
+		self.hub.publish();
+	}
+
+	fn clearSuggestionsLocked(self: *Weather) void {
 		for (self.suggestions.items) |item| {
 			self.allocator.free(item.label);
 			self.allocator.free(item.name);
 		}
 		self.suggestions.deinit(self.allocator);
 		self.suggestions = .empty;
-		self.mutex.unlock(self.io);
-
-		self.hub.publish();
 	}
 
 	fn storePlaces(self: *Weather) void {
 		const path = self.placePath(self.allocator);
 		defer self.allocator.free(path);
-
-		std.Io.Dir.cwd().createDirPath(self.io, std.fs.path.dirname(path) orelse ".") catch {};
 
 		var out: std.Io.Writer.Allocating = .init(self.allocator);
 		defer out.deinit();
@@ -801,8 +767,6 @@ pub const Weather = struct {
 	fn save(self: *Weather) void {
 		const path = self.cachePath(self.allocator);
 		defer self.allocator.free(path);
-
-		std.Io.Dir.cwd().createDirPath(self.io, std.fs.path.dirname(path) orelse ".") catch {};
 
 		var out: std.Io.Writer.Allocating = .init(self.allocator);
 		defer out.deinit();
@@ -849,8 +813,9 @@ pub const Weather = struct {
 				});
 			}
 
-			const code = slot.code();
+			const code = if (slot.station_code >= 0) slot.station_code else slot.model_code;
 			const info = describe(self.codes, code, self.sun);
+			const split = splitTemp(slot.temp);
 
 			try slots.append(arena, .{
 				.place = slot.place,
@@ -861,8 +826,8 @@ pub const Weather = struct {
 				.code = code,
 				.text = info.text,
 				.glyph = info.glyph,
-				.tempValue = splitTemp(slot.temp).value,
-				.tempUnit = splitTemp(slot.temp).unit,
+				.tempValue = split.value,
+				.tempUnit = split.unit,
 				.stationCode = slot.station_code,
 				.failed = slot.failed,
 				.days = days.items,
@@ -951,6 +916,10 @@ pub const Weather = struct {
 		try writer.print("{f}", .{std.json.fmt(out, .{})});
 	}
 };
+
+fn roundI64(value: f64) i64 {
+	return @intFromFloat(@round(value));
+}
 
 const Info = struct {
 	text: []const u8 = "",
@@ -1049,13 +1018,7 @@ test "the region is what follows the name in the label" {
 }
 
 fn usablePlace(label: []const u8) bool {
-	var count: usize = 0;
-
-	for (label) |byte| {
-		if (byte != ' ') count += 1;
-	}
-
-	return count >= 2 and std.mem.trim(u8, label, " ").len > 0;
+	return label.len - std.mem.count(u8, label, " ") >= 2;
 }
 
 fn value_at(value: json.Value, key: []const u8, index: usize) f64 {
@@ -1120,17 +1083,17 @@ fn codeFromText(text: []const u8) i64 {
 	const line = lower[0..length];
 
 	if (line.len == 0) return -1;
-	if (std.mem.indexOf(u8, line, "thunder") != null) return 95;
-	if (std.mem.indexOf(u8, line, "hail") != null) return 96;
-	if (std.mem.indexOf(u8, line, "freezing") != null or std.mem.indexOf(u8, line, "sleet") != null) return 66;
-	if (std.mem.indexOf(u8, line, "heavy rain") != null) return 65;
-	if (std.mem.indexOf(u8, line, "rain") != null or std.mem.indexOf(u8, line, "drizzle") != null) return 61;
-	if (std.mem.indexOf(u8, line, "heavy snow") != null or std.mem.indexOf(u8, line, "blizzard") != null) return 75;
-	if (std.mem.indexOf(u8, line, "snow") != null) return 71;
-	if (std.mem.indexOf(u8, line, "fog") != null or std.mem.indexOf(u8, line, "mist") != null) return 45;
-	if (std.mem.indexOf(u8, line, "partly") != null or std.mem.indexOf(u8, line, "mostly sunny") != null) return 2;
-	if (std.mem.indexOf(u8, line, "overcast") != null or std.mem.indexOf(u8, line, "cloudy") != null) return 3;
-	if (std.mem.indexOf(u8, line, "clear") != null or std.mem.indexOf(u8, line, "sunny") != null) return 0;
+	if (std.mem.find(u8, line, "thunder") != null) return 95;
+	if (std.mem.find(u8, line, "hail") != null) return 96;
+	if (std.mem.find(u8, line, "freezing") != null or std.mem.find(u8, line, "sleet") != null) return 66;
+	if (std.mem.find(u8, line, "heavy rain") != null) return 65;
+	if (std.mem.find(u8, line, "rain") != null or std.mem.find(u8, line, "drizzle") != null) return 61;
+	if (std.mem.find(u8, line, "heavy snow") != null or std.mem.find(u8, line, "blizzard") != null) return 75;
+	if (std.mem.find(u8, line, "snow") != null) return 71;
+	if (std.mem.find(u8, line, "fog") != null or std.mem.find(u8, line, "mist") != null) return 45;
+	if (std.mem.find(u8, line, "partly") != null or std.mem.find(u8, line, "mostly sunny") != null) return 2;
+	if (std.mem.find(u8, line, "overcast") != null or std.mem.find(u8, line, "cloudy") != null) return 3;
+	if (std.mem.find(u8, line, "clear") != null or std.mem.find(u8, line, "sunny") != null) return 0;
 
 	return -1;
 }

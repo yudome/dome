@@ -150,7 +150,6 @@ int enc_picture(encoder *e, const uint8_t *px, int64_t at, int key, const uint8_
 }
 
 void enc_bitrate(encoder *e, int64_t bitrate) {
-	e->wish.bitrate = bitrate;
 	rate(e->ctx, bitrate, e->wish.fps);
 }
 

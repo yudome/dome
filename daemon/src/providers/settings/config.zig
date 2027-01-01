@@ -36,7 +36,7 @@ pub const Config = struct {
 
 	pub const calls = [_]catalog.Call(Config){
 		.{ .spec = .{ .name = "set", .summary = "Write a setting and its derived keys", .args = &.{ catalog.s("key"), catalog.any("value") }, .safety = .confirm, .hidden = true }, .run = callSet },
-		.{ .spec = .{ .name = "get", .summary = "Read one setting or the flattened map", .args = &.{catalog.s("key")}, .safety = .safe }, .run = callGet },
+		.{ .spec = .{ .name = "get", .summary = "Read one setting or the flattened map", .args = &.{catalog.s("key")}, .safety = .safe }, .run = get },
 	};
 
 	pub fn provider(self: *Config) hubmod.Provider {
@@ -54,11 +54,11 @@ pub const Config = struct {
 	}
 
 	fn themePath(self: *Config, allocator: Allocator) []const u8 {
-		return std.fmt.allocPrint(allocator, "{s}/yudae/theme.toml", .{proc.stateHome(self.io, allocator)}) catch "/nonexistent";
+		return paths.stateFile(self.io, allocator, "theme.toml");
 	}
 
 	fn cachePath(self: *Config, allocator: Allocator) []const u8 {
-		return @constCast(paths.cacheFile(self.io, allocator, "settings.json"));
+		return paths.cacheFile(self.io, allocator, "settings.json");
 	}
 
 	fn watchLoop(self: *Config) void {
@@ -70,9 +70,8 @@ pub const Config = struct {
 		var watcher = watch.Watcher.init() catch return;
 		defer watcher.close();
 
-		const sentinel = self.allocator.allocSentinel(u8, folder.len, 0) catch return;
+		const sentinel = self.allocator.dupeSentinel(u8, folder, 0) catch return;
 		defer self.allocator.free(sentinel);
-		@memcpy(sentinel, folder);
 
 		watcher.add(sentinel) catch return;
 
@@ -95,15 +94,13 @@ pub const Config = struct {
 		const theme_file = self.themePath(self.allocator);
 		defer self.allocator.free(theme_file);
 		const theme = proc.readFile(self.io, self.allocator, theme_file) catch "";
+		defer if (theme.len > 0) self.allocator.free(theme);
 
 		var combined: std.ArrayList(u8) = .empty;
 		defer combined.deinit(self.allocator);
 		if (body.len > 0) combined.appendSlice(self.allocator, body) catch return;
 		combined.append(self.allocator, '\n') catch return;
-		if (theme.len > 0) {
-			combined.appendSlice(self.allocator, theme) catch return;
-			self.allocator.free(theme);
-		}
+		if (theme.len > 0) combined.appendSlice(self.allocator, theme) catch return;
 
 		if (!(self.update(combined.items) catch return)) return;
 		self.writeCache();
@@ -153,25 +150,16 @@ pub const Config = struct {
 	}
 
 	fn callSet(self: *Config, args: json.Value, alloc: Allocator) ![]u8 {
-		return self.set(args, alloc);
+		const value = json.field(args, "value") orelse return error.NoValue;
+		return self.set(json.textAt(args, "key"), value, alloc);
 	}
 
 	pub fn save(ctx: *anyopaque, alloc: Allocator, key: []const u8, value: json.Value) anyerror!void {
 		const self: *Config = @ptrCast(@alignCast(ctx));
-		var map: std.json.ObjectMap = .empty;
-		defer map.deinit(alloc);
-		try map.put(alloc, "key", .{ .string = key });
-		try map.put(alloc, "value", value);
-		alloc.free(try self.set(.{ .object = map }, alloc));
+		alloc.free(try self.set(key, value, alloc));
 	}
 
-	fn callGet(self: *Config, args: json.Value, alloc: Allocator) ![]u8 {
-		return self.get(args, alloc);
-	}
-
-	fn set(self: *Config, args: json.Value, alloc: Allocator) ![]u8 {
-		const name = json.textAt(args, "key");
-		const value = json.field(args, "value") orelse return error.NoValue;
+	fn set(self: *Config, name: []const u8, value: json.Value, alloc: Allocator) ![]u8 {
 		if (name.len == 0) return error.NoKey;
 
 		const folder = self.dir(alloc);
@@ -232,13 +220,13 @@ pub fn rewrite(alloc: Allocator, body: []const u8, name: []const u8, value: json
 	var start: usize = 0;
 
 	while (start < body.len) {
-		const end = std.mem.indexOfScalarPos(u8, body, start, '\n') orelse body.len;
+		const end = std.mem.findScalarPos(u8, body, start, '\n') orelse body.len;
 		const line = body[start..end];
 		const indent = line.len - std.mem.trimStart(u8, line, " \t").len;
 		const rest = line[indent..];
 
 		if (std.mem.startsWith(u8, rest, name) and rest.len > name.len and (rest[name.len] == ' ' or rest[name.len] == '=')) {
-			const eq = std.mem.indexOfScalar(u8, rest, '=') orelse return error.UnknownKey;
+			const eq = std.mem.findScalar(u8, rest, '=') orelse return error.UnknownKey;
 			const head = rest[name.len..eq];
 			if (std.mem.trim(u8, head, " \t").len != 0) return error.UnknownKey;
 
@@ -275,7 +263,7 @@ fn literalEnd(rest: []const u8, at: usize) !struct { end: usize, kind: Literal }
 			return error.Unsupported;
 		},
 		'\'' => {
-			const close = std.mem.indexOfScalarPos(u8, rest, at + 1, '\'') orelse return error.Unsupported;
+			const close = std.mem.findScalarPos(u8, rest, at + 1, '\'') orelse return error.Unsupported;
 			return .{ .end = close + 1, .kind = .string };
 		},
 		'[', '{' => return error.Unsupported,
@@ -285,7 +273,7 @@ fn literalEnd(rest: []const u8, at: usize) !struct { end: usize, kind: Literal }
 			const word = rest[at..index];
 
 			if (std.mem.eql(u8, word, "true") or std.mem.eql(u8, word, "false")) return .{ .end = index, .kind = .boolean };
-			if (std.mem.indexOfAny(u8, word, ".eE") != null) return .{ .end = index, .kind = .float };
+			if (std.mem.findAny(u8, word, ".eE") != null) return .{ .end = index, .kind = .float };
 			_ = std.fmt.parseInt(i64, word, 10) catch return error.Unsupported;
 			return .{ .end = index, .kind = .integer };
 		},
@@ -317,7 +305,7 @@ fn writeLiteral(writer: *Writer, kind: Literal, value: json.Value) !void {
 			var buffer: [64]u8 = undefined;
 			const text = try std.fmt.bufPrint(&buffer, "{d}", .{number});
 			try writer.writeAll(text);
-			if (std.mem.indexOfAny(u8, text, ".e") == null) try writer.writeAll(".0");
+			if (std.mem.findAny(u8, text, ".e") == null) try writer.writeAll(".0");
 		},
 		.string => switch (value) {
 			.string => |text| try writeString(writer, text),
@@ -386,20 +374,20 @@ test "settings.set rewrites one line and keeps comments, order and types" {
 		"icon = \"\\uF00D\"\n";
 
 	const cells = try rewrite(a, body, "barCells", .{ .integer = 12 });
-	try std.testing.expect(std.mem.indexOf(u8, cells, "barCells = 12  # the cells\n") != null);
-	try std.testing.expect(std.mem.indexOf(u8, cells, "barCellsWide = 3\n") != null);
+	try std.testing.expect(std.mem.find(u8, cells, "barCells = 12  # the cells\n") != null);
+	try std.testing.expect(std.mem.find(u8, cells, "barCellsWide = 3\n") != null);
 
 	const thick = try rewrite(a, body, "barThickness", .{ .integer = 2 });
-	try std.testing.expect(std.mem.indexOf(u8, thick, "barThickness = 2.0\n") != null);
+	try std.testing.expect(std.mem.find(u8, thick, "barThickness = 2.0\n") != null);
 
 	const flag = try rewrite(a, body, "barFloating", .{ .bool = true });
-	try std.testing.expect(std.mem.indexOf(u8, flag, "barFloating = true\n") != null);
+	try std.testing.expect(std.mem.find(u8, flag, "barFloating = true\n") != null);
 
 	const clock = try rewrite(a, body, "clockFormat", .{ .string = "a \"b\" \u{f00d}" });
-	try std.testing.expect(std.mem.indexOf(u8, clock, "\tclockFormat = \"a \\\"b\\\" \\uF00D\" # time\n") != null);
+	try std.testing.expect(std.mem.find(u8, clock, "\tclockFormat = \"a \\\"b\\\" \\uF00D\" # time\n") != null);
 
 	const icon = try rewrite(a, body, "icon", .{ .string = "\u{f0379}" });
-	try std.testing.expect(std.mem.indexOf(u8, icon, "icon = \"\\U000F0379\"\n") != null);
+	try std.testing.expect(std.mem.find(u8, icon, "icon = \"\\U000F0379\"\n") != null);
 	const parsed = try configmod.Config.parse(a, icon);
 	try std.testing.expectEqualStrings("\u{f0379}", parsed.color("icon").?);
 
@@ -450,7 +438,7 @@ fn lines(alloc: Allocator, body: []const u8) ![]Line {
 		}
 		if (line.len == 0 or line[0] == '#' or line[0] == '[') continue;
 
-		const eq = std.mem.indexOfScalar(u8, line, '=') orelse continue;
+		const eq = std.mem.findScalar(u8, line, '=') orelse continue;
 		const key = std.mem.trim(u8, line[0..eq], " \t");
 		var at = eq + 1;
 		while (at < line.len and (line[at] == ' ' or line[at] == '\t')) at += 1;
@@ -491,7 +479,7 @@ fn hasKey(alloc: Allocator, body: []const u8, key: []const u8) !bool {
 
 fn references(comment: []const u8, key: []const u8) bool {
 	var at: usize = 0;
-	while (std.mem.indexOfPos(u8, comment, at, key)) |found| {
+	while (std.mem.findPos(u8, comment, at, key)) |found| {
 		const before = found == 0 or !(std.ascii.isAlphanumeric(comment[found - 1]) or comment[found - 1] == '_');
 		const end = found + key.len;
 		const after = end >= comment.len or !(std.ascii.isAlphanumeric(comment[end]) or comment[end] == '_');
@@ -507,8 +495,8 @@ fn follow(alloc: Allocator, comment: []const u8, key: []const u8, value: json.Va
 	}
 	if (!references(comment, key)) return null;
 
-	if (std.mem.indexOfScalar(u8, comment, '?')) |q| {
-		const colon = std.mem.indexOfScalarPos(u8, comment, q, ':') orelse return null;
+	if (std.mem.findScalar(u8, comment, '?')) |q| {
+		const colon = std.mem.findScalarPos(u8, comment, q, ':') orelse return null;
 		if (!std.mem.eql(u8, std.mem.trim(u8, comment[0..q], " "), key)) return null;
 		const flag = switch (value) {
 			.bool => |b| b,
@@ -575,15 +563,15 @@ test "settings.set carries a change into the keys that copy or derive from it" {
 		"barBorderWidth = 0  # barFloating ? -1 : 0\n";
 
 	const ink = try propagate(a, try rewrite(a, body, "foreground", .{ .string = "#eeeeee" }), "foreground", .{ .string = "#eeeeee" }, 0);
-	try std.testing.expect(std.mem.indexOf(u8, ink, "muted = \"#eeeeee\"  # same as foreground") != null);
-	try std.testing.expect(std.mem.indexOf(u8, ink, "cpuInk = \"#eeeeee\"") != null);
+	try std.testing.expect(std.mem.find(u8, ink, "muted = \"#eeeeee\"  # same as foreground") != null);
+	try std.testing.expect(std.mem.find(u8, ink, "cpuInk = \"#eeeeee\"") != null);
 
 	const scale = try propagate(a, body, "notifyScale", .{ .float = 1.5 }, 0);
-	try std.testing.expect(std.mem.indexOf(u8, scale, "notifyWidth = 420  #") != null);
+	try std.testing.expect(std.mem.find(u8, scale, "notifyWidth = 420  #") != null);
 
 	const count = try propagate(a, body, "mixerStepCount", .{ .integer = 20 }, 0);
-	try std.testing.expect(std.mem.indexOf(u8, count, "mixerStep = 0.05  #") != null);
+	try std.testing.expect(std.mem.find(u8, count, "mixerStep = 0.05  #") != null);
 
 	const floating = try propagate(a, body, "barFloating", .{ .bool = true }, 0);
-	try std.testing.expect(std.mem.indexOf(u8, floating, "barBorderWidth = -1  #") != null);
+	try std.testing.expect(std.mem.find(u8, floating, "barBorderWidth = -1  #") != null);
 }

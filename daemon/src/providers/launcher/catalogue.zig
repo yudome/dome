@@ -74,11 +74,6 @@ pub const View = struct {
 	empty: []const u8,
 };
 
-pub fn promptOf(mode: ?Mode) []const u8 {
-	const entry = mode orelse return glyph_prompt;
-	return entry.glyph;
-}
-
 pub fn modeOf(mode: []const u8) ?Mode {
 	for (modes) |entry| {
 		if (std.mem.eql(u8, entry.mode, mode)) return entry;
@@ -194,7 +189,7 @@ pub fn effective(arena: Allocator, forced: []const u8, group: []const u8, query:
 	if (prefix.mode.len > 0) {
 		return .{
 			.mode = prefix.mode,
-			.prompt = promptOf(modeOf(prefix.mode)),
+			.prompt = if (modeOf(prefix.mode)) |found| found.glyph else glyph_prompt,
 			.search = prefix.text,
 			.empty = emptyOf(prefix.mode),
 		};

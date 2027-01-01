@@ -1,4 +1,4 @@
-use crate::{Find, Record, Store, now_ms, redact, slug, tongue, worth};
+use crate::{Find, Record, Store, now_ms, redact, slug, split, tongue, worth};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -14,7 +14,7 @@ pub struct Step { pub tool: String, pub args: Value }
 #[serde(default)]
 pub struct Body {
     pub steps: Vec<Step>, pub says: Vec<String>, pub seen: Vec<Vec<String>>, pub cwd: String,
-    pub wins: u32, pub losses: u32, pub row: u32, pub corrections: u32, pub state: String, pub version: u32,
+    pub wins: u32, pub losses: u32, pub row: u32, pub corrections: u32, pub state: String,
     pub last_ok: i64, pub last_bad: i64, pub from: Vec<u64>, pub pinned: bool, pub why: String,
 }
 
@@ -129,8 +129,6 @@ fn widen(text: &str, steps: &[Step]) -> Option<Vec<Step>> {
     (many && said.iter().all(|w| PLAIN.contains(&w.as_str()) || known.iter().any(|k| same(w, k)))).then_some(out)
 }
 
-fn split(s: &str) -> Vec<String> { s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(String::from).collect() }
-
 pub struct Shape { pub say: String, pub steps: Vec<Step>, pub slots: Vec<String> }
 
 pub fn shape(text: &str, steps: &[Step]) -> Option<Shape> {
@@ -242,7 +240,7 @@ impl Store {
         let same = self.all().await?.into_iter().find(|r| r.source == source);
         let mut k = match same.and_then(|r| read(r, vec![])) {
             Some(k) => k,
-            None => Known { id: 0, slots: vec![], said: None, body: Body { steps: sh.steps.clone(), cwd: cwd.into(), version: 1, ..Default::default() },
+            None => Known { id: 0, slots: vec![], said: None, body: Body { steps: sh.steps.clone(), cwd: cwd.into(), ..Default::default() },
                 record: Record { kind: "experience".into(), title: words(text).join(" "), source, ..Default::default() } },
         };
         if !k.body.says.contains(&sh.say) { k.body.says.push(sh.say.clone()) }
@@ -293,7 +291,7 @@ impl Store {
             let source = source(&steps, &cwd);
             let old = self.all().await?.into_iter().find(|r| r.source == source).and_then(|r| read(r, vec![])).filter(|o| o.body.state != "retired");
             if let Some(mut o) = old { if !o.body.says.iter().any(|s| s == say) { o.body.says.push(say.into()) } return Ok(o) }
-            k.body = Body { steps, cwd, version: 1, wins: k.body.wins, state: k.body.state, last_ok: k.body.last_ok, from: k.body.from, ..Default::default() };
+            k.body = Body { steps, cwd, wins: k.body.wins, state: k.body.state, last_ok: k.body.last_ok, from: k.body.from, ..Default::default() };
             k.slots.clear();
             k.record = Record { kind: "experience".into(), title: say.into(), source, ..Default::default() };
         }

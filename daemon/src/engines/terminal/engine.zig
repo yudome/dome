@@ -83,20 +83,18 @@ pub const Sync = struct {
 	const prefix = "\x1b[?2026";
 
 	pub fn step(self: *Sync, byte: u8) enum { none, begin, end } {
-		if (self.at == prefix.len) {
-			self.at = if (byte == prefix[0]) 1 else 0;
-			return switch (byte) {
-				'h' => .begin,
-				'l' => .end,
-				else => .none,
-			};
-		}
-		if (byte == prefix[self.at]) {
+		const ready = self.at == prefix.len;
+		if (!ready and byte == prefix[self.at]) {
 			self.at += 1;
-		} else {
-			self.at = if (byte == prefix[0]) 1 else 0;
+			return .none;
 		}
-		return .none;
+		self.at = if (byte == prefix[0]) 1 else 0;
+		if (!ready) return .none;
+		return switch (byte) {
+			'h' => .begin,
+			'l' => .end,
+			else => .none,
+		};
 	}
 };
 
@@ -1020,7 +1018,8 @@ fn reap(pid: i32, block: bool) bool {
 
 fn primarySize(io: Io, arena: Allocator) [2]u16 {
 	const raw = hypr.request(io, arena, "j/monitors") catch return gridFor(0, 0);
-	return gridFor(monitorLogical(arena, raw)[0], monitorLogical(arena, raw)[1]);
+	const size = monitorLogical(arena, raw);
+	return gridFor(size[0], size[1]);
 }
 
 /// Logical size of the focused output (the first one when none is focused).
@@ -1030,10 +1029,10 @@ pub fn monitorLogical(arena: Allocator, raw: []const u8) [2]i64 {
 	if (monitors.len == 0) return .{ 0, 0 };
 	var pick = monitors[0];
 	for (monitors) |monitor| {
-		if (json.field(monitor, "focused")) |focused| if (focused == .bool and focused.bool) {
+		if (json.flag(monitor, "focused")) {
 			pick = monitor;
 			break;
-		};
+		}
 	}
 	const scale = @max(0.25, json.numberAt(pick, "scale"));
 	var width: i64 = @intFromFloat(json.numberAt(pick, "width") / scale);
@@ -1143,13 +1142,12 @@ test "the grid fills the logical output with whole cells" {
 	try std.testing.expectEqual([2]i64{ 1920, 1080 }, monitorLogical(arena.allocator(), raw));
 }
 
-fn testFrame(io: Io, terminal: *Terminal, want: []const u8, running: ?*bool) ![]u8 {
+fn testFrame(terminal: *Terminal, want: []const u8, running: ?*bool) ![]u8 {
 	var buffer: [64]u8 = undefined;
 	var connection = try sock.Connection.connect(terminal.socket, &buffer);
 	defer connection.close();
 	const timeout: linux.timeval = .{ .sec = 5, .usec = 0 };
 	_ = linux.setsockopt(connection.fd, linux.SOL.SOCKET, linux.SO.RCVTIMEO, std.mem.asBytes(&timeout), @sizeOf(linux.timeval));
-	_ = io;
 
 	var frames: u32 = 0;
 	while (frames < 200) : (frames += 1) {
@@ -1211,7 +1209,6 @@ const Harness = struct {
 	fn begin(self: *Harness) !void {
 		const allocator = std.testing.allocator;
 		plugins = .{ .find = findTest, .atlases = &.{ "ascii8", "mono" } };
-		plugins.atlases = &.{ "ascii8", "mono" };
 		self.terminal = .{ .allocator = allocator, .io = std.testing.io, .plugin_arena = .init(allocator), .spawn_arena = .init(allocator), .find = findTest };
 		self.terminal.wake_fd = @intCast(linux.eventfd(0, linux.EFD.CLOEXEC | linux.EFD.NONBLOCK));
 		self.terminal.socket = try std.fmt.allocPrint(allocator, "{s}/grid.sock", .{test_root});
@@ -1282,7 +1279,7 @@ test "a program printing ANSI ends up as the grid a terminal shows" {
 	terminal.apply("scene");
 
 	var running = false;
-	const text = try testFrame(io, terminal, "|", &running);
+	const text = try testFrame(terminal, "|", &running);
 	defer allocator.free(text);
 	var lines = std.mem.splitScalar(u8, text, '\n');
 	try std.testing.expectEqualStrings("hello    world", lines.next().?);
@@ -1321,7 +1318,7 @@ test "reverse video, wide characters and graphemes land in the right cells" {
 	const terminal = &harness.terminal;
 	terminal.apply("scene");
 
-	const text = try testFrame(io, terminal, "|", null);
+	const text = try testFrame(terminal, "|", null);
 	defer allocator.free(text);
 	const frame = terminal.latest(allocator).?;
 	defer allocator.free(frame);
@@ -1360,7 +1357,7 @@ test "the torus example draws the same grid its own text mode prints" {
 	const terminal = &harness.terminal;
 	terminal.apply("ascii-torus");
 
-	const drawn = try testFrame(io, terminal, "@", null);
+	const drawn = try testFrame(terminal, "@", null);
 	defer allocator.free(drawn);
 
 	const exec = @import("../../lib/sys/exec.zig");

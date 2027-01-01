@@ -31,6 +31,21 @@ pub fn failed(result: usize) bool {
 	return @as(isize, @bitCast(result)) < 0;
 }
 
+fn unixAddress(path: []const u8) !linux.sockaddr.un {
+	var address: linux.sockaddr.un = .{ .path = @splat(0) };
+	if (path.len >= address.path.len) return error.PathTooLong;
+	@memcpy(address.path[0..path.len], path);
+	return address;
+}
+
+fn acceptFd(fd: i32) !i32 {
+	const result = linux.accept4(fd, null, null, linux.SOCK.CLOEXEC);
+	if (failed(result)) return error.AcceptFailed;
+	const client: i32 = @intCast(result);
+	tune(client);
+	return client;
+}
+
 /// One daemon per runtime dir. The kernel drops the lock when the process dies, so a crash
 /// leaves no file to clean up and a restart is never blocked by its own corpse.
 pub const Lock = struct {
@@ -38,8 +53,7 @@ pub const Lock = struct {
 
 	/// Null means another process already holds it.
 	pub fn take(path: []const u8) !?Lock {
-		const terminated = try std.heap.smp_allocator.allocSentinel(u8, path.len, 0);
-		@memcpy(terminated, path);
+		const terminated = try std.heap.smp_allocator.dupeSentinel(u8, path, 0);
 		defer std.heap.smp_allocator.free(terminated);
 
 		const result = linux.open(terminated, .{ .ACCMODE = .RDWR, .CREAT = true, .CLOEXEC = true }, 0o600);
@@ -72,14 +86,8 @@ pub const Server = struct {
 		const fd: i32 = @intCast(result);
 		errdefer _ = linux.close(fd);
 
-		var address: linux.sockaddr.un = .{ .path = undefined };
-		@memset(&address.path, 0);
-
-		if (path.len >= address.path.len) return error.PathTooLong;
-		@memcpy(address.path[0..path.len], path);
-
-		const terminated = try std.heap.smp_allocator.allocSentinel(u8, path.len, 0);
-		@memcpy(terminated, path);
+		const address = try unixAddress(path);
+		const terminated = try std.heap.smp_allocator.dupeSentinel(u8, path, 0);
 		defer std.heap.smp_allocator.free(terminated);
 		_ = linux.unlink(terminated);
 
@@ -90,13 +98,7 @@ pub const Server = struct {
 	}
 
 	pub fn accept(self: Server) !i32 {
-		const result = linux.accept4(self.fd, null, null, linux.SOCK.CLOEXEC);
-		if (failed(result)) return error.AcceptFailed;
-
-		const fd: i32 = @intCast(result);
-		tune(fd);
-
-		return fd;
+		return acceptFd(self.fd);
 	}
 
 	pub fn close(self: Server) void {
@@ -131,13 +133,7 @@ pub const VsockServer = struct {
 	}
 
 	pub fn accept(self: VsockServer) !i32 {
-		const result = linux.accept4(self.fd, null, null, linux.SOCK.CLOEXEC);
-		if (failed(result)) return error.AcceptFailed;
-
-		const fd: i32 = @intCast(result);
-		tune(fd);
-
-		return fd;
+		return acceptFd(self.fd);
 	}
 
 	pub fn close(self: VsockServer) void {
@@ -171,12 +167,7 @@ pub const Connection = struct {
 		const fd: i32 = @intCast(result);
 		errdefer _ = linux.close(fd);
 
-		var address: linux.sockaddr.un = .{ .path = undefined };
-		@memset(&address.path, 0);
-
-		if (path.len >= address.path.len) return error.PathTooLong;
-		@memcpy(address.path[0..path.len], path);
-
+		const address = try unixAddress(path);
 		if (failed(linux.connect(fd, @ptrCast(&address), @sizeOf(linux.sockaddr.un)))) return error.ConnectFailed;
 
 		return .{ .fd = fd, .buffer = buffer };
@@ -199,7 +190,7 @@ pub const Connection = struct {
 	pub fn readLine(self: *Connection) !?[]const u8 {
 		var scan = self.start;
 		while (true) {
-			if (std.mem.indexOfScalar(u8, self.buffer[scan..self.length], '\n')) |offset| {
+			if (std.mem.findScalar(u8, self.buffer[scan..self.length], '\n')) |offset| {
 				const cut = scan + offset;
 				const line = self.buffer[self.start..cut];
 				self.start = cut + 1;
@@ -209,7 +200,7 @@ pub const Connection = struct {
 
 			if (self.start > 0) {
 				const remaining = self.length - self.start;
-				std.mem.copyForwards(u8, self.buffer[0..remaining], self.buffer[self.start..self.length]);
+				@memmove(self.buffer[0..remaining], self.buffer[self.start..self.length]);
 				self.length = remaining;
 				self.start = 0;
 			}

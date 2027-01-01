@@ -36,8 +36,7 @@ pub fn run(load: Load, open: Open, tx: Sender<Input>, rx: Receiver<Input>, say: 
     });
     let (mut lives, mut files, mut busy, mut turn): ([Option<Live>; 2], VecDeque<Reading>, bool, u64) = ([None, None], VecDeque::new(), false, 0);
     loop {
-        let got = rx.recv_timeout(Duration::from_millis(100));
-        match got {
+        match rx.recv_timeout(Duration::from_millis(100)) {
             Ok(Input::NoModel) => { say(json!({"ev":"error","id":0,"text":"NoSpeechModel"})); return }
             Ok(Input::Closed) | Err(RecvTimeoutError::Disconnected) => return,
             Ok(Input::Order(Order::Start(o))) => {
@@ -114,11 +113,10 @@ pub fn run(load: Load, open: Open, tx: Sender<Input>, rx: Receiver<Input>, say: 
             }
         }
         if busy { continue }
-        let mut started = false;
-        for l in lives.iter_mut().flatten() {
-            if let Some(j) = l.take.next() { busy = jobs.send((l.take.o.id, j, l.take.hint())).is_ok(); started = true; break }
+        if let Some((id, j, hint)) = lives.iter_mut().flatten().find_map(|l| l.take.next().map(|j| (l.take.o.id, j, l.take.hint()))) {
+            busy = jobs.send((id, j, hint)).is_ok();
+            continue;
         }
-        if started { continue }
         if lives.iter().flatten().any(|l| l.take.ending()) { continue }
         if let Some(f) = files.front_mut() {
             while !f.ended && f.take.room() { match f.file.read() {

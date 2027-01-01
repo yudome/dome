@@ -128,10 +128,6 @@ test "the checkout is the closest folder with the shell and the Hyprland config"
 	try std.testing.expectEqualStrings(tree, (try checkout(io, a, tree)).?);
 }
 
-pub fn socket(allocator: Allocator, sandbox_dir: []const u8) ![]u8 {
-	return std.fs.path.join(allocator, &.{ sandbox_dir, "yudaemond.sock" });
-}
-
 const headless_script =
 	"\"$2\" --virtual --socket headless-host --no-lockscreen --no-global-shortcuts >/dev/null 2>&1 &\n" ++
 	"kwin=$!\n" ++
@@ -246,11 +242,6 @@ pub fn initPid(io: Io, allocator: Allocator, pid: i32) i32 {
 	var words = std.mem.tokenizeAny(u8, body, " \n");
 	const first = words.next() orelse return 0;
 	return std.fmt.parseInt(i32, first, 10) catch 0;
-}
-
-/// Whether `pid` runs inside the sandbox whose namespace init is `init_pid`.
-pub fn owns(io: Io, allocator: Allocator, init_pid: i32, pid: i32) bool {
-	return proc.descends(io, allocator, init_pid, pid);
 }
 
 /// A path inside the sandbox, seen from the host through its init's root.

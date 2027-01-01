@@ -204,17 +204,14 @@ pub const Speech = struct {
 	}
 
 	fn haltWith(self: *Speech, keep_captions: bool) void {
-		var ids: [2]?u64 = .{ null, null };
 		self.lock();
-		if (self.live) |live| ids[0] = live.id;
-		if (self.out) |live| if (!keep_captions or live.use != .captions) {
-			ids[1] = live.id;
-		};
+		const live = self.live;
+		const out = if (self.out) |one| if (!keep_captions or one.use != .captions) one else null else null;
 		self.unlock();
-		for (ids) |maybe| {
-			const id = maybe orelse continue;
-			self.tell(id, "cancel");
-			if (self.take(id)) |live| live.sink.run(live.sink.ctx, id, .ended);
+		for ([_]?Live{ live, out }) |maybe| {
+			const one = maybe orelse continue;
+			self.tell(one.id, "cancel");
+			if (self.take(one.id)) |taken| taken.sink.run(taken.sink.ctx, one.id, .ended);
 		}
 	}
 
@@ -300,12 +297,7 @@ pub const Speech = struct {
 			.reading => self.phase(id, .reading),
 			.level => {
 				self.lock();
-				const sink = if (self.live) |*live| blk: {
-					if (live.id != id) break :blk null;
-					live.level = json.numberAt(value, "v");
-					break :blk live.sink;
-				} else if (self.out) |*live| blk: {
-					if (live.id != id) break :blk null;
+				const sink = if (self.slot(id)) |live| blk: {
 					live.level = json.numberAt(value, "v");
 					break :blk live.sink;
 				} else null;
@@ -327,16 +319,11 @@ pub const Speech = struct {
 	fn phase(self: *Speech, id: u64, next: Phase) void {
 		self.lock();
 		var sink: ?Sink = null;
-		if (self.live) |*live| if (live.id == id) {
+		if (self.slot(id)) |live| {
 			live.phase = next;
 			live.level = 0;
 			sink = live.sink;
-		};
-		if (self.out) |*live| if (live.id == id) {
-			live.phase = next;
-			live.level = 0;
-			sink = live.sink;
-		};
+		}
 		self.unlock();
 		if (sink) |s| s.run(s.ctx, id, .changed);
 	}
@@ -344,9 +331,14 @@ pub const Speech = struct {
 	fn sinkOf(self: *Speech, id: u64) ?Sink {
 		self.lock();
 		defer self.unlock();
-		if (self.live) |live| if (live.id == id) return live.sink;
-		if (self.out) |live| if (live.id == id) return live.sink;
+		if (self.slot(id)) |live| return live.sink;
 		for (self.files.items) |file| if (file.id == id) return file.sink;
+		return null;
+	}
+
+	fn slot(self: *Speech, id: u64) ?*Live {
+		if (self.live) |*live| if (live.id == id) return live;
+		if (self.out) |*live| if (live.id == id) return live;
 		return null;
 	}
 
@@ -359,17 +351,12 @@ pub const Speech = struct {
 	fn take(self: *Speech, id: u64) ?Live {
 		self.lock();
 		defer self.unlock();
-		if (self.live) |live| if (live.id == id) {
-			self.live = null;
-			self.used_ms = fmt.nowMs(self.io);
-			return live;
-		};
-		if (self.out) |live| if (live.id == id) {
-			self.out = null;
-			self.used_ms = fmt.nowMs(self.io);
-			return live;
-		};
-		return null;
+		const found = self.slot(id) orelse return null;
+		const taken = found.*;
+		const in_live = if (self.live) |*live| live == found else false;
+		if (in_live) self.live = null else self.out = null;
+		self.used_ms = fmt.nowMs(self.io);
+		return taken;
 	}
 
 	fn takeFile(self: *Speech, id: u64) ?Sink {

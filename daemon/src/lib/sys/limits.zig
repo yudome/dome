@@ -14,19 +14,15 @@ pub const Plan = struct {
 };
 
 pub fn copy(allocator: std.mem.Allocator, title: []const u8, failure: []const u8, limits: []const Limit) !Plan {
-	var out: std.ArrayListUnmanaged(Limit) = .empty;
-
-	for (limits) |entry| {
-		try out.append(allocator, .{
-			.title = try allocator.dupe(u8, entry.title),
-			.percent = entry.percent,
-			.resetsAt = try allocator.dupe(u8, entry.resetsAt),
-		});
-	}
-
+	const out = try allocator.alloc(Limit, limits.len);
+	for (limits, out) |entry, *item| item.* = .{
+		.title = try allocator.dupe(u8, entry.title),
+		.percent = entry.percent,
+		.resetsAt = try allocator.dupe(u8, entry.resetsAt),
+	};
 	return .{
 		.title = try allocator.dupe(u8, title),
-		.limits = out.items,
+		.limits = out,
 		.failure = try allocator.dupe(u8, failure),
 	};
 }

@@ -71,7 +71,7 @@ pub const Watched = struct {
 			self.barred = false;
 			return error.Disconnected;
 		}
-		const free = std.mem.indexOfScalar(i32, &self.lines, -1) orelse return error.SeatIsBusy;
+		const free = std.mem.findScalar(i32, &self.lines, -1) orelse return error.SeatIsBusy;
 		var path: [512]u8 = undefined;
 		try proc.writeFile(self.io, try std.fmt.bufPrint(&path, "{s}/sign", .{self.dir}), words);
 		self.lines[free] = line;

@@ -3,11 +3,11 @@ use dome_core::{agent::DENIED, Ctx, DynTool, Input, Out, Result, Run, Spec, Tier
 use futures::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{path::PathBuf, sync::{Arc, Mutex, atomic::{AtomicU64, Ordering}}, time::{SystemTime, UNIX_EPOCH}};
+use std::{path::PathBuf, sync::{Arc, Mutex, atomic::{AtomicU64, Ordering}}};
 use yudae_client::{Client, Command, Op, Reply};
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
-pub fn now_ms() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64 }
+pub fn now_ms() -> u64 { dome_memory::now_ms() as u64 }
 
 pub struct Kind { pub name: &'static str, desc: &'static str, pub actions: &'static [&'static str] }
 

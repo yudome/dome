@@ -1,4 +1,5 @@
 const std = @import("std");
+const entry = @import("../desktop/entry.zig");
 
 pub const Io = std.Io;
 pub const Allocator = std.mem.Allocator;
@@ -18,17 +19,21 @@ pub const Reply = struct {
 };
 
 pub const Client = struct {
-	allocator: Allocator,
 	io: Io,
 	http: std.http.Client,
 	user_agent: []const u8 = "yudaemond",
 
 	pub fn init(allocator: Allocator, io: Io) Client {
-		return .{
-			.allocator = allocator,
-			.io = io,
-			.http = .{ .allocator = allocator, .io = io },
+		return .{ .io = io, .http = .{ .allocator = allocator, .io = io } };
+	}
+
+	fn requestHeaders(agent: []const u8, auth: ?[]const u8) Headers {
+		var out: Headers = .{
+			.user_agent = .{ .override = agent },
+			.accept_encoding = .{ .override = "identity" },
 		};
+		if (auth) |value| out.authorization = .{ .override = value };
+		return out;
 	}
 
 	pub fn get(self: *Client, allocator: Allocator, url: []const u8, auth: ?[]const u8, extra: []const std.http.Header) !Reply {
@@ -80,15 +85,8 @@ pub const Client = struct {
 		var out: std.Io.Writer.Allocating = .init(allocator);
 		errdefer out.deinit();
 
-		var headers: Headers = .{
-			.user_agent = .{ .override = self.user_agent },
-			.accept_encoding = .{ .override = "identity" },
-		};
-
-		if (auth) |value| headers.authorization = .{ .override = value };
-
 		var request = try self.http.request(.GET, uri, .{
-			.headers = headers,
+			.headers = requestHeaders(self.user_agent, auth),
 			.extra_headers = extra,
 			.keep_alive = false,
 			.connection = connection,
@@ -117,15 +115,8 @@ pub const Client = struct {
 	}
 
 	pub fn stream(self: *Client, url: []const u8, auth: ?[]const u8, ctx: *anyopaque, on_line: *const fn (*anyopaque, []const u8) void) !void {
-		var headers: Headers = .{
-			.user_agent = .{ .override = "yudaemond" },
-			.accept_encoding = .{ .override = "identity" },
-		};
-
-		if (auth) |value| headers.authorization = .{ .override = value };
-
 		var request = try self.http.request(.GET, try std.Uri.parse(url), .{
-			.headers = headers,
+			.headers = requestHeaders("yudaemond", auth),
 			.keep_alive = true,
 		});
 		defer request.deinit();
@@ -163,20 +154,10 @@ pub fn bearer(allocator: Allocator, token: []const u8) ![]u8 {
 }
 
 pub fn encodeQuery(allocator: Allocator, value: []const u8) ![]u8 {
-	var out: std.ArrayList(u8) = .empty;
-	errdefer out.deinit(allocator);
-
-	for (value) |byte| {
-		const plain = (byte >= 'a' and byte <= 'z') or (byte >= 'A' and byte <= 'Z') or
-			(byte >= '0' and byte <= '9') or byte == '-' or byte == '_' or byte == '.' or byte == '~';
-		if (plain) {
-			try out.append(allocator, byte);
-		} else {
-			try out.print(allocator, "%{X:0>2}", .{byte});
-		}
-	}
-
-	return out.toOwnedSlice(allocator);
+	var out: std.Io.Writer.Allocating = .init(allocator);
+	errdefer out.deinit();
+	try entry.percent(&out.writer, value, "-_.~");
+	return out.toOwnedSlice();
 }
 
 test "basic auth encodes the pair" {

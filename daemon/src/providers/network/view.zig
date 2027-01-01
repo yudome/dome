@@ -297,7 +297,7 @@ test "per-column levels paint the shape the braille mask did" {
 
 	for ([_]bool{ true, false }) |low| {
 		const mine = try levelGrid(allocator, try levels(allocator, &history, scale, cells, low), low);
-		const theirs = try maskGrid(allocator, try refMask(allocator, &history, scale, cells, low), low);
+		const theirs = try maskGrid(allocator, try refMask(allocator, &history, scale, cells, low));
 
 		try std.testing.expectEqualSlices(bool, theirs, mine);
 	}
@@ -321,7 +321,7 @@ test "levels match the braille mask on a full history" {
 
 	for ([_]bool{ true, false }, 0..) |low, side| {
 		const mine = try levelGrid(allocator, try levels(allocator, &history, 900_000, cells, low), low);
-		const theirs = try maskGrid(allocator, try refMask(allocator, &history, 900_000, cells, low), low);
+		const theirs = try maskGrid(allocator, try refMask(allocator, &history, 900_000, cells, low));
 
 		try std.testing.expectEqual(@as(usize, cells * 2 * 4), mine.len);
 		try std.testing.expectEqualSlices(bool, theirs, mine);
@@ -368,9 +368,7 @@ fn refMask(allocator: Allocator, history: []const HistOut, scale: f64, cells: us
 	return out;
 }
 
-fn maskGrid(allocator: Allocator, mask: []const u8, up: bool) ![]bool {
-	_ = up;
-
+fn maskGrid(allocator: Allocator, mask: []const u8) ![]bool {
 	const out = try allocator.alloc(bool, mask.len * 8);
 	@memset(out, false);
 

@@ -31,9 +31,7 @@ impl Confirmer {
 }
 
 impl Confirm for Confirmer {
-    fn ask<'a>(&'a self, from: Front, q: &'a str) -> BoxFuture<'a, bool> {
-        Box::pin(async move { self.query(from, Query { q: q.into(), ..Default::default() }).await.is_some() })
-    }
+    fn ask<'a>(&'a self, from: Front, q: &'a str) -> BoxFuture<'a, bool> { ask_query(self, from, q) }
 
     fn query(&self, from: Front, query: Query) -> BoxFuture<'_, Option<String>> {
         Box::pin(async move {
@@ -132,9 +130,7 @@ impl Daemon {
                 d.offer();
             });
             *self.login.lock().unwrap() = Some(task);
-        } else if !on && before.is_none() && let Err(e) = dome_llm::chatgpt::logout().await {
-            let _ = self.s.events.send(Event::Error { text: e.to_string() });
-        }
+        } else if !on && before.is_none() && let Err(e) = dome_llm::chatgpt::logout().await { self.failed(e) }
         self.offer();
     }
 
@@ -144,7 +140,7 @@ impl Daemon {
             let _turn = self.hist.lock().await;
             let model = &self.agent.model;
             let r = match name.as_deref() { Some(n) => match model.choose(n) { Ok(()) => { let _ = self.s.events.send(self.models()); model.load().await } e => e }, None => { model.unload().await; Ok(()) } };
-            if let Err(e) = r { let _ = self.s.events.send(Event::Error { text: e.to_string() }); }
+            if let Err(e) = r { self.failed(e) }
         }
         self.touch();
         self.busy.fetch_sub(1, Ordering::SeqCst);
@@ -206,11 +202,10 @@ impl Daemon {
     #[allow(clippy::too_many_arguments)]
     async fn close(&self, id: u64, task: &str, asked: &str, from: Front, private: bool, clock: Instant, r: Result<Done>) -> Result<String> {
         if self.s.park.left.lock().unwrap().is_some() { self.busy.fetch_sub(1, Ordering::SeqCst); return Ok(String::new()) }
-        let (end, text) = match &r { Ok(d) => (d.end, d.text.clone()), Err(e) => match Fault::of(e) {
-            Some(f) => (if f.kind == Kind::TimedOut { End::TimedOut } else { End::Failed }, f.to_string()),
-            None => (End::Failed, format!("Something went wrong: {e}")),
+        let (end, text, used) = match &r { Ok(d) => (d.end, d.text.clone(), d.usage), Err(e) => match Fault::of(e) {
+            Some(f) => (if f.kind == Kind::TimedOut { End::TimedOut } else { End::Failed }, f.to_string(), f.usage),
+            None => (End::Failed, format!("Something went wrong: {e}"), Usage::default()),
         } };
-        let used = match &r { Ok(d) => d.usage, Err(e) => Fault::of(e).map(|f| f.usage).unwrap_or_default() };
         self.spent(used);
         if r.is_err() { let _ = self.s.events.send(Event::Reply { text: text.clone(), done: true, at: None }); }
         self.wrote(task, asked, from, private, Some(recall::Told { reply: &text, end, usage: used, ms: clock.elapsed().as_millis() as u64 })).await;
@@ -374,7 +369,7 @@ pub async fn conn(d: Arc<Daemon>, s: UnixStream) {
         } else if let Some(on) = v.get("plan").and_then(|p| p.as_bool()) {
             d.sign(on).await;
         } else if let Some(m) = v.get("model") {
-            if let Some(name) = m.as_str() && let Err(e) = d.agent.model.choose(name) { let _ = d.s.events.send(Event::Error { text: e.to_string() }); }
+            if let Some(name) = m.as_str() && let Err(e) = d.agent.model.choose(name) { d.failed(e) }
             let _ = d.s.events.send(d.models());
         } else if let Some(k) = v.get("key") {
             d.key(k["id"].as_str().unwrap_or(""), k["key"].as_str());

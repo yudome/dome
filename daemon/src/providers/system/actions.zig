@@ -54,8 +54,8 @@ pub const Actions = struct {
 		const state = self.queue.probe.state(self.queue.probe.ctx, target);
 		var out: Io.Writer.Allocating = .init(allocator);
 		errdefer out.deinit();
-		const name = try std.fmt.allocPrint(allocator, "{f}", .{target});
-		defer allocator.free(name);
+		var buffer: [512]u8 = undefined;
+		const name = std.fmt.bufPrint(&buffer, "{f}", .{target}) catch return error.BadTarget;
 		try out.writer.writeAll("{\"target\":");
 		try json.encodeText(&out.writer, name);
 		try out.writer.print(",\"generation\":{d},\"confirm\":{},\"reads\":{},\"blocked\":\"{s}\",\"capabilities\":{f}}}", .{

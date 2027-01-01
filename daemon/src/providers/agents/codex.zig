@@ -9,6 +9,7 @@ const limitmod = @import("../../lib/sys/limits.zig");
 const fmt = @import("../../lib/text/fmt.zig");
 const sleep = @import("../../lib/sys/sleep.zig");
 const setStr = @import("../../lib/text/str.zig").setStr;
+const planmod = @import("quota.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -29,7 +30,6 @@ pub const Codex = struct {
 	hub: *Hub,
 	http: *http.Client,
 	mutex: std.Io.Mutex = .init,
-	scratch: std.heap.ArenaAllocator,
 	token: []u8 = &.{},
 	account: []u8 = &.{},
 	plan: []u8 = &.{},
@@ -43,7 +43,6 @@ pub const Codex = struct {
 			.io = io,
 			.hub = hub,
 			.http = client,
-			.scratch = std.heap.ArenaAllocator.init(allocator),
 		};
 
 		return self;
@@ -64,10 +63,7 @@ pub const Codex = struct {
 	}
 
 	pub fn planOut(self: *Codex, arena: Allocator) limitmod.Plan {
-		self.mutex.lockUncancelable(self.io);
-		defer self.mutex.unlock(self.io);
-
-		return limitmod.copy(arena, self.plan, self.failure, self.limits.items) catch .{};
+		return planmod.planOut(self.io, &self.mutex, arena, &self.plan, &self.failure, &self.limits);
 	}
 
 	pub fn refresh(self: *Codex) void {
@@ -161,20 +157,10 @@ pub const Codex = struct {
 	fn setSignedOut(self: *Codex) void {
 		self.mutex.lockUncancelable(self.io);
 		setStr(self.allocator, &self.token, "") catch {};
-		self.clearLimits();
+		planmod.clearLimits(self.allocator, &self.limits);
 		self.mutex.unlock(self.io);
 
 		self.hub.publish();
-	}
-
-	fn clearLimits(self: *Codex) void {
-		for (self.limits.items) |entry| {
-			self.allocator.free(entry.title);
-			self.allocator.free(entry.resetsAt);
-		}
-
-		self.limits.deinit(self.allocator);
-		self.limits = .empty;
 	}
 
 	fn fetchUsage(self: *Codex) void {
@@ -194,11 +180,8 @@ pub const Codex = struct {
 
 		if (token.len == 0) return;
 
-		const account_header = std.fmt.allocPrint(self.allocator, "{s}", .{account}) catch return;
-		defer self.allocator.free(account_header);
-
 		const extra = [_]std.http.Header{
-			.{ .name = "chatgpt-account-id", .value = account_header },
+			.{ .name = "chatgpt-account-id", .value = account },
 		};
 
 		const reply = fetch.getBearer(self.http, self.allocator, "https://chatgpt.com/backend-api/wham/usage", token, &extra) catch {
@@ -230,16 +213,14 @@ pub const Codex = struct {
 
 		for (windows) |window| {
 			const entry = json.field(rate, window.key) orelse continue;
-
-			next.append(self.allocator, .{
-				.title = self.allocator.dupe(u8, windowTitle(json.integer(json.field(entry, "limit_window_seconds")), window.fallback)) catch continue,
-				.percent = json.numberAt(entry, "used_percent"),
-				.resetsAt = self.allocator.dupe(u8, resetText(self.allocator, json.integer(json.field(entry, "reset_at")))) catch continue,
-			}) catch continue;
+			const resets = resetText(self.allocator, json.integer(json.field(entry, "reset_at")));
+			defer if (resets.len > 0) self.allocator.free(resets);
+			const title = windowTitle(json.integer(json.field(entry, "limit_window_seconds")), window.fallback);
+			planmod.appendLimit(self.allocator, &next, title, json.numberAt(entry, "used_percent"), resets) catch continue;
 		}
 
 		self.mutex.lockUncancelable(self.io);
-		self.clearLimits();
+		planmod.clearLimits(self.allocator, &self.limits);
 		self.limits = next;
 		setStr(self.allocator, &self.plan, json.textAt(root, "plan_type")) catch {};
 		setStr(self.allocator, &self.failure, if (next.items.len == 0) "no plan" else "") catch {};
@@ -250,7 +231,7 @@ pub const Codex = struct {
 
 	fn setFailure(self: *Codex, message: []const u8) void {
 		self.mutex.lockUncancelable(self.io);
-		self.clearLimits();
+		planmod.clearLimits(self.allocator, &self.limits);
 		setStr(self.allocator, &self.failure, message) catch {};
 		self.mutex.unlock(self.io);
 
@@ -262,14 +243,12 @@ pub const Codex = struct {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
 
-		const out = Out{
+		try json.write(writer, Out{
 			.signedIn = self.token.len > 0,
 			.plan = self.plan,
 			.failure = self.failure,
 			.limits = self.limits.items,
-		};
-
-		try writer.print("{f}", .{std.json.fmt(out, .{})});
+		});
 	}
 };
 

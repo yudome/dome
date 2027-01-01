@@ -100,7 +100,7 @@ async fn long(only: Option<&str>) -> anyhow::Result<Value> {
     let all: Longs = toml::from_str(&std::fs::read_to_string("bench/long.toml")?)?;
     let mut rows = vec![];
     for t in all.task.iter().filter(|t| only.is_none_or(|o| o == t.name)) {
-        let began = std::time::Instant::now();
+        let began = Instant::now();
         let s = play(&t.page, &t.name, &t.say, t.limit_secs).await?;
         rows.push(json!({"task": t.name, "goals": t.goals, "least": t.least, "wall_secs": began.elapsed().as_secs(), "score": s}));
     }

@@ -372,9 +372,9 @@ pub const Search = struct {
 		const hits = findmod.Cache.init(self.allocator);
 
 		self.files_mutex.lockUncancelable(self.io);
-		const old = self.files;
-		const old_dirs = self.file_dirs;
-		const old_hits = self.file_hits;
+		var old = self.files;
+		var old_dirs = self.file_dirs;
+		var old_hits = self.file_hits;
 		self.files = loaded;
 		self.file_dirs = dirs;
 		self.file_hits = hits;
@@ -385,18 +385,9 @@ pub const Search = struct {
 		self.file_gone.clearRetainingCapacity();
 		self.gone_mutex.unlock(self.io);
 		_ = self.files_gen.fetchAdd(1, .release);
-		if (old) |stale| {
-			var gone = stale;
-			gone.deinit();
-		}
-		if (old_dirs) |stale| {
-			var gone = stale;
-			gone.deinit(self.allocator);
-		}
-		if (old_hits) |stale| {
-			var gone = stale;
-			gone.deinit();
-		}
+		if (old) |*stale| stale.deinit();
+		if (old_dirs) |*stale| stale.deinit(self.allocator);
+		if (old_hits) |*stale| stale.deinit();
 	}
 
 	fn syncFiles(self: *Search) void {

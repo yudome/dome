@@ -11,6 +11,8 @@ pub const Run = struct {
 
 const Tag = struct { name: []const u8, closing: bool, end: usize };
 
+const named_entities = std.StaticStringMap(u21).initComptime(.{ .{ "amp", '&' }, .{ "lt", '<' }, .{ "gt", '>' }, .{ "quot", '"' }, .{ "apos", '\'' }, .{ "nbsp", 0xa0 } });
+
 /// The runs of a message. Text without a tag or an entity comes back as it is, in one run.
 pub fn parse(arena: Allocator, body: []const u8) ![]const Run {
 	var runs: std.ArrayListUnmanaged(Run) = .empty;
@@ -93,7 +95,7 @@ fn tagAt(body: []const u8, at: usize) ?Tag {
 
 	var stop = start;
 	while (stop < body.len and std.ascii.isAlphanumeric(body[stop])) stop += 1;
-	const end = std.mem.indexOfScalarPos(u8, body, stop, '>') orelse return null;
+	const end = std.mem.findScalarPos(u8, body, stop, '>') orelse return null;
 
 	return .{ .name = body[start..stop], .closing = closing, .end = end + 1 };
 }
@@ -101,7 +103,7 @@ fn tagAt(body: []const u8, at: usize) ?Tag {
 fn entityAt(body: []const u8, at: usize) ?struct { code: u21, end: usize } {
 	if (body[at] != '&') return null;
 
-	const end = std.mem.indexOfScalarPos(u8, body, at, ';') orelse return null;
+	const end = std.mem.findScalarPos(u8, body, at, ';') orelse return null;
 	const name = body[at + 1 .. end];
 	if (name.len == 0 or name.len > 8) return null;
 
@@ -111,12 +113,8 @@ fn entityAt(body: []const u8, at: usize) ?struct { code: u21, end: usize } {
 		return .{ .code = if (std.unicode.utf8ValidCodepoint(code)) code else 0xfffd, .end = end + 1 };
 	}
 
-	const known = [_]struct { []const u8, u21 }{ .{ "amp", '&' }, .{ "lt", '<' }, .{ "gt", '>' }, .{ "quot", '"' }, .{ "apos", '\'' }, .{ "nbsp", 0xa0 } };
-	for (known) |one| {
-		if (std.mem.eql(u8, one[0], name)) return .{ .code = one[1], .end = end + 1 };
-	}
-
-	return null;
+	const code = named_entities.get(name) orelse return null;
+	return .{ .code = code, .end = end + 1 };
 }
 
 test "plain words stay as they are" {

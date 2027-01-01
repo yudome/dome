@@ -24,7 +24,6 @@ pub const Hooks = struct {
 };
 
 pub const Client = struct {
-	fd: i32,
 	connection: *sock.Connection,
 	write_mutex: std.Io.Mutex = .init,
 	alive: std.atomic.Value(bool) = .init(true),
@@ -47,20 +46,16 @@ pub const Ipc = struct {
 	gaze_count: std.atomic.Value(usize) = .init(0),
 
 	pub fn init(allocator: Allocator, io: Io, path: []const u8, hooks: Hooks) !*Ipc {
-		const self = try allocator.create(Ipc);
-		self.* = .{
-			.allocator = allocator,
-			.io = io,
-			.server = try sock.Server.init(path),
-			.hooks = hooks,
-		};
-
-		return self;
+		return create(allocator, io, hooks, try sock.Server.init(path), "");
 	}
 
 	pub fn initAgent(allocator: Allocator, io: Io, hooks: Hooks, key: []const u8) !*Ipc {
+		return create(allocator, io, hooks, null, key);
+	}
+
+	fn create(allocator: Allocator, io: Io, hooks: Hooks, server: ?sock.Server, key: []const u8) !*Ipc {
 		const self = try allocator.create(Ipc);
-		self.* = .{ .allocator = allocator, .io = io, .server = null, .hooks = hooks, .key = key };
+		self.* = .{ .allocator = allocator, .io = io, .server = server, .hooks = hooks, .key = key };
 		return self;
 	}
 
@@ -94,7 +89,7 @@ pub const Ipc = struct {
 
 		const client = try self.allocator.create(Client);
 		errdefer self.allocator.destroy(client);
-		client.* = .{ .fd = fd, .connection = connection, .push = push };
+		client.* = .{ .connection = connection, .push = push };
 
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
@@ -164,9 +159,7 @@ pub const Ipc = struct {
 			for (list, 0..) |item, index| argv[index] = json.text(item);
 
 			const result = exec.runWith(self.io, self.allocator, argv, .{ .limit = 32 * 1024 * 1024 }) catch |err| {
-				var out: std.Io.Writer.Allocating = .init(arena.allocator());
-				out.writer.print("{{\"ok\":false,\"error\":\"{s}\"}}", .{@errorName(err)}) catch {};
-				sendLine(self.io, client, out.written());
+				sendFailure(self.io, client, arena.allocator(), @errorName(err));
 				return;
 			};
 			defer result.deinit(self.allocator);
@@ -195,9 +188,7 @@ pub const Ipc = struct {
 			else
 				hook(self.hooks.ctx, target, method, args, arena.allocator());
 			const result = outcome catch |err| {
-				var out: std.Io.Writer.Allocating = .init(arena.allocator());
-				out.writer.print("{{\"ok\":false,\"error\":\"{s}\"}}", .{@errorName(err)}) catch {};
-				sendLine(self.io, client, out.written());
+				sendFailure(self.io, client, arena.allocator(), @errorName(err));
 				return;
 			};
 
@@ -227,17 +218,11 @@ pub const Ipc = struct {
 
 		client.alive.store(false, .monotonic);
 
-		var index: usize = 0;
-		while (index < self.clients.items.len) : (index += 1) {
-			if (self.clients.items[index] != client) continue;
-
-			_ = self.clients.swapRemove(index);
-			break;
-		}
+		if (std.mem.findScalar(*Client, self.clients.items, client)) |index| _ = self.clients.swapRemove(index);
 
 		self.mutex.unlock(self.io);
 
-		_ = std.os.linux.shutdown(client.fd, std.os.linux.SHUT.RDWR);
+		_ = std.os.linux.shutdown(client.connection.fd, std.os.linux.SHUT.RDWR);
 		self.release(client);
 	}
 
@@ -248,7 +233,7 @@ pub const Ipc = struct {
 		self.mutex.unlock(self.io);
 		if (!last) return;
 
-		_ = std.os.linux.close(client.fd);
+		_ = std.os.linux.close(client.connection.fd);
 		retire(self.allocator, client, &self.gaze_count);
 	}
 
@@ -319,12 +304,18 @@ fn sendLine(io: Io, client: *Client, line: []const u8) void {
 		}
 	}
 
-	sock.writeAll(client.fd, line) catch {
+	sock.writeAll(client.connection.fd, line) catch {
 		drop(client);
 		return;
 	};
 
-	sock.writeAll(client.fd, "\n") catch drop(client);
+	sock.writeAll(client.connection.fd, "\n") catch drop(client);
+}
+
+fn sendFailure(io: Io, client: *Client, arena: Allocator, name: []const u8) void {
+	var out: std.Io.Writer.Allocating = .init(arena);
+	out.writer.print("{{\"ok\":false,\"error\":\"{s}\"}}", .{name}) catch {};
+	sendLine(io, client, out.written());
 }
 
 pub fn bodyRev(line: []const u8) ?u64 {
@@ -339,7 +330,7 @@ pub fn bodyRev(line: []const u8) ?u64 {
 
 fn drop(client: *Client) void {
 	client.alive.store(false, .monotonic);
-	_ = std.os.linux.shutdown(client.fd, std.os.linux.SHUT.RDWR);
+	_ = std.os.linux.shutdown(client.connection.fd, std.os.linux.SHUT.RDWR);
 }
 
 fn retire(allocator: Allocator, client: *Client, gaze: *std.atomic.Value(usize)) void {
@@ -487,7 +478,7 @@ test "only push clients requesting deltas need a delta render" {
 	const allocator = std.testing.allocator;
 	var server: Ipc = .{ .allocator = allocator, .io = std.testing.io, .server = null, .hooks = .{ .ctx = @ptrFromInt(1) } };
 	defer server.clients.deinit(allocator);
-	var client: Client = .{ .fd = -1, .connection = undefined };
+	var client: Client = .{ .connection = undefined };
 	try server.clients.append(allocator, &client);
 	try std.testing.expect(!server.wantsDelta());
 	client.delta.store(true, .monotonic);

@@ -367,12 +367,10 @@ const Lister = struct {
 	old: ?*const index.Index,
 	children: std.ArrayList(Child) = .empty,
 	names: std.ArrayList(u8) = .empty,
-	path: std.ArrayList(u8) = .empty,
 
 	fn deinit(self: *Lister) void {
 		self.children.deinit(self.allocator);
 		self.names.deinit(self.allocator);
-		self.path.deinit(self.allocator);
 	}
 
 	fn run(self: *Lister, dirs: []const Dir, results: []Listing, cursor: *std.atomic.Value(usize)) !void {
@@ -383,20 +381,16 @@ const Lister = struct {
 		}
 	}
 
-	fn setPath(self: *Lister, parts: []const []const u8) ![]const u8 {
-		self.path.clearRetainingCapacity();
-		for (parts) |part| try self.path.appendSlice(self.allocator, part);
-		return self.path.items;
-	}
-
 	fn list(self: *Lister, dir: Dir) !Listing {
 		const from: u32 = @intCast(self.children.items.len);
 		var listing: Listing = .{ .lister = self.index, .from = from, .to = from };
-		const z: [*:0]const u8 = @ptrCast((try self.setPath(&.{ if (dir.path.len == 0) "/" else dir.path, "\x00" })).ptr);
+		var path_buf: [std.fs.max_path_bytes + 1]u8 = undefined;
+		const z = std.fmt.bufPrintSentinel(&path_buf, "{s}", .{if (dir.path.len == 0) "/" else dir.path}, 0) catch return listing;
 		const record = if (self.old != null and dir.old != none) self.old.?.dirOf(dir.old) else null;
 		listing.mtime = if (record != null) mtimeOf(z) else 0;
 		if (listing.mtime < 0) return listing;
-		if (record != null and record.?.partial == 0 and record.?.mtime == listing.mtime) {
+		const reused = record != null and record.?.partial == 0 and record.?.mtime == listing.mtime;
+		if (reused) {
 			try self.reuse(record.?);
 		} else {
 			var entries = Entries.open(z) orelse return listing;
@@ -407,7 +401,7 @@ const Lister = struct {
 		listing.to = @intCast(self.children.items.len);
 		listing.ok = true;
 		const fresh = self.children.items[from..listing.to];
-		if (record == null or (record.?.partial == 0 and record.?.mtime == listing.mtime)) return listing;
+		if (record == null or reused) return listing;
 		var range = self.old.?.children(record.?.first);
 		var buf: [256]u8 = undefined;
 		var at: usize = 0;
@@ -430,11 +424,12 @@ const Lister = struct {
 
 	fn read(self: *Lister, dir: Dir, entries: *Entries) !void {
 		const from = self.children.items.len;
+		var path_buf: [std.fs.max_path_bytes + 256]u8 = undefined;
 		while (entries.next()) |entry| {
 			const name = nameOf(entry);
 			if (name.len == 0 or name.len > 255 or skipName(name)) continue;
 			if (name[0] == '.' and !(std.mem.eql(u8, name, ".config") and std.mem.eql(u8, dir.path, self.home))) continue;
-			if (dir.depth <= 2 and skipPath(try self.setPath(&.{ dir.path, "/", name }))) continue;
+			if (dir.depth <= 2 and skipPath(std.fmt.bufPrint(&path_buf, "{s}/{s}", .{ dir.path, name }) catch continue)) continue;
 			var is_dir = entry.type == linux.DT.DIR;
 			if (entry.type == linux.DT.UNKNOWN) {
 				var st: linux.Statx = undefined;
@@ -689,8 +684,9 @@ pub fn build(io: Io, allocator: Allocator, root: []const u8, home: []const u8, o
 		}
 	}.less);
 	const end = header.keys_at + keys.items.len * @sizeOf(index.Key);
-	try w.splatByteAll(0, (8 - end % 8) % 8);
-	header.dirs_at = end + (8 - end % 8) % 8;
+	const dir_pad = (8 - end % 8) % 8;
+	try w.splatByteAll(0, dir_pad);
+	header.dirs_at = end + dir_pad;
 	header.dirs = records.items.len;
 	for (records.items) |*record| {
 		if (record.up == none) continue;

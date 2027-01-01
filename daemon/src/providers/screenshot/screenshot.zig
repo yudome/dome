@@ -44,28 +44,13 @@ const OcrText = struct {
 };
 
 fn ocrText(allocator: Allocator, code: u8, raw: []const u8) !OcrText {
-	if (code != 0) return .{ .text = try allocator.alloc(u8, 0), .failed = true };
+	if (code != 0) return .{ .text = &.{}, .failed = true };
 	const trimmed = std.mem.trim(u8, raw, " \t\r\n");
 	return .{ .text = try allocator.dupe(u8, trimmed), .failed = false };
 }
 
 fn ocrSound(content: []const u8, ok: []const u8, fail: []const u8) []const u8 {
 	return if (content.len > 0) ok else fail;
-}
-
-const Command = struct {
-	dismiss: bool = false,
-	open: bool = false,
-	shot: Shot = .none,
-};
-
-fn parseCommand(value: json.Value) Command {
-	const shot_text = json.textAt(value, "shot");
-	return .{
-		.dismiss = json.flag(value, "dismiss"),
-		.open = json.flag(value, "open"),
-		.shot = if (std.mem.eql(u8, shot_text, "full")) .full else if (std.mem.eql(u8, shot_text, "region")) .region else if (std.mem.eql(u8, shot_text, "ocr")) .ocr else .none,
-	};
 }
 
 const Latest = struct {
@@ -214,8 +199,8 @@ pub const Screenshot = struct {
 	}
 
 	fn cmdShot(self: *Screenshot, value: json.Value) void {
-		const shot_text = json.textAt(value, "shot");
-		if (std.mem.eql(u8, shot_text, "full")) self.enqueue(.full) else if (std.mem.eql(u8, shot_text, "region")) self.enqueue(.region) else if (std.mem.eql(u8, shot_text, "ocr")) self.enqueue(.ocr);
+		const shot = std.meta.stringToEnum(Shot, json.textAt(value, "shot")) orelse return;
+		if (shot != .none) self.enqueue(shot);
 	}
 
 	fn enqueue(self: *Screenshot, shot: Shot) void {
@@ -269,8 +254,7 @@ pub const Screenshot = struct {
 		str.setStr(self.allocator, &self.ocr_fail_sound, config.ocr_fail_sound) catch {};
 
 		if (self.font_path.len == 0) {
-			const resolved = glyphs.resolve(self.io, self.allocator, "") catch null;
-			if (resolved) |path| self.font_path = path;
+			if (glyphs.resolve(self.io, self.allocator, "") catch null) |path| self.font_path = path;
 		}
 	}
 
@@ -381,8 +365,7 @@ pub const Screenshot = struct {
 			.timeout_ms = select_timeout_ms,
 		};
 
-		const maybe = shotlayer.select(self.allocator, &request) catch return;
-		const shot = maybe orelse return;
+		const shot = (shotlayer.select(self.allocator, &request) catch return) orelse return;
 		defer shot.deinit(self.allocator);
 
 		if (shot.window) |index| {
@@ -438,47 +421,29 @@ pub const Screenshot = struct {
 		};
 	}
 
-	const Emit = struct {
-		copy: bool,
-		save: bool,
-		notify: bool,
-	};
-
 	fn finish(self: *Screenshot, config: Config, pixels: []const u8, width: usize, height: usize, monitor: []const u8) void {
-		_ = self.emit(config, pixels, width, height, monitor, .{
-			.copy = config.copy,
-			.save = config.save,
-			.notify = std.mem.eql(u8, config.after, "notification"),
-		});
-	}
-
-	fn emit(self: *Screenshot, config: Config, pixels: []const u8, width: usize, height: usize, monitor: []const u8, options: Emit) bool {
 		const encoded = png.encodeRgba(self.allocator, width, height, width * 4, 4, pixels) catch |err| {
 			std.debug.print("screenshot: {s}\n", .{@errorName(err)});
-			return false;
+			return;
 		};
 		defer self.allocator.free(encoded);
 
-		if (options.copy) clipboard.copyImage(self.io, encoded);
+		if (config.copy) clipboard.copyImage(self.io, encoded);
 
-		const path = if (options.save) savePath(self.io, self.allocator, config.dir, config.pattern) catch |err| {
+		const path = (if (config.save) savePath(self.io, self.allocator, config.dir, config.pattern) else tempPath(self.io, self.allocator)) catch |err| {
 			std.debug.print("screenshot: {s}\n", .{@errorName(err)});
-			return false;
-		} else tempPath(self.io, self.allocator) catch |err| {
-			std.debug.print("screenshot: {s}\n", .{@errorName(err)});
-			return false;
+			return;
 		};
 		defer self.allocator.free(path);
 
 		proc.writeFileAtomic(self.io, self.allocator, path, encoded) catch |err| {
 			std.debug.print("screenshot: {s}\n", .{@errorName(err)});
-			return false;
+			return;
 		};
 
-		self.publish(path, width, height, options.save, monitor);
+		self.publish(path, width, height, config.save, monitor);
 
-		if (options.notify) self.notify(path);
-		return true;
+		if (std.mem.eql(u8, config.after, "notification")) self.notify(path);
 	}
 
 	fn publish(self: *Screenshot, path: []const u8, width: usize, height: usize, saved: bool, monitor: []const u8) void {
@@ -489,25 +454,24 @@ pub const Screenshot = struct {
 		};
 
 		self.mutex.lockUncancelable(self.io);
-		discardTemp(self.io, self.latest);
-		if (self.latest) |old| {
-			self.allocator.free(old.path);
-			self.allocator.free(old.monitor);
-		}
+		self.dropLatest();
 		self.latest = .{ .path = copy, .width = width, .height = height, .saved = saved, .monitor = monitor_copy };
 		self.mutex.unlock(self.io);
 
 		self.hub.publish();
 	}
 
+	fn dropLatest(self: *Screenshot) void {
+		const old = self.latest orelse return;
+		discardTemp(self.io, old);
+		self.allocator.free(old.path);
+		self.allocator.free(old.monitor);
+		self.latest = null;
+	}
+
 	fn clear(self: *Screenshot) void {
 		self.mutex.lockUncancelable(self.io);
-		if (self.latest) |latest| {
-			discardTemp(self.io, latest);
-			self.allocator.free(latest.path);
-			self.allocator.free(latest.monitor);
-			self.latest = null;
-		}
+		self.dropLatest();
 		self.mutex.unlock(self.io);
 
 		self.hub.publish();
@@ -559,14 +523,7 @@ pub const Screenshot = struct {
 		const thread = std.Thread.spawn(.{}, ocrWorker, .{job}) catch {
 			self.allocator.free(pixels);
 			self.allocator.free(lang);
-			const empty = self.allocator.alloc(u8, 0) catch {
-				self.mutex.lockUncancelable(self.io);
-				self.ocr_busy = false;
-				self.mutex.unlock(self.io);
-				self.hub.publish();
-				return;
-			};
-			self.finishOcr(empty);
+			self.finishOcr(&.{});
 			return;
 		};
 		thread.detach();
@@ -577,7 +534,7 @@ pub const Screenshot = struct {
 		defer self.allocator.free(job.pixels);
 		defer self.allocator.free(job.lang);
 
-		var output: []u8 = self.allocator.alloc(u8, 0) catch return;
+		var output: []u8 = &.{};
 		var failed = true;
 		defer self.finishOcr(output);
 
@@ -665,51 +622,32 @@ fn scrimAlpha(value: f64) i64 {
 	return @intFromFloat(@round(value * 255.0));
 }
 
-fn text(cfg: Settings, key: []const u8, allocator: Allocator, fallback: []const u8) []u8 {
-	return cfg.text(key, allocator) orelse allocator.dupe(u8, fallback) catch &.{};
+fn text(cfg: ?Settings, key: []const u8, allocator: Allocator, fallback: []const u8) []u8 {
+	if (cfg) |loaded| if (loaded.text(key, allocator)) |value| return value;
+	return allocator.dupe(u8, fallback) catch &.{};
 }
 
 fn loadConfig(io: Io, allocator: Allocator) Config {
-	const cfg = Settings.load(io, allocator) orelse return .{
-		.after = allocator.dupe(u8, "thumbnail") catch &.{},
-		.thumb_ms = 6000,
-		.thumb_corner = allocator.dupe(u8, "bottomRight") catch &.{},
-		.thumb_size = 220,
-		.save = true,
-		.copy = true,
-		.cursor = false,
-		.delay_ms = 0,
-		.dir = allocator.dupe(u8, "~/Desktop") catch &.{},
-		.pattern = allocator.dupe(u8, "Screenshot %Y-%m-%d at %H.%M.%S") catch &.{},
-		.window_mode = true,
-		.ink_dim = fallback_ink_dim,
-		.ink_edge = fallback_ink_edge,
-		.ink_label = fallback_ink_label,
-		.ink_text = fallback_ink_text,
-		.dim_alpha = fallback_dim_alpha,
-		.ocr_lang = allocator.dupe(u8, "eng") catch &.{},
-		.ocr_sound = allocator.dupe(u8, "/usr/share/sounds/freedesktop/stereo/complete.oga") catch &.{},
-		.ocr_fail_sound = allocator.dupe(u8, "/usr/share/sounds/freedesktop/stereo/dialog-error.oga") catch &.{},
-	};
-	defer cfg.deinit();
+	const cfg = Settings.load(io, allocator);
+	defer if (cfg) |loaded| loaded.deinit();
 
 	return .{
 		.after = text(cfg, "screenshotAfter", allocator, "thumbnail"),
-		.thumb_ms = cfg.int("screenshotThumbMs", 6000),
+		.thumb_ms = if (cfg) |c| c.int("screenshotThumbMs", 6000) else 6000,
 		.thumb_corner = text(cfg, "screenshotThumbCorner", allocator, "bottomRight"),
-		.thumb_size = cfg.int("screenshotThumbSize", 220),
-		.save = cfg.flag("screenshotSave", true),
-		.copy = cfg.flag("screenshotCopy", true),
-		.cursor = cfg.flag("screenshotCursor", false),
-		.delay_ms = cfg.int("screenshotDelayMs", 0),
+		.thumb_size = if (cfg) |c| c.int("screenshotThumbSize", 220) else 220,
+		.save = if (cfg) |c| c.flag("screenshotSave", true) else true,
+		.copy = if (cfg) |c| c.flag("screenshotCopy", true) else true,
+		.cursor = if (cfg) |c| c.flag("screenshotCursor", false) else false,
+		.delay_ms = if (cfg) |c| c.int("screenshotDelayMs", 0) else 0,
 		.dir = text(cfg, "screenshotDir", allocator, "~/Desktop"),
 		.pattern = text(cfg, "screenshotName", allocator, "Screenshot %Y-%m-%d at %H.%M.%S"),
-		.window_mode = cfg.flag("screenshotWindowMode", true),
-		.ink_dim = cfg.ink("screenshotInkDim", cfg.ink("surface", fallback_ink_dim)),
-		.ink_edge = cfg.ink("screenshotInkSelection", cfg.ink("foreground", fallback_ink_edge)),
-		.ink_label = cfg.ink("screenshotInkLabel", cfg.ink("surfaceRaised", fallback_ink_label)),
-		.ink_text = cfg.ink("screenshotInkText", cfg.ink("foreground", fallback_ink_text)),
-		.dim_alpha = scrimAlpha(cfg.num("appScrim", 0.6)),
+		.window_mode = if (cfg) |c| c.flag("screenshotWindowMode", true) else true,
+		.ink_dim = if (cfg) |c| c.ink("screenshotInkDim", c.ink("surface", fallback_ink_dim)) else fallback_ink_dim,
+		.ink_edge = if (cfg) |c| c.ink("screenshotInkSelection", c.ink("foreground", fallback_ink_edge)) else fallback_ink_edge,
+		.ink_label = if (cfg) |c| c.ink("screenshotInkLabel", c.ink("surfaceRaised", fallback_ink_label)) else fallback_ink_label,
+		.ink_text = if (cfg) |c| c.ink("screenshotInkText", c.ink("foreground", fallback_ink_text)) else fallback_ink_text,
+		.dim_alpha = scrimAlpha(if (cfg) |c| c.num("appScrim", 0.6) else 0.6),
 		.ocr_lang = text(cfg, "screenshotOcrLang", allocator, "eng"),
 		.ocr_sound = text(cfg, "screenshotOcrSound", allocator, "/usr/share/sounds/freedesktop/stereo/complete.oga"),
 		.ocr_fail_sound = text(cfg, "screenshotOcrFailSound", allocator, "/usr/share/sounds/freedesktop/stereo/dialog-error.oga"),
@@ -913,23 +851,6 @@ test "dismiss drops the latest shot and deletes its temporary file" {
 	try std.testing.expectError(error.FileNotFound, std.Io.Dir.cwd().statFile(io, path, .{}));
 
 	shot.clear();
-}
-
-test "commands route open, dismiss and shots" {
-	const allocator = std.testing.allocator;
-	var open = try json.parse(allocator, "{\"open\":true}");
-	defer open.deinit();
-	const first = parseCommand(open.value);
-	try std.testing.expect(first.open);
-	try std.testing.expect(!first.dismiss);
-	try std.testing.expectEqual(Shot.none, first.shot);
-
-	var shot = try json.parse(allocator, "{\"shot\":\"ocr\",\"dismiss\":true}");
-	defer shot.deinit();
-	const second = parseCommand(shot.value);
-	try std.testing.expect(second.dismiss);
-	try std.testing.expectEqual(Shot.ocr, second.shot);
-	try std.testing.expect(!second.open);
 }
 
 test "ocr text is trimmed and a failed command is empty" {

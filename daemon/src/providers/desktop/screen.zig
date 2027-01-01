@@ -212,7 +212,7 @@ pub const Screen = struct {
 				.transform = json.integer(json.field(entry, "transform")),
 				.focused = json.flag(entry, "focused"),
 				.disabled = json.flag(entry, "disabled"),
-				.workspace = self.allocator.dupe(u8, workspaceString(workspace)) catch continue,
+				.workspace = self.allocator.dupe(u8, workspaceString(arena.allocator(), workspace)) catch continue,
 				.modes = modes,
 			}) catch continue;
 		}
@@ -230,11 +230,11 @@ pub const Screen = struct {
 	}
 
 	fn pollBorder(self: *Screen) void {
-		const option = hypr.request(self.io, self.allocator, "j/getoption general:col.active_border") catch return;
-		defer self.allocator.free(option);
+		var arena = std.heap.ArenaAllocator.init(self.allocator);
+		defer arena.deinit();
 
-		const size = hypr.request(self.io, self.allocator, "j/getoption general:border_size") catch return;
-		defer self.allocator.free(size);
+		const border = self.optionValue(arena.allocator(), "general:col.active_border") orelse return;
+		const size = self.optionValue(arena.allocator(), "general:border_size") orelse return;
 
 		const strip_color = hypr.request(self.io, self.allocator, "j/getoption plugin:borders-plus-plus:col.border_1") catch null;
 		defer if (strip_color) |value| self.allocator.free(value);
@@ -245,14 +245,8 @@ pub const Screen = struct {
 		const strip_count = hypr.request(self.io, self.allocator, "j/getoption plugin:borders-plus-plus:add_borders") catch null;
 		defer if (strip_count) |value| self.allocator.free(value);
 
-		var arena = std.heap.ArenaAllocator.init(self.allocator);
-		defer arena.deinit();
-
-		const option_value = json.parse(arena.allocator(), option) catch return;
-		const size_value = json.parse(arena.allocator(), size) catch return;
-
-		const gradient = json.textAt(option_value.value, "gradient");
-		const width = json.integer(json.field(size_value.value, "int"));
+		const gradient = json.textAt(border, "gradient");
+		const width = json.integer(json.field(size, "int"));
 
 		var strip = StripOut{ .color = "#ff000000", .width = 0 };
 
@@ -348,11 +342,7 @@ pub const Screen = struct {
 	}
 
 	fn freeMonitor(self: *Screen, monitor: *Monitor) void {
-		self.allocator.free(monitor.name);
-		self.allocator.free(monitor.description);
-		self.allocator.free(monitor.make);
-		self.allocator.free(monitor.model);
-		self.allocator.free(monitor.workspace);
+		for ([_][]u8{ monitor.name, monitor.description, monitor.make, monitor.model, monitor.workspace }) |value| self.allocator.free(value);
 		monitor.modes.deinit(self.allocator);
 	}
 
@@ -363,19 +353,17 @@ pub const Screen = struct {
 		_ = self.scratch.reset(.retain_capacity);
 		const arena = self.scratch.allocator();
 
-		var monitors: std.ArrayListUnmanaged(MonitorOut) = .empty;
+		const monitors = try arena.alloc(MonitorOut, self.monitors.items.len);
 
-		for (self.monitors.items) |*monitor| {
-			var modes: std.ArrayListUnmanaged(ModeOut) = .empty;
-
-			for (monitor.modes.items) |mode| {
-				const label = try std.fmt.allocPrint(arena, "{d}x{d}@{d:.2}", .{ mode.width, mode.height, mode.refresh });
-				try modes.append(arena, .{
+		for (self.monitors.items, monitors) |*monitor, *out| {
+			const modes = try arena.alloc(ModeOut, monitor.modes.items.len);
+			for (monitor.modes.items, modes) |mode, *mode_out| {
+				mode_out.* = .{
 					.width = mode.width,
 					.height = mode.height,
 					.refresh = mode.refresh,
-					.label = label,
-				});
+					.label = try std.fmt.allocPrint(arena, "{d}x{d}@{d:.2}", .{ mode.width, mode.height, mode.refresh }),
+				};
 			}
 
 			var resolutions: std.ArrayListUnmanaged(ResOut) = .empty;
@@ -394,16 +382,15 @@ pub const Screen = struct {
 					found = &resolutions.items[resolutions.items.len - 1];
 				}
 
-				var refreshes: std.ArrayListUnmanaged(ModeOut) = .empty;
-				for (found.?.refreshes) |entry| try refreshes.append(arena, entry);
-				try refreshes.append(arena, .{
+				const refreshes = try arena.alloc(ModeOut, found.?.refreshes.len + 1);
+				@memcpy(refreshes[0..found.?.refreshes.len], found.?.refreshes);
+				refreshes[found.?.refreshes.len] = .{
 					.width = mode.width,
 					.height = mode.height,
 					.refresh = mode.refresh,
 					.label = try std.fmt.allocPrint(arena, "{d} Hz", .{@as(i64, @intFromFloat(@round(mode.refresh)))}),
-				});
-				sortmod.stable(ModeOut, refreshes.items, {}, byRefreshDesc);
-				found.?.refreshes = refreshes.items;
+				};
+				found.?.refreshes = refreshes;
 			}
 
 			var scales: std.ArrayListUnmanaged(f64) = .empty;
@@ -420,13 +407,14 @@ pub const Screen = struct {
 			}
 
 			for (resolutions.items) |*res| {
+				sortmod.stable(ModeOut, res.refreshes, {}, byRefreshDesc);
 				res.label = try std.fmt.allocPrint(arena, "{d}x{d}", .{ res.width, res.height });
 				res.maxRefresh = @intFromFloat(@round(res.refreshes[0].refresh));
 			}
 
 			if (max_refresh == 0) max_refresh = monitor.refresh;
 
-			try monitors.append(arena, .{
+			out.* = .{
 				.id = monitor.id,
 				.name = monitor.name,
 				.description = monitor.description,
@@ -442,10 +430,10 @@ pub const Screen = struct {
 				.focused = monitor.focused,
 				.disabled = monitor.disabled,
 				.workspace = monitor.workspace,
-				.modes = modes.items,
+				.modes = modes,
 				.resolutions = resolutions.items,
 				.scales = scales.items,
-			});
+			};
 		}
 
 		var primary: i64 = 0;
@@ -461,7 +449,7 @@ pub const Screen = struct {
 		const border = BorderOut{ .colors = stops.colors, .angle = stops.angle, .width = self.border_width, .strip = strip };
 		const shadow = ShadowOut{ .enabled = self.shadow_enabled, .range = self.shadow_range, .color = if (self.shadow_color.len > 0) self.shadow_color else "#70000000", .offsetX = self.shadow_offset_x, .offsetY = self.shadow_offset_y, .alpha = self.shadow_alpha, .contact = self.shadow_contact };
 
-		const out = Out{ .border = border, .shadow = shadow, .primary = primary, .monitors = monitors.items, .raw = self.raw };
+		const out = Out{ .border = border, .shadow = shadow, .primary = primary, .monitors = monitors, .raw = self.raw };
 		try writer.print("{f}", .{std.json.fmt(out, .{})});
 	}
 };
@@ -470,14 +458,14 @@ fn byRefreshDesc(_: void, a: ModeOut, b: ModeOut) bool {
 	return a.refresh > b.refresh;
 }
 
-fn workspaceString(workspace: json.Value) []const u8 {
+fn workspaceString(arena: Allocator, workspace: json.Value) []const u8 {
 	const name = json.textAt(workspace, "name");
 	if (name.len > 0) return name;
 
 	const id = json.integer(json.field(workspace, "id"));
 	if (id == 0) return "";
 
-	return std.fmt.allocPrint(std.heap.smp_allocator, "{d}", .{id}) catch "";
+	return std.fmt.allocPrint(arena, "{d}", .{id}) catch "";
 }
 
 const Stops = struct {

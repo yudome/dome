@@ -136,7 +136,6 @@ pub const Lupa = struct {
 	fd: ?i32 = null,
 	state: State = .closed,
 	speech: ?*speechmod.Speech = null,
-	ear: u64 = 0,
 	heard: []u8 = &.{},
 	session: []u8 = &.{},
 	status: []u8 = &.{},
@@ -386,12 +385,7 @@ pub const Lupa = struct {
 			if (speech.current(.hear)) |id| speech.cancel(id);
 			return allocator.dupe(u8, "{}");
 		}
-		{
-			self.mutex.lockUncancelable(self.io);
-			const working = self.active() != null;
-			self.mutex.unlock(self.io);
-			if (!working) return error.NotWorking;
-		}
+		if (!self.working()) return error.NotWorking;
 		if (self.lockedNow()) return error.Locked;
 		if (speech.current(.hear) == null) {
 			self.clearHeard();
@@ -431,12 +425,7 @@ pub const Lupa = struct {
 
 	fn hearAgain(ctx: *anyopaque) void {
 		const self: *Lupa = @ptrCast(@alignCast(ctx));
-		{
-			self.mutex.lockUncancelable(self.io);
-			const working = self.active() != null;
-			self.mutex.unlock(self.io);
-			if (!working) return;
-		}
+		if (!self.working()) return;
 		self.startHear();
 	}
 
@@ -489,8 +478,7 @@ pub const Lupa = struct {
 		const live = speech.current(.chat);
 		switch (mode) {
 			.start, .hold => {},
-			.stop => if (live) |id| speech.finish(id),
-			.toggle => if (live) |id| speech.finish(id),
+			.stop, .toggle => if (live) |id| speech.finish(id),
 			.keep => if (live) |id| {
 				speech.cancel(id);
 				self.hear("");
@@ -562,18 +550,13 @@ pub const Lupa = struct {
 		self.mutex.lockUncancelable(self.io);
 		const busy = if (self.active()) |turn| turn.from == .voice else false;
 		const asking = if (self.confirm) |pending| pending.spoken and pending.tries < 2 else false;
+		const at_work = self.active() != null;
 		self.mutex.unlock(self.io);
-		const working = blk: {
-			self.mutex.lockUncancelable(self.io);
-			const at_work = self.active() != null;
-			self.mutex.unlock(self.io);
-			break :blk at_work;
-		};
 		if (!asking) if (speech.current(.confirm)) |id| speech.cancel(id);
 		if (!busy) if (speech.current(.watch)) |id| speech.cancel(id);
-		if (!working or self.lockedNow()) {
+		if (!at_work or self.lockedNow()) {
 			if (speech.current(.hear)) |id| speech.cancel(id);
-			if (!working) self.clearHeard();
+			if (!at_work) self.clearHeard();
 		}
 		if (asking and speech.current(.confirm) == null) {
 			_ = speech.listen(.{ .use = .confirm, .silence_ms = 600, .wait_ms = 10_000 }, .{ .ctx = self, .run = onConfirm }) catch {};
@@ -882,6 +865,12 @@ pub const Lupa = struct {
 	fn active(self: *Lupa) ?*Turn {
 		for (self.turns.items) |*turn| if (turn.end == null) return turn;
 		return null;
+	}
+
+	fn working(self: *Lupa) bool {
+		self.mutex.lockUncancelable(self.io);
+		defer self.mutex.unlock(self.io);
+		return self.active() != null;
 	}
 
 	fn addTurn(self: *Lupa, value: json.Value) !*Turn {

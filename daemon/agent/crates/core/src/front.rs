@@ -31,7 +31,7 @@ pub fn short(n: u64) -> String {
     if v < 99.95 { format!("{v:.1}{unit}") } else { format!("{v:.0}{unit}") }
 }
 
-pub fn since(at: i64) -> String { ago(at, std::time::UNIX_EPOCH.elapsed().unwrap_or_default().as_millis() as i64) }
+pub fn since(at: i64) -> String { ago(at, dome_memory::now_ms()) }
 
 fn ago(at: i64, now: i64) -> String {
     let mins = (now - at).max(0) / 60_000;

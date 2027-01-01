@@ -224,7 +224,7 @@ fn nextOf(allocator: Allocator, f: Feature) ![]u8 {
 
 fn reasonOf(err: []const u8) []const u8 {
 	const mark = "\u{2717} ";
-	const at = std.mem.lastIndexOf(u8, err, mark) orelse return "";
+	const at = std.mem.findLast(u8, err, mark) orelse return "";
 	return std.mem.trim(u8, err[at + mark.len ..], " \n");
 }
 

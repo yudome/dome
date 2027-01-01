@@ -120,17 +120,12 @@ pub const Radio = struct {
 		defer if (client) |name| self.allocator.free(name);
 
 		if (client != null and on) {
-			var argv: std.ArrayList([]const u8) = .empty;
-			defer argv.deinit(self.allocator);
-
-			const base = [_][]const u8{ "nmcli", "-t", "-f", "IN-USE,SSID,SIGNAL,CHAN,FREQ,SECURITY", "device", "wifi", "list", "ifname", client.? };
-			for (base) |arg| argv.append(self.allocator, arg) catch return;
-			if (rescan) argv.append(self.allocator, "--rescan") catch {};
-			if (rescan) argv.append(self.allocator, "yes") catch {};
+			const argv = [_][]const u8{ "nmcli", "-t", "-f", "IN-USE,SSID,SIGNAL,CHAN,FREQ,SECURITY", "device", "wifi", "list", "ifname", client.?, "--rescan", "yes" };
+			const argc: usize = if (rescan) argv.len else argv.len - 2;
 
 			const saved = self.savedNames(arena.allocator());
 
-			if (exec.run(self.io, self.allocator, argv.items)) |result| {
+			if (exec.run(self.io, self.allocator, argv[0..argc])) |result| {
 				defer result.deinit(self.allocator);
 				collect(self.allocator, &next, result.out, saved);
 			} else |_| {}
@@ -225,8 +220,7 @@ pub const Radio = struct {
 
 		if (!on) return;
 
-		var tries: usize = 0;
-		while (tries < 10) : (tries += 1) {
+		for (0..10) |_| {
 			self.mutex.lockUncancelable(self.io);
 			const found = self.networks.items.len > 0;
 			self.mutex.unlock(self.io);
@@ -258,9 +252,7 @@ pub const Radio = struct {
 		self.mutex.lockUncancelable(self.io);
 		for (self.adapters.items) |entry| {
 			if (std.mem.eql(u8, entry.kind, kind)) {
-				if (target.len == 0) {
-					if (self.allocator.dupe(u8, entry.iface)) |copy| target = copy else |_| {}
-				}
+				if (target.len == 0) target = self.allocator.dupe(u8, entry.iface) catch &.{};
 			} else if (std.mem.startsWith(u8, entry.state, "connected")) {
 				const copy = self.allocator.dupe(u8, entry.iface) catch continue;
 				others.append(self.allocator, copy) catch self.allocator.free(copy);
@@ -280,7 +272,7 @@ pub const Radio = struct {
 		defer up.deinit(self.allocator);
 
 		if (up.code != 0) {
-			self.note(&self.failure, failureText(&up));
+			self.note(&self.failure, summary(up.err));
 			self.changed();
 			return;
 		}
@@ -298,17 +290,14 @@ pub const Radio = struct {
 
 	pub fn connect(self: *Radio, ssid: []const u8, password: []const u8) void {
 		const job = self.allocator.create(Job) catch return;
-		job.* = .{
-			.radio = self,
-			.ssid = self.allocator.dupe(u8, ssid) catch {
-				self.allocator.destroy(job);
-				return;
-			},
-			.password = self.allocator.dupe(u8, password) catch {
-				self.allocator.free(job.ssid);
-				self.allocator.destroy(job);
-				return;
-			},
+		job.* = .{ .radio = self, .ssid = &.{}, .password = &.{} };
+		job.ssid = self.allocator.dupe(u8, ssid) catch {
+			self.allocator.destroy(job);
+			return;
+		};
+		job.password = self.allocator.dupe(u8, password) catch {
+			release(job);
+			return;
 		};
 
 		const thread = std.Thread.spawn(.{}, connectRun, .{job}) catch {
@@ -482,7 +471,7 @@ fn connectRun(job: *Job) void {
 	self.note(&self.pending, "");
 
 	if (result.code != 0) {
-		self.note(&self.failure, failureText(&result));
+		self.note(&self.failure, summary(result.err));
 		if (locked) self.note(&self.ask, job.ssid);
 	}
 
@@ -570,12 +559,8 @@ fn collect(allocator: Allocator, next: *std.ArrayListUnmanaged(Wifi), body: []co
 	}
 }
 
-pub fn failureText(result: *const exec.Result) []const u8 {
-	return summary(result.err);
-}
-
-fn summary(text: []const u8) []const u8 {
-	if (std.mem.indexOf(u8, text, "Secrets were required") != null) return "Wrong password";
+pub fn summary(text: []const u8) []const u8 {
+	if (std.mem.find(u8, text, "Secrets were required") != null) return "Wrong password";
 
 	const prefixes = [_][]const u8{ "Error: ", "Connection activation failed: ", "Failed to add/activate new connection: " };
 	var last: []const u8 = "";
@@ -587,16 +572,12 @@ fn summary(text: []const u8) []const u8 {
 		if (line.len > 0) last = line;
 	}
 
-	var again = true;
-	while (again) {
-		again = false;
-
-		for (prefixes) |prefix| {
-			if (std.mem.startsWith(u8, last, prefix)) {
-				last = last[prefix.len..];
-				again = true;
-			}
-		}
+	strip: while (true) {
+		for (prefixes) |prefix| if (std.mem.startsWith(u8, last, prefix)) {
+			last = last[prefix.len..];
+			continue :strip;
+		};
+		break;
 	}
 
 	return if (last.len > 0) last else "nmcli failed";
@@ -682,13 +663,6 @@ test "failure summary keeps the last line without nmcli prefixes" {
 test "frequency drops the unit" {
 	try std.testing.expectEqual(@as(i64, 2437), frequencyOf("2437 MHz"));
 	try std.testing.expectEqual(@as(i64, 0), frequencyOf(""));
-}
-
-test "wifi security decides whether a network is locked" {
-	try std.testing.expect(views.locked("WPA2"));
-	try std.testing.expect(views.locked("WPA1 WPA2 802.1X"));
-	try std.testing.expect(!views.locked(""));
-	try std.testing.expect(!views.locked("--"));
 }
 
 test "a scan keeps one row per ssid with its best signal and the in-use mark" {

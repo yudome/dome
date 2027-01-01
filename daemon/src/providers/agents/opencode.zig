@@ -14,6 +14,7 @@ const looper = @import("../../services/loop.zig");
 const exec = @import("../../lib/sys/exec.zig");
 const Settings = @import("../../services/settings.zig").Settings;
 const setStr = @import("../../lib/text/str.zig").setStr;
+const planmod = @import("quota.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -92,6 +93,33 @@ const Out = struct {
 	plan: ?PlanOut,
 };
 
+const Connection = struct {
+	url: []u8,
+	auth: []u8,
+
+	fn deinit(self: Connection, allocator: Allocator) void {
+		allocator.free(self.url);
+		allocator.free(self.auth);
+	}
+};
+
+const Event = enum {
+	@"server.connected",
+	@"session.created",
+	@"session.renamed",
+	@"permission.asked",
+	@"form.created",
+	@"permission.replied",
+	@"form.replied",
+	@"form.cancelled",
+	@"session.status",
+	@"session.execution.started",
+	@"session.execution.failed",
+	@"session.execution.succeeded",
+	@"session.execution.interrupted",
+	@"session.idle",
+};
+
 pub const Opencode = struct {
 	ticks: usize = 0,
 	allocator: Allocator,
@@ -105,13 +133,11 @@ pub const Opencode = struct {
 	sessions: std.StringHashMapUnmanaged(*Session) = .empty,
 	running: std.ArrayListUnmanaged([]u8) = .empty,
 	asking: std.ArrayListUnmanaged([]u8) = .empty,
-	asked: std.StringHashMapUnmanaged(void) = .empty,
 	done: std.ArrayListUnmanaged(Done) = .empty,
 	limits: std.ArrayListUnmanaged(limitmod.Limit) = .empty,
 	url: []u8 = &.{},
 	password: []u8 = &.{},
 	access_token: []u8 = &.{},
-	connect_error: []u8 = &.{},
 	usage_error: []u8 = &.{},
 	plan_title: []u8 = &.{},
 	resync: std.atomic.Value(bool) = .init(false),
@@ -264,30 +290,28 @@ pub const Opencode = struct {
 		self.hub.publish();
 	}
 
-	fn authHeader(self: *Opencode) ?[]u8 {
+	fn connection(self: *Opencode) ?Connection {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
 
 		if (self.url.len == 0 or self.password.len == 0) return null;
 
-		const user = "opencode";
-		const pair = std.fmt.allocPrint(self.allocator, "{s}:{s}", .{ user, self.password }) catch return null;
+		const url = self.allocator.dupe(u8, self.url) catch return null;
+		const pair = std.fmt.allocPrint(self.allocator, "opencode:{s}", .{self.password}) catch {
+			self.allocator.free(url);
+			return null;
+		};
 		defer self.allocator.free(pair);
 
 		const encoder = std.base64.standard.Encoder;
-		const out = self.allocator.alloc(u8, 6 + encoder.calcSize(pair.len)) catch return null;
-		@memcpy(out[0..6], "Basic ");
-		_ = encoder.encode(out[6..], pair);
+		const auth = self.allocator.alloc(u8, 6 + encoder.calcSize(pair.len)) catch {
+			self.allocator.free(url);
+			return null;
+		};
+		@memcpy(auth[0..6], "Basic ");
+		_ = encoder.encode(auth[6..], pair);
 
-		return out;
-	}
-
-	fn baseUrl(self: *Opencode, allocator: Allocator) ?[]u8 {
-		self.mutex.lockUncancelable(self.io);
-		defer self.mutex.unlock(self.io);
-
-		if (self.url.len == 0) return null;
-		return allocator.dupe(u8, self.url) catch null;
+		return .{ .url = url, .auth = auth };
 	}
 
 	fn streamLoop(self: *Opencode) void {
@@ -296,16 +320,13 @@ pub const Opencode = struct {
 	}
 
 	fn streamStep(self: *Opencode) looper.Next {
-		const url = self.baseUrl(self.allocator) orelse return .{ .after = 1000 };
-		defer self.allocator.free(url);
+		const conn = self.connection() orelse return .{ .after = 1000 };
+		defer conn.deinit(self.allocator);
 
-		const auth = self.authHeader() orelse return .{ .after = 1000 };
-		defer self.allocator.free(auth);
-
-		const target = std.fmt.allocPrint(self.allocator, "{s}/api/event", .{url}) catch return .{ .after = 0 };
+		const target = std.fmt.allocPrint(self.allocator, "{s}/api/event", .{conn.url}) catch return .{ .after = 0 };
 		defer self.allocator.free(target);
 
-		self.http.stream(target, auth, self, eventThunk) catch return .{ .after = 2000 };
+		self.http.stream(target, conn.auth, self, eventThunk) catch return .{ .after = 2000 };
 
 		return .ok;
 	}
@@ -325,9 +346,9 @@ pub const Opencode = struct {
 
 		const parsed = json.parse(arena.allocator(), body) catch return;
 		const root = parsed.value;
-		const kind = json.textAt(root, "type");
+		const kind = std.meta.stringToEnum(Event, json.textAt(root, "type")) orelse return;
 
-		if (std.mem.eql(u8, kind, "server.connected")) {
+		if (kind == .@"server.connected") {
 			self.resync.store(true, .release);
 			return;
 		}
@@ -336,82 +357,59 @@ pub const Opencode = struct {
 
 		var id = json.textAt(data, "sessionID");
 		if (id.len == 0) id = json.textAt(data, "sessionId");
-
-		if (std.mem.eql(u8, kind, "session.created") or std.mem.eql(u8, kind, "session.renamed")) {
-			if (id.len == 0) return;
-
-			self.mutex.lockUncancelable(self.io);
-			const session = self.sessionFor(id) catch {
-				self.mutex.unlock(self.io);
-				return;
-			};
-			const title = json.textAt(data, "title");
-			if (title.len > 0) setStr(self.allocator, &session.title, title) catch {};
-			const provider_id = json.textDeep(data, &.{ "model", "providerID" });
-			if (provider_id.len > 0) setStr(self.allocator, &session.provider, provider_id) catch {};
-			const parent = json.textAt(data, "parentID");
-			if (parent.len > 0) setStr(self.allocator, &session.parent, parent) catch {};
-			const directory = json.textAt(data, "directory");
-			if (directory.len == 0) {
-				const nested = json.textDeep(data, &.{ "location", "directory" });
-				if (nested.len > 0) setStr(self.allocator, &session.directory, nested) catch {};
-			} else {
-				setStr(self.allocator, &session.directory, directory) catch {};
-			}
-			session.updated = fmt.nowMs(self.io);
-			self.mutex.unlock(self.io);
-
-			self.hub.publish();
-			return;
-		}
-
 		if (id.len == 0) return;
 
-		if (std.mem.eql(u8, kind, "permission.asked")) {
-			self.patch(id, .{ .blocked = permissionText(data) });
-			return;
+		switch (kind) {
+			.@"server.connected" => {},
+			.@"session.created", .@"session.renamed" => self.createSession(id, data),
+			.@"permission.asked" => self.patch(id, .{ .blocked = permissionText(data) }),
+			.@"form.created" => {
+				var title = json.textAt(data, "title");
+				if (title.len == 0) title = "question";
+				self.patch(id, .{ .blocked = title });
+			},
+			.@"permission.replied", .@"form.replied", .@"form.cancelled" => self.patch(id, .{ .blocked = "" }),
+			.@"session.status" => {
+				const status = json.textDeep(data, &.{ "status", "type" });
+				self.patch(id, .{ .status = if (status.len == 0) "idle" else status });
+			},
+			.@"session.execution.started" => self.patch(id, .{ .status = "busy", .failure = "" }),
+			.@"session.execution.failed" => {
+				var message = json.textDeep(data, &.{ "error", "message" });
+				if (message.len == 0) message = "failed";
+				self.patch(id, .{ .status = "idle", .failure = message });
+			},
+			.@"session.execution.succeeded" => {
+				self.patch(id, .{ .status = "idle" });
+				self.finish(id);
+			},
+			.@"session.execution.interrupted", .@"session.idle" => self.patch(id, .{ .status = "idle" }),
 		}
+	}
 
-		if (std.mem.eql(u8, kind, "form.created")) {
-			var title = json.textAt(data, "title");
-			if (title.len == 0) title = "question";
-			self.patch(id, .{ .blocked = title });
+	fn createSession(self: *Opencode, id: []const u8, data: json.Value) void {
+		self.mutex.lockUncancelable(self.io);
+		const session = self.sessionFor(id) catch {
+			self.mutex.unlock(self.io);
 			return;
-		}
+		};
+		self.applySession(session, data);
+		var directory = json.textAt(data, "directory");
+		if (directory.len == 0) directory = json.textDeep(data, &.{ "location", "directory" });
+		if (directory.len > 0) setStr(self.allocator, &session.directory, directory) catch {};
+		session.updated = fmt.nowMs(self.io);
+		self.mutex.unlock(self.io);
 
-		if (std.mem.eql(u8, kind, "permission.replied") or std.mem.eql(u8, kind, "form.replied") or std.mem.eql(u8, kind, "form.cancelled")) {
-			self.patch(id, .{ .blocked = "" });
-			return;
-		}
+		self.hub.publish();
+	}
 
-		if (std.mem.eql(u8, kind, "session.status")) {
-			const status = json.textDeep(data, &.{ "status", "type" });
-			self.patch(id, .{ .status = if (status.len == 0) "idle" else status });
-			return;
-		}
-
-		if (std.mem.eql(u8, kind, "session.execution.started")) {
-			self.patch(id, .{ .status = "busy", .failure = "" });
-			return;
-		}
-
-		if (std.mem.eql(u8, kind, "session.execution.failed")) {
-			var message = json.textDeep(data, &.{ "error", "message" });
-			if (message.len == 0) message = "failed";
-			self.patch(id, .{ .status = "idle", .failure = message });
-			return;
-		}
-
-		if (std.mem.eql(u8, kind, "session.execution.succeeded")) {
-			self.patch(id, .{ .status = "idle" });
-			self.finish(id);
-			return;
-		}
-
-		if (std.mem.eql(u8, kind, "session.execution.interrupted") or std.mem.eql(u8, kind, "session.idle")) {
-			self.patch(id, .{ .status = "idle" });
-			return;
-		}
+	fn applySession(self: *Opencode, session: *Session, data: json.Value) void {
+		const title = json.textAt(data, "title");
+		if (title.len > 0) setStr(self.allocator, &session.title, title) catch {};
+		const provider_id = json.textDeep(data, &.{ "model", "providerID" });
+		if (provider_id.len > 0) setStr(self.allocator, &session.provider, provider_id) catch {};
+		const parent = json.textAt(data, "parentID");
+		if (parent.len > 0) setStr(self.allocator, &session.parent, parent) catch {};
 	}
 
 	fn finish(self: *Opencode, id: []const u8) void {
@@ -559,16 +557,13 @@ pub const Opencode = struct {
 	}
 
 	fn refreshSessions(self: *Opencode) void {
-		const url = self.baseUrl(self.allocator) orelse return;
-		defer self.allocator.free(url);
+		const conn = self.connection() orelse return;
+		defer conn.deinit(self.allocator);
 
-		const auth = self.authHeader() orelse return;
-		defer self.allocator.free(auth);
-
-		const target = std.fmt.allocPrint(self.allocator, "{s}/api/session?order=desc&limit=50", .{url}) catch return;
+		const target = std.fmt.allocPrint(self.allocator, "{s}/api/session?order=desc&limit=50", .{conn.url}) catch return;
 		defer self.allocator.free(target);
 
-		const parsed = self.http.getJson(self.allocator, target, auth, &.{}) catch return;
+		const parsed = self.http.getJson(self.allocator, target, conn.auth, &.{}) catch return;
 		defer parsed.deinit();
 
 		self.mutex.lockUncancelable(self.io);
@@ -577,12 +572,7 @@ pub const Opencode = struct {
 			if (id.len == 0) continue;
 
 			const session = self.sessionFor(id) catch continue;
-			const title = json.textAt(entry, "title");
-			if (title.len > 0) setStr(self.allocator, &session.title, title) catch {};
-			const provider_id = json.textDeep(entry, &.{ "model", "providerID" });
-			if (provider_id.len > 0) setStr(self.allocator, &session.provider, provider_id) catch {};
-			const parent = json.textAt(entry, "parentID");
-			if (parent.len > 0) setStr(self.allocator, &session.parent, parent) catch {};
+			self.applySession(session, entry);
 			const directory = json.textDeep(entry, &.{ "location", "directory" });
 			if (directory.len > 0) setStr(self.allocator, &session.directory, directory) catch {};
 		}
@@ -592,16 +582,13 @@ pub const Opencode = struct {
 	}
 
 	fn refreshRunning(self: *Opencode) void {
-		const url = self.baseUrl(self.allocator) orelse return;
-		defer self.allocator.free(url);
+		const conn = self.connection() orelse return;
+		defer conn.deinit(self.allocator);
 
-		const auth = self.authHeader() orelse return;
-		defer self.allocator.free(auth);
-
-		const target = std.fmt.allocPrint(self.allocator, "{s}/api/session/active", .{url}) catch return;
+		const target = std.fmt.allocPrint(self.allocator, "{s}/api/session/active", .{conn.url}) catch return;
 		defer self.allocator.free(target);
 
-		const parsed = self.http.getJson(self.allocator, target, auth, &.{}) catch return;
+		const parsed = self.http.getJson(self.allocator, target, conn.auth, &.{}) catch return;
 		defer parsed.deinit();
 
 		const data = json.field(parsed.value, "data") orelse return;
@@ -665,11 +652,8 @@ pub const Opencode = struct {
 	}
 
 	fn refreshQuestions(self: *Opencode) void {
-		const url = self.baseUrl(self.allocator) orelse return;
-		defer self.allocator.free(url);
-
-		const auth = self.authHeader() orelse return;
-		defer self.allocator.free(auth);
+		const conn = self.connection() orelse return;
+		defer conn.deinit(self.allocator);
 
 		const dirs = self.questionDirs();
 		defer {
@@ -689,10 +673,10 @@ pub const Opencode = struct {
 
 			const endpoints = [_][]const u8{ "form", "permission/request" };
 			for (endpoints) |endpoint| {
-				const target = std.fmt.allocPrint(self.allocator, "{s}/api/{s}?location[directory]={s}", .{ url, endpoint, encoded }) catch continue;
+				const target = std.fmt.allocPrint(self.allocator, "{s}/api/{s}?location[directory]={s}", .{ conn.url, endpoint, encoded }) catch continue;
 				defer self.allocator.free(target);
 
-				const parsed = self.http.getJson(self.allocator, target, auth, &.{}) catch continue;
+				const parsed = self.http.getJson(self.allocator, target, conn.auth, &.{}) catch continue;
 				defer parsed.deinit();
 
 				for (json.listAt(parsed.value, "data")) |entry| {
@@ -749,10 +733,7 @@ pub const Opencode = struct {
 	}
 
 	pub fn planOut(self: *Opencode, arena: Allocator) limitmod.Plan {
-		self.mutex.lockUncancelable(self.io);
-		defer self.mutex.unlock(self.io);
-
-		return limitmod.copy(arena, self.plan_title, self.usage_error, self.limits.items) catch .{};
+		return planmod.planOut(self.io, &self.mutex, arena, &self.plan_title, &self.usage_error, &self.limits);
 	}
 
 	fn refreshUsage(self: *Opencode) void {
@@ -792,20 +773,11 @@ pub const Opencode = struct {
 
 		for (windows) |window| {
 			const entry = json.field(usage, window.key) orelse continue;
-
-			next.append(self.allocator, .{
-				.title = self.allocator.dupe(u8, window.title) catch continue,
-				.percent = json.numberAt(entry, "percent"),
-				.resetsAt = self.allocator.dupe(u8, json.textAt(entry, "resetsAt")) catch continue,
-			}) catch continue;
+			planmod.appendLimit(self.allocator, &next, window.title, json.numberAt(entry, "percent"), json.textAt(entry, "resetsAt")) catch continue;
 		}
 
 		self.mutex.lockUncancelable(self.io);
-		for (self.limits.items) |old| {
-			self.allocator.free(old.title);
-			self.allocator.free(old.resetsAt);
-		}
-		self.limits.deinit(self.allocator);
+		planmod.clearLimits(self.allocator, &self.limits);
 		self.limits = next;
 		setStr(self.allocator, &self.usage_error, if (next.items.len == 0) "no plan" else "") catch {};
 		self.mutex.unlock(self.io);
@@ -814,13 +786,11 @@ pub const Opencode = struct {
 	}
 
 	fn serverCredential(self: *Opencode) ?[]u8 {
-		const url = self.baseUrl(self.allocator) orelse return null;
-		defer self.allocator.free(url);
-		const auth = self.authHeader() orelse return null;
-		defer self.allocator.free(auth);
-		const target = std.fmt.allocPrint(self.allocator, "{s}/api/credential", .{url}) catch return null;
+		const conn = self.connection() orelse return null;
+		defer conn.deinit(self.allocator);
+		const target = std.fmt.allocPrint(self.allocator, "{s}/api/credential", .{conn.url}) catch return null;
 		defer self.allocator.free(target);
-		const parsed = self.http.getJson(self.allocator, target, auth, &.{}) catch return null;
+		const parsed = self.http.getJson(self.allocator, target, conn.auth, &.{}) catch return null;
 		defer parsed.deinit();
 
 		var token: []const u8 = "";
@@ -948,7 +918,7 @@ pub const Opencode = struct {
 			try done.append(arena, .{ .id = entry.id, .title = entry.title, .source = if (entry.source.len == 0) "opencode" else entry.source, .icon = iconOf(entry.source), .at = entry.at });
 		}
 
-		const out = Out{
+		try json.write(writer, Out{
 			.connected = self.url.len > 0,
 			.state = self.aggregateLocked(),
 			.detail = self.detailLocked(),
@@ -960,9 +930,7 @@ pub const Opencode = struct {
 			.done = done.items,
 			.working = try workingRows(arena, sessions.items, @ptrCast(self.running.items), @ptrCast(self.asking.items)),
 			.plan = if (self.limits.items.len == 0) null else PlanOut{ .title = self.plan_title, .limits = self.limits.items },
-		};
-
-		try writer.print("{f}", .{std.json.fmt(out, .{})});
+		});
 	}
 };
 

@@ -148,10 +148,6 @@ pub const Cgroup = struct {
 	}
 };
 
-pub fn reclaim(io: Io, allocator: Allocator, path: []const u8, bytes: u64) void {
-	reclaimBytes(io, allocator, path, bytes);
-}
-
 fn reclaimBytes(io: Io, allocator: Allocator, path: []const u8, bytes: u64) void {
 	const text = std.fmt.allocPrint(allocator, "{d}", .{bytes}) catch return;
 	defer allocator.free(text);
@@ -164,41 +160,9 @@ fn reclaimBytes(io: Io, allocator: Allocator, path: []const u8, bytes: u64) void
 
 pub fn sampleProc(io: Io, allocator: Allocator, pid: i32) Sample {
 	if (pid <= 0) return .{};
-
-	const stat_path = std.fmt.allocPrint(allocator, "/proc/{d}/stat", .{pid}) catch return .{};
-	defer allocator.free(stat_path);
-
-	const status_path = std.fmt.allocPrint(allocator, "/proc/{d}/status", .{pid}) catch return .{};
-	defer allocator.free(status_path);
-
-	var out: Sample = .{};
-
-	if (proc.readFile(io, allocator, stat_path)) |body| {
-		defer allocator.free(body);
-
-		var it = std.mem.tokenizeAny(u8, body, " \n");
-
-		var field: usize = 1;
-		while (it.next()) |part| : (field += 1) {
-			if (field == 14) out.cpu_ticks = std.fmt.parseInt(u64, part, 10) catch 0;
-			if (field == 15) {
-				out.cpu_ticks += std.fmt.parseInt(u64, part, 10) catch 0;
-				break;
-			}
-		}
-	} else |_| {}
-
-	if (proc.readFile(io, allocator, status_path)) |body| {
-		defer allocator.free(body);
-
-		var lines = std.mem.splitScalar(u8, body, '\n');
-		while (lines.next()) |line| {
-			if (!std.mem.startsWith(u8, line, "VmRSS:")) continue;
-			const value = std.mem.trim(u8, line["VmRSS:".len..], " \tkB");
-			out.rss_kb = std.fmt.parseInt(u64, value, 10) catch 0;
-			break;
-		}
-	} else |_| {}
-
-	return out;
+	const info = proc.readProcess(io, allocator, pid) orelse return .{};
+	return .{
+		.cpu_ticks = @intCast(@max(info.ticks, 0)),
+		.rss_kb = @intCast(@max(info.rss_kb, 0)),
+	};
 }

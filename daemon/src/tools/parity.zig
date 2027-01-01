@@ -1,6 +1,5 @@
 const std = @import("std");
 const json = @import("../lib/text/json.zig");
-const proc = @import("../lib/sys/proc.zig");
 const sock = @import("../lib/sys/sock.zig");
 
 const gpa = std.heap.smp_allocator;
@@ -61,8 +60,7 @@ fn live(io: Io, w: *std.Io.Writer) !void {
 	var duplicate = false;
 	for (json.listAt(open, "sessions")) |entry| {
 		const id = json.textAt(entry, "id");
-		if (seen.contains(id)) duplicate = true;
-		seen.put(id, {}) catch {};
+		if ((try seen.getOrPut(id)).found_existing) duplicate = true;
 	}
 
 	if (duplicate) try fail(w, "session ids are unique", "") else try pass(w, "session ids are unique");
@@ -97,11 +95,6 @@ fn fetch(io: Io) ?json.Value {
 
 	const parsed = json.parse(gpa, body) catch return null;
 	return parsed.value;
-}
-
-fn expect(w: *std.Io.Writer, name: []const u8, got: []const u8, want: []const u8) !void {
-	if (std.mem.eql(u8, got, want)) return pass(w, name);
-	return fail(w, name, got);
 }
 
 fn pass(w: *std.Io.Writer, name: []const u8) !void {

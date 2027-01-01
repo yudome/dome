@@ -37,7 +37,6 @@ const Writer = std.Io.Writer;
 const tiers = @import("tier.zig");
 const Sidecar = bootmod.Sidecar;
 const kill = bootmod.kill;
-const waitFile = bootmod.waitFile;
 const Tier = tiers.Tier;
 const idleDestroy = tiers.idleDestroy;
 
@@ -307,33 +306,6 @@ pub const Vms = struct {
 		notes.run(notes.ctx, kind, app, summary, body, -1);
 	}
 
-	pub const Info = struct {
-		name: []const u8,
-		tier: Tier,
-		mem_mb: u32,
-		cores: u32,
-		gl: bool,
-	};
-
-	pub fn info(self: *Vms, allocator: Allocator) ![]Info {
-		self.mutex.lockUncancelable(self.io);
-		defer self.mutex.unlock(self.io);
-
-		var out: std.ArrayList(Info) = .empty;
-
-		for (self.list.items) |vm| {
-			try out.append(allocator, .{
-				.name = try allocator.dupe(u8, vm.name),
-				.tier = vm.tier,
-				.mem_mb = vm.mem_mb,
-				.cores = vm.cores,
-				.gl = vm.gl,
-			});
-		}
-
-		return out.toOwnedSlice(allocator);
-	}
-
 	pub fn provider(self: *Vms) hubmod.Provider {
 		return hubmod.Provider.of(Vms, "vms", self);
 	}
@@ -399,8 +371,8 @@ pub const Vms = struct {
 	const verbs = [_]Verb{
 		.{ .spec = .{ .name = "create", .summary = "Create and start a VM", .args = &.{ catalog.s("name"), catalog.s("from"), catalog.s("session"), catalog.s("backend"), catalog.s("agent"), catalog.s("harness"), catalog.i("mem"), catalog.i("cores"), catalog.b("gl"), catalog.s("net") }, .safety = .safe }, .method = "createVm", .wake = false },
 		.{ .spec = .{ .name = "start", .summary = "Boot a stopped VM", .args = &.{catalog.s("name")}, .safety = .safe }, .method = "startVm", .wake = false },
-		.{ .spec = .{ .name = "list", .summary = "List VMs and budget", .args = &.{}, .safety = .safe, .reads = true }, .method = "listCall", .wake = false },
-		.{ .spec = .{ .name = "doctor", .summary = "Report GPU and VM backend health", .args = &.{}, .safety = .safe, .reads = true }, .method = "doctorCall", .wake = false },
+		.{ .spec = .{ .name = "list", .summary = "List VMs and budget", .args = &.{}, .safety = .safe, .reads = true }, .method = "listJson", .wake = false },
+		.{ .spec = .{ .name = "doctor", .summary = "Report GPU and VM backend health", .args = &.{}, .safety = .safe, .reads = true }, .method = "doctorVm", .wake = false },
 		.{ .spec = .{ .name = "destroy", .summary = "Destroy a VM and delete its files", .args = &.{catalog.s("name")}, .safety = .confirm }, .method = "destroyVm", .wake = false },
 		.{ .spec = .{ .name = "stop", .summary = "Shut down a VM", .args = &.{catalog.s("name")}, .safety = .confirm }, .method = "stopVm", .wake = false },
 		.{ .spec = .{ .name = "sleep", .summary = "Put a VM to sleep", .args = &.{catalog.s("name")}, .safety = .safe }, .method = "sleepVm", .wake = false },
@@ -471,15 +443,6 @@ pub const Vms = struct {
 
 		return catalog.dispatchCall(Vms, self, Vms.calls, method, args, allocator);
 	}
-
-	fn listCall(self: *Vms, _: json.Value, allocator: Allocator) ![]u8 {
-		return self.listJson(allocator);
-	}
-
-	fn doctorCall(self: *Vms, _: json.Value, allocator: Allocator) ![]u8 {
-		return self.doctorVm(allocator);
-	}
-
 
 	fn wakeForCall(self: *Vms, name: []const u8) void {
 		const vm = self.lockVm(name) catch return;
@@ -724,7 +687,7 @@ pub const Vms = struct {
 		vm.cgroup = null;
 	}
 
-	fn doctorVm(self: *Vms, allocator: Allocator) ![]u8 {
+	fn doctorVm(self: *Vms, _: json.Value, allocator: Allocator) ![]u8 {
 		var arena = std.heap.ArenaAllocator.init(allocator);
 		defer arena.deinit();
 		return allocator.dupe(u8, try vmhost.report(self.io, arena.allocator()));
@@ -814,7 +777,7 @@ pub const Vms = struct {
 		const disk = if (from.len > 0) blk: {
 			if (self.diskOf(from) != null) break :blk try self.cloneDisk(name, from);
 			break :blk images.overlayFrom(self.io, self.allocator, name, from) catch return error.NotFound;
-		} else try images.overlay(self.io, self.allocator, name);
+		} else try images.overlayFrom(self.io, self.allocator, name, "");
 
 		vm.* = try Vm.init(self.allocator, self.io, .{
 			.name = name,
@@ -1130,26 +1093,18 @@ pub const Vms = struct {
 		while (iterator.next(self.io) catch null) |entry| {
 			if (entry.kind != .directory) continue;
 
-			const meta_path = std.fs.path.join(self.allocator, &.{ runs, entry.name, "vm.json" }) catch continue;
-			const body = proc.readFile(self.io, self.allocator, meta_path) catch continue;
-
 			var arena = std.heap.ArenaAllocator.init(self.allocator);
-			const parsed = json.parse(arena.allocator(), body) catch {
-				arena.deinit();
-				continue;
-			};
+			defer arena.deinit();
+			const scratch = arena.allocator();
 
-			const record = meta.parse(arena.allocator(), parsed.value) orelse {
-				arena.deinit();
-				continue;
-			};
+			const meta_path = std.fs.path.join(scratch, &.{ runs, entry.name, "vm.json" }) catch continue;
+			const body = proc.readFile(self.io, scratch, meta_path) catch continue;
+			const parsed = json.parse(scratch, body) catch continue;
+			const record = meta.parse(scratch, parsed.value) orelse continue;
 			const name = record.name;
 			const pid = record.pid;
 
-			const vm = self.allocator.create(Vm) catch {
-				arena.deinit();
-				continue;
-			};
+			const vm = self.allocator.create(Vm) catch continue;
 
 			const alive_pid = pid > 0 and proc.running(self.io, self.allocator, pid);
 			const is_sandbox = record.sandbox;
@@ -1159,10 +1114,7 @@ pub const Vms = struct {
 			const alive = if (is_sandbox) alive_pid and init_alive else alive_pid;
 			const now = fmt.nowMs(self.io);
 			const meta_mtime_ms = fileMtimeMs(self.io, meta_path) orelse 0;
-			const dir_path = std.fs.path.join(self.allocator, &.{ runs, entry.name }) catch {
-				arena.deinit();
-				continue;
-			};
+			const dir_path = std.fs.path.join(self.allocator, &.{ runs, entry.name }) catch continue;
 
 			if (stale_sandbox) {
 				var group = cgroup.Cgroup.open(self.allocator, name);
@@ -1181,10 +1133,7 @@ pub const Vms = struct {
 			}
 
 			vm.* = .{
-				.name = self.allocator.dupe(u8, name) catch {
-					arena.deinit();
-					continue;
-				},
+				.name = self.allocator.dupe(u8, name) catch continue,
 				.dir = dir_path,
 				.disk = std.fs.path.join(self.allocator, &.{ dir_path, "disk.qcow2" }) catch "",
 				.agent = self.allocator.dupe(u8, record.agent) catch "",
@@ -1245,7 +1194,6 @@ pub const Vms = struct {
 			}
 
 			self.list.append(self.allocator, vm) catch {};
-			arena.deinit();
 		}
 	}
 
@@ -1310,10 +1258,13 @@ pub const Vms = struct {
 		vm.rss_kb = 0;
 	}
 
-	fn setGuestMode(self: *Vms, cid: u32, width: u32, height: u32, scale: []const u8) void {
+	fn setGuestMode(self: *Vms, cid: u32, human: bool) void {
 		var arena = std.heap.ArenaAllocator.init(self.allocator);
 		defer arena.deinit();
 		const allocator = arena.allocator();
+		const width: u32 = if (human) 2560 else 1536;
+		const height: u32 = if (human) 1440 else 864;
+		const scale = if (human) "1.6667" else "1";
 
 		const command = std.fmt.allocPrint(allocator, "sudo -n timedatectl set-ntp false >/dev/null 2>&1; " ++
 			guest.environment ++
@@ -1340,7 +1291,7 @@ pub const Vms = struct {
 		if (self.findLocked(name)) |vm| human = std.mem.eql(u8, vm.controller, "human");
 		self.mutex.unlock(self.io);
 
-		if (human) self.setGuestMode(cid, 2560, 1440, "1.6667") else self.setGuestMode(cid, 1536, 864, "1");
+		self.setGuestMode(cid, human);
 		self.applyDesktop(cid);
 	}
 
@@ -1360,13 +1311,7 @@ pub const Vms = struct {
 		defer self.op.unlock(self.io);
 
 		const vm = try self.lockVm(name);
-		var index: usize = 0;
-		while (index < self.list.items.len) : (index += 1) {
-			if (self.list.items[index] == vm) {
-				_ = self.list.swapRemove(index);
-				break;
-			}
-		}
+		if (std.mem.findScalar(*Vm, self.list.items, vm)) |index| _ = self.list.swapRemove(index);
 		self.mutex.unlock(self.io);
 
 		self.cleanupVm(vm);
@@ -1394,47 +1339,28 @@ pub const Vms = struct {
 	}
 
 	fn sleepVm(self: *Vms, args: json.Value, allocator: Allocator) ![]u8 {
-		const name = json.textAt(args, "name");
-		self.shrinkGuest(name);
-
-		const vm = try self.lockVm(name);
-
-		if (vm.qmp) |client| {
-			client.execute(null, "stop", null) catch {};
-		}
-
-		if (vm.sandbox) if (vm.cgroup) |group| group.freeze(self.io, self.allocator, true, "Hyprland");
-
-		vm.tier = .warm;
-		self.touchUsed(vm, fmt.nowMs(self.io));
-		const reply = std.fmt.allocPrint(allocator, "{{\"name\":\"{s}\",\"tier\":\"warm\"}}", .{vm.name}) catch {
-			self.mutex.unlock(self.io);
-			return error.OutOfMemory;
-		};
-		self.mutex.unlock(self.io);
-		self.hub.publish();
-
-		return reply;
+		return self.lowerVm(args, allocator, .warm);
 	}
 
 	fn parkVm(self: *Vms, args: json.Value, allocator: Allocator) ![]u8 {
+		return self.lowerVm(args, allocator, .parked);
+	}
+
+	fn lowerVm(self: *Vms, args: json.Value, allocator: Allocator, tier: Tier) ![]u8 {
 		const name = json.textAt(args, "name");
 		self.shrinkGuest(name);
 
 		const vm = try self.lockVm(name);
-
-		if (vm.qmp) |client| {
-			client.execute(null, "stop", null) catch {};
-		}
+		if (vm.qmp) |client| client.execute(null, "stop", null) catch {};
 
 		if (vm.cgroup) |group| {
 			if (vm.sandbox) group.freeze(self.io, self.allocator, true, "Hyprland");
-			group.park(self.io, self.allocator);
+			if (tier == .parked) group.park(self.io, self.allocator);
 		}
 
-		vm.tier = .parked;
+		vm.tier = tier;
 		self.touchUsed(vm, fmt.nowMs(self.io));
-		const reply = std.fmt.allocPrint(allocator, "{{\"name\":\"{s}\",\"tier\":\"parked\"}}", .{vm.name}) catch {
+		const reply = std.fmt.allocPrint(allocator, "{{\"name\":\"{s}\",\"tier\":\"{s}\"}}", .{ vm.name, @tagName(tier) }) catch {
 			self.mutex.unlock(self.io);
 			return error.OutOfMemory;
 		};
@@ -1478,17 +1404,12 @@ pub const Vms = struct {
 		const cid = self.cidOf(name) orelse return error.NotFound;
 		const command = json.textAt(args, "cmd");
 
-		var argv: []const []const u8 = undefined;
-
-		if (command.len > 0) {
-			argv = &.{ "sh", "-lc", command };
-		} else {
+		const argv: []const []const u8 = if (command.len > 0) &.{ "sh", "-lc", command } else blk: {
 			const list = json.listAt(args, "argv");
 			const built = try allocator.alloc([]const u8, list.len);
-
-			for (list, 0..) |item, index| built[index] = json.text(item);
-			argv = built;
-		}
+			for (list, built) |item, *slot| slot.* = json.text(item);
+			break :blk built;
+		};
 
 		if (argv.len == 0) return error.MissingArgs;
 
@@ -1584,16 +1505,10 @@ pub const Vms = struct {
 		const client = vm.qmp orelse return error.NotRunning;
 
 		var body: std.Io.Writer.Allocating = .init(allocator);
-		const writer = &body.writer;
-		try writer.writeAll("{\"filename\":");
-		try std.json.Stringify.encodeJsonString(path, .{}, writer);
-		try writer.writeAll(",\"format\":\"png\"}");
-
+		try body.writer.print("{{\"filename\":{f},\"format\":\"png\"}}", .{std.json.fmt(path, .{})});
 		_ = client.execute(allocator, "screendump", body.written()) catch {
 			var fallback: std.Io.Writer.Allocating = .init(allocator);
-			try fallback.writer.writeAll("{\"filename\":");
-			try std.json.Stringify.encodeJsonString(path, .{}, &fallback.writer);
-			try fallback.writer.writeAll("}");
+			try fallback.writer.print("{{\"filename\":{f}}}", .{std.json.fmt(path, .{})});
 			_ = client.execute(allocator, "screendump", fallback.written()) catch return error.ScreenshotFailed;
 		};
 
@@ -1654,11 +1569,7 @@ pub const Vms = struct {
 			try std.fmt.allocPrint(allocator, "{s}/shots/{s}/rec-{d}.mp4", .{ xdg.runsDir(self.io, allocator), name, fmt.nowMs(self.io) });
 
 		var pull: std.Io.Writer.Allocating = .init(allocator);
-		try pull.writer.writeAll("{\"name\":");
-		try std.json.Stringify.encodeJsonString(name, .{}, &pull.writer);
-		try pull.writer.writeAll(",\"path\":\"" ++ guest_file ++ "\",\"to\":");
-		try std.json.Stringify.encodeJsonString(to, .{}, &pull.writer);
-		try pull.writer.writeAll("}");
+		try pull.writer.print("{{\"name\":{f},\"path\":\"" ++ guest_file ++ "\",\"to\":{f}}}", .{ std.json.fmt(name, .{}), std.json.fmt(to, .{}) });
 		_ = try self.call("pull", (try json.parse(allocator, pull.written())).value, allocator);
 
 		const absolute = try self.landing(allocator, to);
@@ -1833,7 +1744,7 @@ pub const Vms = struct {
 
 		_ = audio.passthrough(self.io, self.allocator, true);
 		self.audio_since_ms = fmt.nowMs(self.io);
-		self.setGuestMode(cid, 2560, 1440, "1.6667");
+		self.setGuestMode(cid, true);
 
 		self.hub.publish();
 
@@ -1944,7 +1855,7 @@ pub const Vms = struct {
 		self.mutex.unlock(self.io);
 
 		self.captureThumb(vm);
-		self.setGuestMode(cid, 1536, 864, "1");
+		self.setGuestMode(cid, false);
 		self.hub.publish();
 
 		return std.fmt.allocPrint(allocator, "{{\"name\":\"{s}\",\"controller\":\"agent\"}}", .{vm.name});
@@ -2145,7 +2056,7 @@ pub const Vms = struct {
 	fn sandboxSocket(self: *Vms, name: []const u8) ![]u8 {
 		const sandbox_dir = try sandbox.dir(self.allocator, proc.runtimeDir(self.io, self.allocator), name);
 		defer self.allocator.free(sandbox_dir);
-		return sandbox.socket(self.allocator, sandbox_dir);
+		return std.fs.path.join(self.allocator, &.{ sandbox_dir, "yudaemond.sock" });
 	}
 
 	fn repoOf(self: *Vms, vm: *const Vm) []const u8 {
@@ -2440,11 +2351,6 @@ pub const Vms = struct {
 		std.Io.Dir.cwd().deleteTree(self.io, work) catch {};
 	}
 
-	fn sandboxRun(self: *Vms, cid: u32, argv: []const []const u8, allocator: Allocator) !void {
-		const result = self.guestExec(cid, argv, allocator) catch return error.GuestUnreachable;
-		if (result.code != 0) return error.InputFailed;
-	}
-
 	fn guestSteps(self: *Vms, cid: u32, steps: []const stepsmod.Step, allocator: Allocator) !void {
 		const result = self.guestExec(cid, &.{ "yudaemond", "input", try inputmod.encode(allocator, steps) }, allocator) catch return error.GuestUnreachable;
 		if (result.code != 0) return error.InputFailed;
@@ -2504,7 +2410,7 @@ pub const Vms = struct {
 		return std.fmt.allocPrint(allocator, "{{\"path\":\"{s}\",\"bytes\":{d}}}", .{ to, body.len });
 	}
 
-	fn listJson(self: *Vms, allocator: Allocator) ![]u8 {
+	fn listJson(self: *Vms, _: json.Value, allocator: Allocator) ![]u8 {
 		var out: std.Io.Writer.Allocating = .init(allocator);
 		const writer = &out.writer;
 
@@ -2664,11 +2570,7 @@ test "the timezone is what follows zoneinfo in the localtime link" {
 
 fn execArgs(allocator: Allocator, name: []const u8, command: []const u8) !json.Value {
 	var out: std.Io.Writer.Allocating = .init(allocator);
-	try out.writer.writeAll("{\"name\":");
-	try std.json.Stringify.encodeJsonString(name, .{}, &out.writer);
-	try out.writer.writeAll(",\"cmd\":");
-	try std.json.Stringify.encodeJsonString(command, .{}, &out.writer);
-	try out.writer.writeAll("}");
+	try out.writer.print("{{\"name\":{f},\"cmd\":{f}}}", .{ std.json.fmt(name, .{}), std.json.fmt(command, .{}) });
 	return (try json.parse(allocator, out.written())).value;
 }
 
@@ -2690,7 +2592,7 @@ fn sandboxWindow(io: Io, allocator: Allocator, init_pid: i32) i64 {
 	const parsed = json.parse(allocator, listing.out) catch return 0;
 	for (json.list(parsed.value)) |client| {
 		const pid = json.integer(json.field(client, "pid"));
-		if (pid > 0 and sandbox.owns(io, allocator, init_pid, @intCast(pid))) return pid;
+		if (pid > 0 and proc.descends(io, allocator, init_pid, @intCast(pid))) return pid;
 	}
 	return 0;
 }
@@ -2745,9 +2647,7 @@ fn pointer(client: *qmp.Qmp, allocator: Allocator, x: f64, y: f64, screen: [2]u3
 	const py: i64 = @intFromFloat(@max(0, @min(32767, y / height * 32767.0)));
 
 	var body: std.Io.Writer.Allocating = .init(allocator);
-	const writer = &body.writer;
-	try writer.print("{{\"events\":[{{\"type\":\"abs\",\"data\":{{\"axis\":\"x\",\"value\":{d}}}}},{{\"type\":\"abs\",\"data\":{{\"axis\":\"y\",\"value\":{d}}}}}]}}", .{ px, py });
-
+	try body.writer.print("{{\"events\":[{{\"type\":\"abs\",\"data\":{{\"axis\":\"x\",\"value\":{d}}}}},{{\"type\":\"abs\",\"data\":{{\"axis\":\"y\",\"value\":{d}}}}}]}}", .{ px, py });
 	_ = client.execute(allocator, "input-send-event", body.written()) catch return error.InputFailed;
 }
 
@@ -2904,13 +2804,7 @@ fn keyEvent(client: *qmp.Qmp, allocator: Allocator, code: []const u8, down: bool
 
 fn buttonEvent(client: *qmp.Qmp, allocator: Allocator, button: []const u8, down: bool) !void {
 	var body: std.Io.Writer.Allocating = .init(allocator);
-	const writer = &body.writer;
-	try writer.writeAll("{\"events\":[{\"type\":\"btn\",\"data\":{\"down\":");
-	try writer.writeAll(if (down) "true" else "false");
-	try writer.writeAll(",\"button\":");
-	try std.json.Stringify.encodeJsonString(button, .{}, writer);
-	try writer.writeAll("}}]}");
-
+	try body.writer.print("{{\"events\":[{{\"type\":\"btn\",\"data\":{{\"down\":{},\"button\":{f}}}}}]}}", .{ down, std.json.fmt(button, .{}) });
 	_ = client.execute(allocator, "input-send-event", body.written()) catch return error.InputFailed;
 }
 

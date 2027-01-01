@@ -24,7 +24,7 @@ pub fn read(io: Io, allocator: Allocator, arena: Allocator, path: []const u8) !S
 	};
 	defer if (body.len > 0) allocator.free(body);
 
-	const parsed = configmod.Config.parse(allocator, body) catch {
+	const config = configmod.Config.parse(arena, body) catch {
 		return .{
 			.config = try configmod.Config.parse(arena, ""),
 			.ids = &.{},
@@ -32,10 +32,8 @@ pub fn read(io: Io, allocator: Allocator, arena: Allocator, path: []const u8) !S
 		};
 	};
 
-	const ids = try parsed.strings("load", arena);
-	parsed.deinit();
-
-	return .{ .config = try configmod.Config.parse(arena, body), .ids = ids, .error_text = "" };
+	const ids = try config.strings("load", arena);
+	return .{ .config = config, .ids = ids, .error_text = "" };
 }
 
 pub fn write(io: Io, allocator: Allocator, arena: Allocator, path: []const u8, load_config: configmod.Config, ids: []const []const u8) !void {

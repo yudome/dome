@@ -88,14 +88,14 @@ fn serviceName(installed: bool, code: u8) []const u8 {
 fn firstIp(addresses: []const json.Value) []const u8 {
 	for (addresses) |address| {
 		const text = json.text(address);
-		if (text.len > 0 and std.mem.indexOfScalar(u8, text, ':') == null) return text;
+		if (text.len > 0 and std.mem.findScalar(u8, text, ':') == null) return text;
 	}
 
 	return "";
 }
 
 fn dnsLabel(name: []const u8) []const u8 {
-	return name[0 .. std.mem.indexOfScalar(u8, name, '.') orelse name.len];
+	return name[0 .. std.mem.findScalar(u8, name, '.') orelse name.len];
 }
 
 fn hostOf(node: json.Value) []const u8 {

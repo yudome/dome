@@ -4,7 +4,6 @@ const hubmod = @import("../../core/hub.zig");
 const catalog = @import("../../core/catalog.zig");
 const hypr = @import("../../lib/desktop/hypr.zig");
 const json = @import("../../lib/text/json.zig");
-const exec = @import("../../lib/sys/exec.zig");
 const proc = @import("../../lib/sys/proc.zig");
 const paths = @import("../../lib/sys/paths.zig");
 const sock = @import("../../lib/sys/sock.zig");

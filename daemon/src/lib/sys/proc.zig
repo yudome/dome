@@ -178,23 +178,24 @@ pub fn socketPath(io: Io, allocator: Allocator) ![]u8 {
 }
 
 pub fn stateHome(io: Io, allocator: Allocator) []const u8 {
-	if (env(io, allocator, "XDG_STATE_HOME")) |dir| return dir;
-	return std.fmt.allocPrint(allocator, "{s}/.local/state", .{home(io, allocator)}) catch "/tmp";
+	return xdg(io, allocator, "XDG_STATE_HOME", ".local/state");
 }
 
 pub fn configHome(io: Io, allocator: Allocator) []const u8 {
-	if (env(io, allocator, "XDG_CONFIG_HOME")) |dir| return dir;
-	return std.fmt.allocPrint(allocator, "{s}/.config", .{home(io, allocator)}) catch "/tmp";
+	return xdg(io, allocator, "XDG_CONFIG_HOME", ".config");
 }
 
 pub fn dataHome(io: Io, allocator: Allocator) []const u8 {
-	if (env(io, allocator, "XDG_DATA_HOME")) |dir| return dir;
-	return std.fmt.allocPrint(allocator, "{s}/.local/share", .{home(io, allocator)}) catch "/tmp";
+	return xdg(io, allocator, "XDG_DATA_HOME", ".local/share");
 }
 
 pub fn cacheHome(io: Io, allocator: Allocator) []const u8 {
-	if (env(io, allocator, "XDG_CACHE_HOME")) |dir| return dir;
-	return std.fmt.allocPrint(allocator, "{s}/.cache", .{home(io, allocator)}) catch "/tmp";
+	return xdg(io, allocator, "XDG_CACHE_HOME", ".cache");
+}
+
+fn xdg(io: Io, allocator: Allocator, key: []const u8, fallback: []const u8) []const u8 {
+	if (env(io, allocator, key)) |dir| return dir;
+	return std.fmt.allocPrint(allocator, "{s}/{s}", .{ home(io, allocator), fallback }) catch "/tmp";
 }
 
 pub fn writeFile(io: Io, path: []const u8, body: []const u8) !void {
@@ -276,8 +277,7 @@ pub fn readProcess(io: Io, allocator: Allocator, pid: i32) ?ProcessInfo {
 
 	var name_out: [16]u8 = @splat(0);
 	const name_len = @min(comm.len, name_out.len);
-
-	for (0..name_len) |i| name_out[i] = comm[i];
+	@memcpy(name_out[0..name_len], comm[0..name_len]);
 
 	const ticks = parseTicks(stat);
 
@@ -309,11 +309,7 @@ fn parentPid(io: Io, allocator: Allocator, pid: i32) i32 {
 	const path = std.fmt.bufPrint(&buffer, "/proc/{d}/stat", .{pid}) catch return 0;
 	const body = readFile(io, allocator, path) catch return 0;
 	defer allocator.free(body);
-
-	const close = std.mem.lastIndexOfScalar(u8, body, ')') orelse return 0;
-	var fields = std.mem.tokenizeScalar(u8, body[close + 1 ..], ' ');
-	_ = fields.next();
-	return std.fmt.parseInt(i32, fields.next() orelse return 0, 10) catch 0;
+	return @intCast(statField(body, 1));
 }
 
 pub fn descends(io: Io, allocator: Allocator, ancestor: i32, pid: i32) bool {
@@ -340,31 +336,6 @@ pub fn listProcesses(io: Io, allocator: Allocator) ![]ProcessInfo {
 	}
 
 	return out.toOwnedSlice(allocator);
-}
-
-pub fn threadTicks(io: Io, allocator: Allocator, pid: i32) i64 {
-	const path = std.fmt.allocPrint(allocator, "/proc/{d}/task", .{pid}) catch return 0;
-	defer allocator.free(path);
-
-	var dir = std.Io.Dir.cwd().openDir(io, path, .{ .iterate = true }) catch return 0;
-	defer dir.close(io);
-
-	var total: i64 = 0;
-	var it = dir.iterate();
-
-	while (it.next(io) catch null) |entry| {
-		_ = std.fmt.parseInt(i32, entry.name, 10) catch continue;
-
-		const stat_path = std.fmt.allocPrint(allocator, "/proc/{d}/task/{s}/stat", .{ pid, entry.name }) catch continue;
-		defer allocator.free(stat_path);
-
-		const stat = readFile(io, allocator, stat_path) catch continue;
-		defer allocator.free(stat);
-
-		total += parseTicks(stat);
-	}
-
-	return total;
 }
 
 pub fn wakeups(io: Io, allocator: Allocator, pid: i32) i64 {
@@ -448,11 +419,6 @@ pub fn running(io: Io, allocator: Allocator, pid: i32) bool {
 	const close = std.mem.lastIndexOfScalar(u8, body, ')') orelse return false;
 	if (close + 2 >= body.len) return false;
 	return body[close + 2] != 'Z' and body[close + 2] != 'X';
-}
-
-pub fn rssKb(io: Io, allocator: Allocator, pid: i32) i64 {
-	const info = readProcess(io, allocator, pid) orelse return 0;
-	return info.rss_kb;
 }
 
 test "process info reads this process" {

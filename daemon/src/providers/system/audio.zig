@@ -163,18 +163,13 @@ pub const Audio = struct {
 
 	fn cmdVolume(self: *Audio, value: json.Value) void {
 		if (json.field(value, "volume")) |target| {
-			const id = if (json.field(target, "id") != null) json.integer(json.field(target, "id")) else 0;
-			const level = json.numberAt(target, "level");
-
-			self.setVolume(id, level) catch {};
+			self.setVolume(json.integer(json.field(target, "id")), json.numberAt(target, "level")) catch {};
 		}
 	}
 
 	fn callVolume(self: *Audio, args: json.Value, allocator: Allocator) anyerror![]u8 {
 		if (args != .object or json.field(args, "level") == null) return error.Invalid;
-		const id = if (json.field(args, "id") != null) json.integer(json.field(args, "id")) else 0;
-		const level = json.numberAt(args, "level");
-		try self.setVolume(id, level);
+		try self.setVolume(json.integer(json.field(args, "id")), json.numberAt(args, "level"));
 		return allocator.dupe(u8, "{}");
 	}
 
@@ -298,24 +293,13 @@ pub const Audio = struct {
 		const allocator = arena.allocator();
 		const id_text = std.fmt.allocPrint(allocator, "{d}", .{item.id}) catch return;
 
-		var argv: std.ArrayList([]const u8) = .empty;
-
 		switch (item.kind) {
 			.volume => {
-				const text = std.fmt.allocPrint(allocator, "{d}%", .{@as(i64, @intFromFloat(@round(item.level * 100)))}) catch return;
-
-				for ([_][]const u8{ "wpctl", "set-volume", id_text, text }) |arg| argv.append(allocator, arg) catch return;
+				const text = percentText(allocator, item.level) catch return;
+				if (exec.run(self.io, self.allocator, &.{ "wpctl", "set-volume", id_text, text })) |result| result.deinit(self.allocator) else |_| {}
 			},
-			.mute => {
-				const flag = if (item.mute) "1" else "0";
-
-				for ([_][]const u8{ "wpctl", "set-mute", id_text, flag }) |arg| argv.append(allocator, arg) catch return;
-			},
+			.mute => if (exec.run(self.io, self.allocator, &.{ "wpctl", "set-mute", id_text, if (item.mute) "1" else "0" })) |result| result.deinit(self.allocator) else |_| {},
 		}
-
-		if (exec.run(self.io, self.allocator, argv.items)) |result| {
-			result.deinit(self.allocator);
-		} else |_| {}
 	}
 
 	fn takeWrite(self: *Audio) ?Write {
@@ -325,27 +309,21 @@ pub const Audio = struct {
 		if (self.write_count == 0) return null;
 
 		const item = self.writes[0];
-
-		var index: usize = 1;
-		while (index < self.write_count) : (index += 1) {
-			self.writes[index - 1] = self.writes[index];
-		}
-
+		@memmove(self.writes[0 .. self.write_count - 1], self.writes[1..self.write_count]);
 		self.write_count -= 1;
-
 		return item;
 	}
 
 	fn queueWrite(self: *Audio, item: Write) void {
 		self.write_mutex.lockUncancelable(self.io);
 
-		var index: usize = 0;
 		var replaced = false;
 
-		while (index < self.write_count) : (index += 1) {
-			if (self.writes[index].id == item.id and self.writes[index].kind == item.kind) {
+		for (self.writes[0..self.write_count], 0..) |queued, index| {
+			if (queued.id == item.id and queued.kind == item.kind) {
 				self.writes[index] = item;
 				replaced = true;
+				break;
 			}
 		}
 
@@ -484,15 +462,7 @@ pub const Audio = struct {
 	}
 
 	fn freeNode(self: *Audio, node: Node) void {
-		self.allocator.free(node.name);
-		self.allocator.free(node.app);
-		self.allocator.free(node.class);
-		self.allocator.free(node.description);
-		self.allocator.free(node.binary);
-		self.allocator.free(node.pid);
-		self.allocator.free(node.icon_name);
-		self.allocator.free(node.icon);
-		self.allocator.free(node.state);
+		inline for (.{ "name", "app", "class", "description", "binary", "pid", "icon_name", "icon", "state" }) |field| self.allocator.free(@field(node, field));
 	}
 
 	fn pidOf(self: *Audio, props: json.Value, client: ?json.Value) []u8 {
@@ -603,32 +573,29 @@ pub const Audio = struct {
 			var have_volume = false;
 			var mute = false;
 
-			if (json.field(info, "params")) |params| {
-				if (json.field(params, "Props")) |props_list| {
-					if (json.list(props_list).len > 0) {
-						const first = json.list(props_list)[0];
+			const props_list = json.list(json.deep(info, &.{ "params", "Props" }));
+			if (props_list.len > 0) {
+				const first = props_list[0];
 
-						if (json.field(first, "channelVolumes")) |channels| {
-							for (json.list(channels)) |channel| volume = @max(volume, json.number(channel));
-							volume = std.math.cbrt(volume);
-							have_volume = true;
+				if (json.field(first, "channelVolumes")) |channels| {
+					for (json.list(channels)) |channel| volume = @max(volume, json.number(channel));
+					volume = std.math.cbrt(volume);
+					have_volume = true;
+				}
+
+				if (!have_volume) {
+					if (json.field(first, "volume")) |value| {
+						switch (value) {
+							.integer, .float, .number_string => volume = json.number(value),
+							.array => {
+								for (json.list(value)) |channel| volume = @max(volume, json.number(channel));
+							},
+							else => {},
 						}
-
-						if (!have_volume) {
-							if (json.field(first, "volume")) |value| {
-								switch (value) {
-									.integer, .float, .number_string => volume = json.number(value),
-									.array => {
-										for (json.list(value)) |channel| volume = @max(volume, json.number(channel));
-									},
-									else => {},
-								}
-							}
-						}
-
-						mute = json.flag(first, "mute");
 					}
 				}
+
+				mute = json.flag(first, "mute");
 			}
 
 			const client_id = json.integer(json.field(props, "client.id"));
@@ -678,22 +645,9 @@ pub const Audio = struct {
 			}) catch continue;
 		}
 
-		if (sink == 0) {
-			for (next.items) |node| {
-				if (node.is_sink) {
-					sink = node.id;
-					break;
-				}
-			}
-		}
-
-		if (source == 0) {
-			for (next.items) |node| {
-				if (std.mem.indexOf(u8, node.class, "Audio/Source") != null) {
-					source = node.id;
-					break;
-				}
-			}
+		for (next.items) |node| {
+			if (sink == 0 and node.is_sink) sink = node.id;
+			if (source == 0 and std.mem.indexOf(u8, node.class, "Audio/Source") != null) source = node.id;
 		}
 
 		self.mutex.lockUncancelable(self.io);
@@ -809,34 +763,25 @@ pub const Audio = struct {
 		const until = std.Io.Clock.real.now(self.io).toMilliseconds() + pending_ms;
 
 		self.mutex.lockUncancelable(self.io);
-		var target = id;
-		if (id == 0) {
-			if (self.sink <= 0) {
-				self.mutex.unlock(self.io);
-				return error.NoDefaultSink;
-			}
-			target = self.sink;
-		} else if (id < 0) {
+		if (id < 0) {
 			self.mutex.unlock(self.io);
 			return error.InvalidNode;
-		} else {
-			var matched = false;
-			for (self.nodes.items) |*node| {
-				if (node.id != id) continue;
-				matched = true;
-			}
-			if (!matched) {
-				self.mutex.unlock(self.io);
-				return error.UnknownNode;
-			}
 		}
+		const target = if (id == 0) self.sink else id;
+		if (target <= 0) {
+			self.mutex.unlock(self.io);
+			return error.NoDefaultSink;
+		}
+		var matched = false;
 		for (self.nodes.items) |*node| {
 			if (node.id != target) continue;
+			matched = true;
 			node.volume = level;
 			node.pending = level;
 			node.pending_until = until;
 		}
 		self.mutex.unlock(self.io);
+		if (id > 0 and !matched) return error.UnknownNode;
 
 		self.wakePublish();
 		self.queueWrite(.{ .id = target, .level = level, .kind = .volume });
@@ -1069,13 +1014,10 @@ fn digitRun(text: []const u8) ?[]const u8 {
 }
 
 fn sameMetadata(a: Node, b: Node) bool {
-	return std.mem.eql(u8, a.name, b.name) and
-		std.mem.eql(u8, a.app, b.app) and
-		std.mem.eql(u8, a.description, b.description) and
-		std.mem.eql(u8, a.binary, b.binary) and
-		std.mem.eql(u8, a.pid, b.pid) and
-		std.mem.eql(u8, a.icon_name, b.icon_name) and
-		a.is_stream == b.is_stream;
+	inline for (.{ "name", "app", "description", "binary", "pid", "icon_name" }) |field| {
+		if (!std.mem.eql(u8, @field(a, field), @field(b, field))) return false;
+	}
+	return a.is_stream == b.is_stream;
 }
 
 fn sameNodes(a: []const Node, b: []const Node, sink_a: i64, sink_b: i64) bool {

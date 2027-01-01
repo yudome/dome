@@ -1,4 +1,4 @@
-use dome_core::{Fault, Kind, Result};
+use dome_core::{Fault, Kind, Result, expand};
 use serde::Deserialize;
 use std::{path::PathBuf, process::Stdio, time::{Duration, Instant}};
 use tokio::process::{Child, Command};
@@ -9,8 +9,7 @@ pub struct Local { pub gguf: PathBuf, pub server: Option<PathBuf>, pub gpu_layer
 
 impl Local {
     fn at_home(&self) -> Self {
-        let full = |p: &std::path::Path| p.strip_prefix("~").map_or(p.into(), |r| dome_core::home().join(r));
-        Local { gguf: full(&self.gguf), server: self.server.as_deref().map(full), template: self.template.as_deref().map(|t| full(t.as_ref()).to_string_lossy().into()), ..self.clone() }
+        Local { gguf: expand(&self.gguf), server: self.server.as_deref().map(expand), template: self.template.as_deref().map(|t| expand(t.as_ref()).to_string_lossy().into()), ..self.clone() }
     }
 }
 

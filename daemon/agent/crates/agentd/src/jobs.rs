@@ -9,9 +9,7 @@ struct Waiting { q: String, was: Parked }
 struct Away { on: Stop, asked: Arc<Mutex<String>> }
 
 impl Confirm for Away {
-    fn ask<'a>(&'a self, from: Front, q: &'a str) -> BoxFuture<'a, bool> {
-        Box::pin(async move { self.query(from, Query { q: q.into(), ..Default::default() }).await.is_some() })
-    }
+    fn ask<'a>(&'a self, from: Front, q: &'a str) -> BoxFuture<'a, bool> { dome_core::ask_query(self, from, q) }
     fn query(&self, _: Front, query: Query) -> BoxFuture<'_, Option<String>> {
         let picks = query.choices.iter().map(|c| c.label.as_str()).collect::<Vec<_>>().join(", ");
         *self.asked.lock().unwrap() = if picks.is_empty() { query.q } else { format!("{} ({picks})", query.q) };
@@ -23,9 +21,7 @@ impl Confirm for Away {
 struct Told { yes: Mutex<Option<String>>, live: Arc<dyn Confirm> }
 
 impl Confirm for Told {
-    fn ask<'a>(&'a self, from: Front, q: &'a str) -> BoxFuture<'a, bool> {
-        Box::pin(async move { self.query(from, Query { q: q.into(), ..Default::default() }).await.is_some() })
-    }
+    fn ask<'a>(&'a self, from: Front, q: &'a str) -> BoxFuture<'a, bool> { dome_core::ask_query(self, from, q) }
     fn query(&self, from: Front, query: Query) -> BoxFuture<'_, Option<String>> {
         let said = self.yes.lock().unwrap().take();
         if said.is_some_and(|q| q == query.q) && query.choices.is_empty() && !query.fill { return Box::pin(async { Some(String::new()) }) }

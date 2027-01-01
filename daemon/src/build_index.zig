@@ -55,7 +55,7 @@ fn unescape(allocator: Allocator, text: []const u8, out: *std.ArrayList(u8)) !vo
 			index += 1;
 			continue;
 		}
-		const end = std.mem.indexOfScalarPos(u8, text, index, ';') orelse {
+		const end = std.mem.findScalarPos(u8, text, index, ';') orelse {
 			try out.append(allocator, text[index]);
 			index += 1;
 			continue;
@@ -85,6 +85,12 @@ fn unescape(allocator: Allocator, text: []const u8, out: *std.ArrayList(u8)) !vo
 		}
 	}
 }
+fn addKeyword(allocator: Allocator, set: *std.StringHashMapUnmanaged(void), word: []const u8) !void {
+	const trimmed = std.mem.trim(u8, word, " \t\r\n");
+	if (trimmed.len == 0) return;
+	try set.put(allocator, try std.ascii.allocLowerString(allocator, trimmed), {});
+}
+
 fn loadLanguage(parser: *Parser, allocator: Allocator, language: []const u8) !std.StringHashMapUnmanaged(Annotations) {
 	const path = try parser.fetchCldr(language);
 	const body = try proc.readFile(parser.io, allocator, path);
@@ -95,12 +101,12 @@ fn loadLanguage(parser: *Parser, allocator: Allocator, language: []const u8) !st
 	while (lines.next()) |raw_line| {
 		const line = std.mem.trim(u8, raw_line, " \t\r");
 		if (!std.mem.startsWith(u8, line, "<annotation cp=\"")) continue;
-		const cp_end = std.mem.indexOfScalarPos(u8, line, "<annotation cp=\"".len, '"') orelse continue;
+		const cp_end = std.mem.findScalarPos(u8, line, "<annotation cp=\"".len, '"') orelse continue;
 		const cp = line["<annotation cp=\"".len..cp_end];
-		const tag_end = std.mem.indexOfPos(u8, line, cp_end, "\">") orelse continue;
+		const tag_end = std.mem.findPos(u8, line, cp_end, "\">") orelse continue;
 		const rest = line[tag_end + 2 ..];
-		const text_end = std.mem.indexOf(u8, rest, "</annotation>") orelse continue;
-		const tts = std.mem.indexOf(u8, line[cp_end..tag_end + 1], "type=\"tts\"") != null;
+		const text_end = std.mem.find(u8, rest, "</annotation>") orelse continue;
+		const tts = std.mem.find(u8, line[cp_end..tag_end + 1], "type=\"tts\"") != null;
 		scratch.clearRetainingCapacity();
 		try unescape(allocator, rest[0..text_end], &scratch);
 		const text = try allocator.dupe(u8, scratch.items);
@@ -177,10 +183,10 @@ pub fn main() !void {
 	const emoji_body = try proc.readFile(io, allocator, emoji_path);
 	var emoji_lines = std.mem.splitScalar(u8, emoji_body, '\n');
 	while (emoji_lines.next()) |raw_line| {
-		const comment = std.mem.indexOfScalar(u8, raw_line, '#') orelse raw_line.len;
+		const comment = std.mem.findScalar(u8, raw_line, '#') orelse raw_line.len;
 		const line = std.mem.trim(u8, raw_line[0..comment], " \t\r");
-		if (std.mem.indexOf(u8, line, "; fully-qualified") == null) continue;
-		const semi = std.mem.indexOfScalar(u8, line, ';') orelse continue;
+		if (std.mem.find(u8, line, "; fully-qualified") == null) continue;
+		const semi = std.mem.findScalar(u8, line, ';') orelse continue;
 		const codepoints_text = std.mem.trim(u8, line[0..semi], " \t");
 		var codepoints: [16]u21 = undefined;
 		var count: usize = 0;
@@ -210,8 +216,8 @@ pub fn main() !void {
 		for (langs) |language| {
 			const map = annotations.get(language) orelse continue;
 			const found = map.get(key.items) orelse map.get(text.items) orelse continue;
-			for (found.keywords) |word| try keywords.put(allocator, word, {});
-			if (found.name.len > 0) try keywords.put(allocator, found.name, {});
+			for (found.keywords) |word| try addKeyword(allocator, &keywords, word);
+			try addKeyword(allocator, &keywords, found.name);
 		}
 		try entries.append(allocator, .{
 			.kind = 0,
@@ -270,14 +276,10 @@ pub fn main() !void {
 		for (kao_langs) |language| {
 			if (json.field(parsed.value, "keywords")) |keyword_map| {
 				if (json.field(keyword_map, language)) |items| {
-					for (json.list(items)) |item| {
-						const word = json.text(item);
-						if (word.len > 0) try keywords.put(allocator, word, {});
-					}
+					for (json.list(items)) |item| try addKeyword(allocator, &keywords, json.text(item));
 				}
 			}
-			const localized = json.textAt(names, language);
-			if (localized.len > 0) try keywords.put(allocator, localized, {});
+			try addKeyword(allocator, &keywords, json.textAt(names, language));
 		}
 		if (kao_map.get(text.items)) |index| {
 			const old = &entry_list.items[index];
@@ -295,12 +297,7 @@ pub fn main() !void {
 	var keyword_set: std.StringHashMapUnmanaged(void) = .empty;
 	for (entries.items) |entry| {
 		var it = entry.keywords.keyIterator();
-		while (it.next()) |word| {
-			const trimmed = std.mem.trim(u8, word.*, " \t\r\n");
-			if (trimmed.len == 0) continue;
-			const lower = try std.ascii.allocLowerString(allocator, trimmed);
-			try keyword_set.put(allocator, lower, {});
-		}
+		while (it.next()) |word| try keyword_set.put(allocator, word.*, {});
 	}
 	var keyword_list: std.ArrayList([]const u8) = .empty;
 	var keyword_it = keyword_set.keyIterator();
@@ -333,15 +330,8 @@ pub fn main() !void {
 		var entry_ids: std.ArrayList(u32) = .empty;
 		var it = entry.keywords.keyIterator();
 		while (it.next()) |word| {
-			const trimmed = std.mem.trim(u8, word.*, " \t\r\n");
-			if (trimmed.len == 0) continue;
-			const lower_word = try std.ascii.allocLowerString(allocator, trimmed);
-			const id = keyword_ids.get(lower_word) orelse continue;
-			var duplicate = false;
-			for (entry_ids.items) |known| {
-				if (known == id) duplicate = true;
-			}
-			if (!duplicate) try entry_ids.append(allocator, id);
+			const id = keyword_ids.get(word.*) orelse continue;
+			if (std.mem.findScalar(u32, entry_ids.items, id) == null) try entry_ids.append(allocator, id);
 		}
 		sortmod.stable(u32, entry_ids.items, {}, std.sort.asc(u32));
 		const start: u32 = @intCast(ids.items.len);

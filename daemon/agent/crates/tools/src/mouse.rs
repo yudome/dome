@@ -32,6 +32,8 @@ async fn spot(cx: &Ctx, w: &str, id: Option<u32>, x: Option<i32>, y: Option<i32>
     }
 }
 
+fn near(a: i32, b: i32) -> bool { (a - b).abs() * 5 <= b.max(10) }
+
 fn inside(line: Rect, label: &str, word: &str) -> Option<Rect> {
     let at = label.match_indices(word).find(|(i, m)| !label[..*i].ends_with(char::is_alphanumeric) && !label[i + m.len()..].starts_with(char::is_alphanumeric)).map(|m| m.0).or_else(|| label.find(word))?;
     let (all, before, len) = (label.chars().count() as i32, label[..at].chars().count() as i32, word.chars().count() as i32);
@@ -51,16 +53,17 @@ fn step(what: What, at: (i32, i32), to: Option<(i32, i32)>, d: (i32, i32)) -> Va
 }
 
 impl Mouse {
+    fn end(&self) -> Instant { Instant::now() + Duration::from_secs(self.seconds.unwrap_or(10).clamp(1, 60)) }
+
     async fn follow(self, cx: Ctx, w: String) -> Result<Out> {
         let id = self.id.ok_or_else(|| anyhow::anyhow!("follow needs an id"))?;
-        let end = Instant::now() + Duration::from_secs(self.seconds.unwrap_or(10).clamp(1, 60));
+        let end = self.end();
         let (mut last, mut moves, mut seen) = (None, 0, Instant::now());
         let mut like = observe::known(&w).and_then(|v| v.els.into_iter().find(|e| e.id == id));
         while Instant::now() < end {
             anyhow::ensure!(!cx.stopped(), "stopped");
             let v = observe::take(&cx, Some(&w)).await?;
             if let Some(t) = &self.until && v.els.iter().any(|e| observe::has(&e.label, t)) { return Ok(format!("saw {t:?} after {moves} moves").into()) }
-            let near = |a: i32, b: i32| (a - b).abs() * 5 <= b.max(10);
             let same = |l: &dome_core::Element| v.els.iter().filter(|e| e.label == l.label && near(e.at.w, l.at.w) && near(e.at.h, l.at.h)).min_by_key(|e| { let (a, b) = (e.at.center(), l.at.center()); (a.0 - b.0).pow(2) + (a.1 - b.1).pow(2) });
             let Some(e) = v.els.iter().find(|e| like.as_ref().map_or(id, |l| l.id) == e.id).or_else(|| like.as_ref().and_then(same)) else {
                 if like.is_some() && seen.elapsed() < Duration::from_millis(600) { tokio::time::sleep(Duration::from_millis(30)).await; continue }
@@ -78,8 +81,7 @@ impl Mouse {
     async fn each(self, cx: Ctx, w: String) -> Result<Out> {
         let id = self.id.ok_or_else(|| anyhow::anyhow!("each needs the id of one of them"))?;
         let like = observe::known(&w).and_then(|v| v.els.into_iter().find(|e| e.id == id)).ok_or_else(|| anyhow::anyhow!("no element {id}; look again"))?;
-        let near = |a: i32, b: i32| (a - b).abs() * 5 <= b.max(10);
-        let end = Instant::now() + Duration::from_secs(self.seconds.unwrap_or(10).clamp(1, 60));
+        let end = self.end();
         let (mut done, mut clicks): (Vec<Rect>, u32) = (vec![], 0);
         while Instant::now() < end {
             anyhow::ensure!(!cx.stopped(), "stopped");
@@ -119,8 +121,7 @@ impl Tool for Mouse {
             _ => at,
         };
         let to = if self.what == What::Drag { Some(spot(&cx, &w, self.to_id, self.to_x, self.to_y).await?.center()) } else { None };
-        if !matches!(self.what, What::Hover | What::Scroll) { crate::risk::click(&cx, &w, at.center(), to).await? }
-        if !matches!(self.what, What::Hover | What::Scroll) { crate::type_text::moved() }
+        if !matches!(self.what, What::Hover | What::Scroll) { crate::risk::click(&cx, &w, at.center(), to).await?; crate::type_text::moved() }
         let hit = |e: &dome_core::Element| e.kind != "area" && at.x >= e.at.x && at.y >= e.at.y && at.x < e.at.x + e.at.w && at.y < e.at.y + e.at.h;
         let empty = self.id.is_none() && !matches!(self.what, What::Scroll | What::Drag) && observe::known(&w).is_some_and(|v| !v.els.is_empty() && !v.els.iter().any(hit));
         let over = observe::known(&w).and_then(|v| v.els.iter().filter(|e| hit(e)).map(|e| e.at).min_by_key(|r| r.w * r.h)).unwrap_or(at);

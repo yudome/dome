@@ -8,8 +8,7 @@ pub struct Ears { child: Child, to: Option<ChildStdin>, from: BufReader<ChildStd
 fn python() -> PathBuf {
     let system = PathBuf::from("/etc/dome/speech/bin/python");
     if cfg!(target_os = "linux") && system.is_file() { return system }
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-    std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".local/share")).join("dome/speech/bin/python")
+    std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/share")).join("dome/speech/bin/python")
 }
 
 impl Ears {

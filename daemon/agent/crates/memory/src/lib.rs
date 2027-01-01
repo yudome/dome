@@ -13,7 +13,7 @@ use std::{path::PathBuf, sync::Arc, time::{SystemTime, UNIX_EPOCH}};
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Record {
-    pub id: u64, pub kind: String, pub at: i64, #[serde(skip_serializing)] pub zone: i32, pub session: u64,
+    pub id: u64, pub kind: String, pub at: i64, pub session: u64,
     pub app: String, pub source: String, pub title: String, pub text: String, pub body: Value,
     #[serde(skip_serializing)] pub score: f32,
 }
@@ -49,10 +49,9 @@ impl Find<'_> {
 
 pub fn now_ms() -> i64 { SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0) }
 
-pub fn slug(s: &str) -> String {
-    let s: String = s.to_lowercase().chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).collect();
-    s.split('-').filter(|p| !p.is_empty()).take(8).collect::<Vec<_>>().join("-")
-}
+pub(crate) fn split(s: &str) -> Vec<String> { s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(String::from).collect() }
+
+pub fn slug(s: &str) -> String { split(s).into_iter().take(8).collect::<Vec<_>>().join("-") }
 
 const HINTS: &[&str] = &["password", "passwd", "contraseña", "passphrase", "api_key", "apikey", "api key", "secret", "token", "bearer"];
 

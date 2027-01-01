@@ -99,9 +99,8 @@ impl Taking {
         ensure!(tokio::fs::symlink_metadata(folder.join(&item.name)).await.is_err_and(|e| e.kind() == ErrorKind::NotFound), "{} is already there", item.name);
         let part = part(folder, &item);
         let file = tokio::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).custom_flags(NO_FOLLOW).mode(0o600).open(&part).await?;
-        let have = file.metadata().await?.len();
-        if have > item.size { file.set_len(0).await? }
-        let have = if have > item.size { 0 } else { have };
+        let mut have = file.metadata().await?.len();
+        if have > item.size { file.set_len(0).await?; have = 0 }
         Ok(Taking { folder: folder.into(), item, part, file, have })
     }
 

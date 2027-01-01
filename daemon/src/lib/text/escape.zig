@@ -3,19 +3,7 @@ const std = @import("std");
 const Writer = std.Io.Writer;
 
 pub fn lua(writer: *Writer, text: []const u8) !void {
-	try writer.writeByte('"');
-	for (text) |byte| {
-		switch (byte) {
-			'"', '\\' => {
-				try writer.writeByte('\\');
-				try writer.writeByte(byte);
-			},
-			'\n' => try writer.writeAll("\\n"),
-			'\r' => try writer.writeAll("\\r"),
-			else => try writer.writeByte(byte),
-		}
-	}
-	try writer.writeByte('"');
+	return quoted(writer, text, false);
 }
 
 pub fn zsh(writer: *Writer, text: []const u8) !void {
@@ -31,6 +19,10 @@ pub fn zsh(writer: *Writer, text: []const u8) !void {
 }
 
 pub fn toml(writer: *Writer, text: []const u8) !void {
+	return quoted(writer, text, true);
+}
+
+fn quoted(writer: *Writer, text: []const u8, comptime tab: bool) !void {
 	try writer.writeByte('"');
 	for (text) |byte| {
 		switch (byte) {
@@ -40,7 +32,9 @@ pub fn toml(writer: *Writer, text: []const u8) !void {
 			},
 			'\n' => try writer.writeAll("\\n"),
 			'\r' => try writer.writeAll("\\r"),
-			'\t' => try writer.writeAll("\\t"),
+			'\t' => {
+				if (tab) try writer.writeAll("\\t") else try writer.writeByte('\t');
+			},
 			else => try writer.writeByte(byte),
 		}
 	}

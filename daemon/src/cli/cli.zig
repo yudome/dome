@@ -5,9 +5,7 @@ const sock = @import("../lib/sys/sock.zig");
 const benchmod = @import("../bench/bench.zig");
 const bench_wallpaper = @import("../bench/wallpaper.zig");
 const sleep = @import("../lib/sys/sleep.zig");
-const environ = @import("../lib/sys/environ.zig");
 const exec = @import("../lib/sys/exec.zig");
-const hypr = @import("../lib/desktop/hypr.zig");
 const human = @import("human.zig");
 const span = @import("../lib/text/span.zig");
 const grid = @import("../engines/terminal/grid.zig");
@@ -122,7 +120,7 @@ pub fn lock(io: Io, _: []const []const u8) !void {
 
 pub fn shot(io: Io, args: []const []const u8) !void {
 	const kind = if (args.len > 2) args[2] else "";
-	if (!std.mem.eql(u8, kind, "full") and !std.mem.eql(u8, kind, "region") and !std.mem.eql(u8, kind, "ocr")) {
+	if (!oneOf(kind, &.{ "full", "region", "ocr" })) {
 		std.debug.print("usage: yudae shot full|region|ocr\n", .{});
 		std.process.exit(2);
 	}
@@ -200,7 +198,7 @@ pub fn restart(io: Io, _: []const []const u8) !void {
 		const system = exec.run(io, allocator, &.{ "systemctl", "restart", "yudaemond" }) catch std.process.exit(1);
 		defer system.deinit(allocator);
 		if (system.code != 0) {
-			std.debug.print("yudae: restart failed: {s}", .{if (std.mem.indexOf(u8, user.err, "not found") != null) system.err else user.err});
+			std.debug.print("yudae: restart failed: {s}", .{if (std.mem.find(u8, user.err, "not found") != null) system.err else user.err});
 			std.process.exit(1);
 		}
 	}
@@ -274,8 +272,7 @@ pub fn plugin(io: Io, args: []const []const u8) !void {
 		if (std.mem.startsWith(u8, body, "{\"ok\":false")) std.process.exit(1);
 		return;
 	}
-	const needs_id = std.mem.eql(u8, method, "build") or std.mem.eql(u8, method, "load") or
-		std.mem.eql(u8, method, "unload") or std.mem.eql(u8, method, "update") or std.mem.eql(u8, method, "theme");
+	const needs_id = oneOf(method, &.{ "build", "load", "unload", "update", "theme" });
 
 	if (needs_id and rest.len == 0) {
 		std.debug.print("usage: yudae plugin {s} <id>\n", .{method});
@@ -415,6 +412,27 @@ pub fn open(io: Io, args: []const []const u8) !void {
 	show(io, result);
 }
 
+const VmFlagKind = enum { text, raw, share };
+const vm_value_flags = [_]struct { arg: []const u8, key: []const u8, kind: VmFlagKind }{
+	.{ .arg = "--cores", .key = "cores", .kind = .raw },
+	.{ .arg = "--mem", .key = "mem", .kind = .raw },
+	.{ .arg = "--from", .key = "from", .kind = .text },
+	.{ .arg = "--agent", .key = "agent", .kind = .text },
+	.{ .arg = "--tag", .key = "tag", .kind = .text },
+	.{ .arg = "--until", .key = "until", .kind = .text },
+	.{ .arg = "--timeout", .key = "timeout", .kind = .text },
+	.{ .arg = "--net", .key = "net", .kind = .text },
+	.{ .arg = "--share", .key = "", .kind = .share },
+	.{ .arg = "--hold", .key = "hold", .kind = .raw },
+};
+const vm_plain_flags = [_]struct { arg: []const u8, key: []const u8, value: []const u8 }{
+	.{ .arg = "--no-repo", .key = "repoShare", .value = "false" },
+	.{ .arg = "--gl", .key = "gl", .value = "true" },
+	.{ .arg = "--sandbox", .key = "backend", .value = "sandbox" },
+	.{ .arg = "--dev", .key = "dev", .value = "true" },
+	.{ .arg = "--human", .key = "human", .value = "true" },
+};
+
 pub fn virtualMachines(io: Io, args: []const []const u8) !void {
 	if (args.len < 3) {
 		std.debug.print("usage: yudae vm <create|list|start|stop|exec|push|pull|screenshot|record|key|type|click|move|drag|wait|sleep|wake|destroy|snapshot|restore|fork|state|view|scenario|doctor> [args...] [--sandbox [--dev]]\n", .{});
@@ -476,103 +494,70 @@ pub fn virtualMachines(io: Io, args: []const []const u8) !void {
 
 	while (index < rest.len) : (index += 1) {
 		const arg = rest[index];
-
-		if (std.mem.eql(u8, arg, "--cores") and index + 1 < rest.len) {
-			index += 1;
-			try fields.raw("cores", rest[index]);
-		} else if (std.mem.eql(u8, arg, "--mem") and index + 1 < rest.len) {
-			index += 1;
-			try fields.raw("mem", rest[index]);
-		} else if (std.mem.eql(u8, arg, "--from") and index + 1 < rest.len) {
-			index += 1;
-			try fields.text("from", rest[index]);
-		} else if (std.mem.eql(u8, arg, "--agent") and index + 1 < rest.len) {
-			index += 1;
-			try fields.text("agent", rest[index]);
-		} else if (std.mem.eql(u8, arg, "--tag") and index + 1 < rest.len) {
-			index += 1;
-			try fields.text("tag", rest[index]);
-		} else if (std.mem.eql(u8, arg, "--until") and index + 1 < rest.len) {
-			index += 1;
-			try fields.text("until", rest[index]);
-		} else if (std.mem.eql(u8, arg, "--timeout") and index + 1 < rest.len) {
-			index += 1;
-			try fields.text("timeout", rest[index]);
-		} else if (std.mem.eql(u8, arg, "--net") and index + 1 < rest.len) {
-			index += 1;
-			try fields.text("net", rest[index]);
-		} else if (std.mem.eql(u8, arg, "--share") and index + 1 < rest.len) {
-			index += 1;
-			try shares.append(allocator, rest[index]);
-		} else if (std.mem.eql(u8, arg, "--no-repo")) {
-			try fields.raw("repoShare", "false");
-		} else if (std.mem.eql(u8, arg, "--gl")) {
-			try fields.raw("gl", "true");
-		} else if (std.mem.eql(u8, arg, "--sandbox")) {
-			try fields.text("backend", "sandbox");
-		} else if (std.mem.eql(u8, arg, "--dev")) {
-			try fields.raw("dev", "true");
-		} else if (std.mem.eql(u8, arg, "--human")) {
-			try fields.raw("human", "true");
-		} else if (std.mem.eql(u8, arg, "--hold") and index + 1 < rest.len) {
-			index += 1;
-			try fields.raw("hold", rest[index]);
-		} else if (name.len == 0) {
-			name = arg;
-		} else {
-			try positional.append(allocator, arg);
+		var handled = false;
+		if (index + 1 < rest.len) {
+			for (vm_value_flags) |flag| {
+				if (!std.mem.eql(u8, arg, flag.arg)) continue;
+				index += 1;
+				const value = rest[index];
+				switch (flag.kind) {
+					.text => try fields.text(flag.key, value),
+					.raw => try fields.raw(flag.key, value),
+					.share => try shares.append(allocator, value),
+				}
+				handled = true;
+				break;
+			}
 		}
+		if (!handled) {
+			for (vm_plain_flags) |flag| {
+				if (!std.mem.eql(u8, arg, flag.arg)) continue;
+				try fields.raw(flag.key, flag.value);
+				handled = true;
+				break;
+			}
+		}
+		if (handled) continue;
+		if (name.len == 0) name = arg else try positional.append(allocator, arg);
 	}
 
 	if (name.len > 0) try fields.text("name", name);
 	if (shares.items.len > 0) try fields.texts("shares", shares.items);
 
-	const creates = std.mem.eql(u8, method, "run_scenario") or std.mem.eql(u8, method, "create") or std.mem.eql(u8, method, "fork");
+	const creates = oneOf(method, &.{ "run_scenario", "create", "fork" });
 	if (name.len > 0 and !creates) stampVm(io, allocator, name);
 
-	if (std.mem.eql(u8, method, "create") or std.mem.eql(u8, method, "run_scenario")) try fields.text("cwd", std.process.currentPathAlloc(io, allocator) catch "");
+	if (oneOf(method, &.{ "create", "run_scenario" })) try fields.text("cwd", std.process.currentPathAlloc(io, allocator) catch "");
 
 	if (std.mem.eql(u8, method, "create")) {
 		if (fields.map.get("harness") == null) try fields.text("harness", agentHarness());
 		if (fields.map.get("session") == null) try fields.text("session", agentSession());
 	}
 
-	if (std.mem.eql(u8, method, "exec")) {
-		try fields.text("cmd", try std.mem.join(allocator, " ", positional.items));
-	} else if (std.mem.eql(u8, method, "type")) {
-		try fields.text("text", try std.mem.join(allocator, " ", positional.items));
+	if (oneOf(method, &.{ "exec", "type" })) {
+		try fields.text(if (std.mem.eql(u8, method, "exec")) "cmd" else "text", try std.mem.join(allocator, " ", positional.items));
 	} else if (std.mem.eql(u8, method, "key")) {
 		try fields.texts("keys", positional.items);
 	} else if (std.mem.eql(u8, method, "ui")) {
 		if (positional.items.len >= 1) try fields.text("action", positional.items[0]);
-	} else if (std.mem.eql(u8, method, "click") or std.mem.eql(u8, method, "move") or std.mem.eql(u8, method, "drag")) {
-		if (positional.items.len >= 1) try fields.raw("x", positional.items[0]);
-		if (positional.items.len >= 2) try fields.raw("y", positional.items[1]);
-		if (positional.items.len >= 3) try fields.raw("toX", positional.items[2]);
-		if (positional.items.len >= 4) try fields.raw("toY", positional.items[3]);
-		if (positional.items.len >= 5) try fields.raw("steps", positional.items[4]);
+	} else if (oneOf(method, &.{ "click", "move", "drag" })) {
+		try putRaw(&fields, positional.items, &.{ "x", "y", "toX", "toY", "steps" });
 	} else if (std.mem.eql(u8, method, "gui")) {
 		if (positional.items.len >= 1) try fields.text("app", positional.items[0]);
 	} else if (std.mem.eql(u8, method, "scroll")) {
-		if (positional.items.len >= 1) try fields.raw("dy", positional.items[0]);
-		if (positional.items.len >= 2) try fields.raw("x", positional.items[1]);
-		if (positional.items.len >= 3) try fields.raw("y", positional.items[2]);
+		try putRaw(&fields, positional.items, &.{ "dy", "x", "y" });
 	} else if (std.mem.eql(u8, method, "run_scenario")) {
-		if (positional.items.len >= 1) {
-			try fields.text("scenario", positional.items[0]);
-		} else if (name.len > 0) {
-			try fields.text("scenario", name);
-		}
+		if (positional.items.len >= 1) try fields.text("scenario", positional.items[0]) else if (name.len > 0) try fields.text("scenario", name);
 	} else if (std.mem.eql(u8, method, "screenshot")) {
 		if (positional.items.len >= 1) try fields.text("path", try hostPath(io, allocator, positional.items[0]));
 	} else if (std.mem.eql(u8, method, "record")) {
 		if (positional.items.len >= 1) try fields.text("action", positional.items[0]);
 		if (positional.items.len >= 2) try fields.text("to", positional.items[1]);
-	} else if (std.mem.eql(u8, method, "snapshot") or std.mem.eql(u8, method, "restore")) {
+	} else if (oneOf(method, &.{ "snapshot", "restore" })) {
 		if (positional.items.len >= 1) try fields.text("tag", positional.items[0]);
 	} else if (std.mem.eql(u8, method, "fork")) {
 		if (positional.items.len >= 1) try fields.text("from", positional.items[0]);
-	} else if (std.mem.eql(u8, method, "push") or std.mem.eql(u8, method, "pull")) {
+	} else if (oneOf(method, &.{ "push", "pull" })) {
 		if (positional.items.len >= 1) try fields.text("path", if (std.mem.eql(u8, method, "push")) try hostPath(io, allocator, positional.items[0]) else positional.items[0]);
 		if (positional.items.len >= 2) try fields.text("to", positional.items[1]);
 	}
@@ -588,7 +573,7 @@ pub fn virtualMachines(io: Io, args: []const []const u8) !void {
 	if (std.mem.eql(u8, method, "exec") and !json_out) return execOutput(io, result);
 	show(io, result);
 
-	if (std.mem.eql(u8, method, "run_scenario") and std.mem.indexOf(u8, result, "\"ok\":false") != null) std.process.exit(1);
+	if (std.mem.eql(u8, method, "run_scenario") and std.mem.find(u8, result, "\"ok\":false") != null) std.process.exit(1);
 }
 
 fn hostPath(io: Io, allocator: Allocator, path: []const u8) ![]const u8 {
@@ -630,6 +615,10 @@ const Fields = struct {
 	}
 };
 
+fn putRaw(fields: *Fields, positional: []const []const u8, keys: []const []const u8) !void {
+	for (keys, 0..) |key, at| if (positional.len > at) try fields.raw(key, positional[at]);
+}
+
 fn roundTrip(io: Io, allocator: Allocator, message: []const u8, quiet: bool) ![]u8 {
 	var read_buffer: [1024 * 1024]u8 = undefined;
 	var connection = sock.daemon(io, &read_buffer) catch {
@@ -659,10 +648,7 @@ fn roundTrip(io: Io, allocator: Allocator, message: []const u8, quiet: bool) ![]
 
 		const result = json.field(parsed.value, "result") orelse json.Value{ .null = {} };
 
-		switch (result) {
-			.null => return allocator.dupe(u8, "{}"),
-			else => {},
-		}
+		if (result == .null) return allocator.dupe(u8, "{}");
 
 		var out: std.Io.Writer.Allocating = .init(allocator);
 		try out.writer.print("{f}", .{std.json.fmt(result, .{})});
@@ -842,13 +828,11 @@ pub fn remote(io: Io, args: []const []const u8) !void {
 	};
 
 	const result = roundTrip(io, allocator, message, false) catch std.process.exit(1);
-	if (json_out or !std.mem.eql(u8, args[2], "link")) {
-		if (!std.mem.eql(u8, result, "{}")) show(io, result);
-		return;
-	}
-	var out: std.Io.Writer.Allocating = .init(allocator);
-	try writeLink(&out.writer, (try json.parse(allocator, result)).value);
-	printResult(io, out.written());
+	if (!json_out and std.mem.eql(u8, args[2], "link")) {
+		var out: std.Io.Writer.Allocating = .init(allocator);
+		try writeLink(&out.writer, (try json.parse(allocator, result)).value);
+		printResult(io, out.written());
+	} else if (!std.mem.eql(u8, result, "{}")) show(io, result);
 }
 
 fn remoteMessage(allocator: Allocator, args: []const []const u8) ![]u8 {

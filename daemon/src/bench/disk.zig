@@ -69,7 +69,15 @@ pub fn run(io: Io, args: []const []const u8) !void {
 	const expected = try expectedBytes(io, allocator, fixture, &seen);
 
 	const cpu_count = std.Thread.getCpuCount() catch 1;
-	var thread_counts = [_]usize{ 1, 2, 4, 8, 16, cpu_count };
+	const all_counts = [_]usize{ 1, 2, 4, 8, 16, cpu_count };
+	var thread_storage: [all_counts.len]usize = undefined;
+	var count_len: usize = 0;
+	for (all_counts) |count| {
+		if (std.mem.findScalar(usize, thread_storage[0..count_len], count) != null) continue;
+		thread_storage[count_len] = count;
+		count_len += 1;
+	}
+	const thread_counts = thread_storage[0..count_len];
 	var best: ?Measure = null;
 	var variants: std.ArrayList(Measure) = .empty;
 	defer variants.deinit(allocator);
@@ -81,15 +89,8 @@ pub fn run(io: Io, args: []const []const u8) !void {
 	}
 
 	for ([_]Mode{ .threaded, .uring }) |mode| {
-		var index: usize = 0;
-		while (index < thread_counts.len) : (index += 1) {
-			var duplicate = false;
-			for (thread_counts[0..index]) |other| {
-				if (other == thread_counts[index]) duplicate = true;
-			}
-			if (duplicate) continue;
-
-			const candidate = try measure(allocator, &guard, fixture, mode, thread_counts[index]);
+		for (thread_counts) |threads| {
+			const candidate = try measure(allocator, &guard, fixture, mode, threads);
 			if (candidate.total != expected) continue;
 			try variants.append(allocator, candidate);
 			if (best == null or candidate.entriesPerSecond > best.?.entriesPerSecond) best = candidate;
@@ -117,12 +118,7 @@ pub fn run(io: Io, args: []const []const u8) !void {
 	defer winner_scan.deinit();
 
 	const started = fmt.nowMs(io);
-	switch (winner.mode) {
-		.sequential => try winner_scan.run(fixture),
-		.threaded => try winner_scan.runThreaded(fixture, winner.threads),
-		.uring => try winner_scan.runUringThreaded(fixture, winner.threads),
-		.btrfs => try winner_scan.runBtrfs(fixture),
-	}
+	try runScan(&winner_scan, fixture, winner.mode, winner.threads);
 	const elapsed = fmt.nowMs(io) - started;
 
 	const cache_path = try std.fmt.allocPrint(allocator, "{s}/disk.bin", .{scratch});
@@ -170,20 +166,13 @@ pub fn run(io: Io, args: []const []const u8) !void {
 
 	if (cold) {
 		if (dropCaches(io, allocator, fixture)) {
-			const cold_sequential = try coldMeasure(io, allocator, &guard, fixture, .sequential, 0);
+			const cold_sequential = try measure(allocator, &guard, fixture, .sequential, 0);
 			if (cold_sequential.total == expected) try report.appendRow(io, allocator, "disk", variantRow(io, cold_sequential, expected, fixture, reference, true));
 
 			for ([_]Mode{ .threaded, .uring }) |mode| {
-				var cold_index: usize = 0;
-				while (cold_index < thread_counts.len) : (cold_index += 1) {
-					var duplicate = false;
-					for (thread_counts[0..cold_index]) |other| {
-						if (other == thread_counts[cold_index]) duplicate = true;
-					}
-					if (duplicate) continue;
-
+				for (thread_counts) |threads| {
 					if (!dropCaches(io, allocator, fixture)) break;
-					const candidate = try coldMeasure(io, allocator, &guard, fixture, mode, thread_counts[cold_index]);
+					const candidate = try measure(allocator, &guard, fixture, mode, threads);
 					if (candidate.total != expected) continue;
 					try report.appendRow(io, allocator, "disk", variantRow(io, candidate, expected, fixture, reference, true));
 				}
@@ -257,16 +246,19 @@ const Measure = struct {
 	entriesPerSecond: f64,
 };
 
+fn runScan(scan: *scanner.Scan, fixture: []const u8, mode: Mode, threads: usize) !void {
+	switch (mode) {
+		.sequential => try scan.run(fixture),
+		.threaded => try scan.runThreaded(fixture, threads),
+		.uring => try scan.runUringThreaded(fixture, threads),
+		.btrfs => try scan.runBtrfs(fixture),
+	}
+}
+
 fn measure(allocator: Allocator, guard: *const guardmod.Guard, fixture: []const u8, mode: Mode, threads: usize) !Measure {
 	var scan_state = try scanner.Scan.init(allocator, guard, scanner.fold_below);
 	defer scan_state.deinit();
-
-	switch (mode) {
-		.sequential => try scan_state.run(fixture),
-		.threaded => try scan_state.runThreaded(fixture, threads),
-		.uring => try scan_state.runUringThreaded(fixture, threads),
-		.btrfs => try scan_state.runBtrfs(fixture),
-	}
+	try runScan(&scan_state, fixture, mode, threads);
 
 	return .{
 		.mode = mode,
@@ -285,11 +277,6 @@ fn measure(allocator: Allocator, guard: *const guardmod.Guard, fixture: []const 
 		.syscalls = scan_state.stats.syscalls,
 		.entriesPerSecond = scan_state.stats.entriesPerSecond(),
 	};
-}
-
-fn coldMeasure(io: Io, allocator: Allocator, guard: *const guardmod.Guard, fixture: []const u8, mode: Mode, threads: usize) !Measure {
-	_ = io;
-	return measure(allocator, guard, fixture, mode, threads);
 }
 
 fn variantRow(io: Io, measured: Measure, expected: u64, fixture: []const u8, reference: []const u8, cold: bool) Row {
@@ -344,27 +331,16 @@ pub fn dropCaches(io: Io, allocator: Allocator, path: []const u8) bool {
 }
 
 fn removeScratch(io: Io, path: []const u8) void {
-	if (std.os.linux.geteuid() == 0) destroySubvolume(io, path, "tree");
+	if (std.os.linux.geteuid() == 0) _ = subvolumeIoctl(io, path, "tree", std.os.linux.IOCTL.IOW(0x94, 15, VolArgs));
 	std.Io.Dir.cwd().deleteTree(io, path) catch {};
 }
 
-fn destroySubvolume(io: Io, parent: []const u8, name: []const u8) void {
-	var file = std.Io.Dir.cwd().openFile(io, parent, .{}) catch return;
-	defer file.close(io);
-
-	var args: VolArgs = std.mem.zeroes(VolArgs);
-	@memcpy(args.name[0..name.len], name);
-	const request = std.os.linux.IOCTL.IOW(0x94, 15, VolArgs);
-	_ = std.os.linux.ioctl(file.handle, request, @intFromPtr(&args));
-}
-
-fn createSubvolume(io: Io, parent: []const u8, name: []const u8) bool {
+fn subvolumeIoctl(io: Io, parent: []const u8, name: []const u8, request: u32) bool {
 	var file = std.Io.Dir.cwd().openFile(io, parent, .{}) catch return false;
 	defer file.close(io);
 
 	var args: VolArgs = std.mem.zeroes(VolArgs);
 	@memcpy(args.name[0..name.len], name);
-	const request = std.os.linux.IOCTL.IOW(0x94, 14, VolArgs);
 	return std.os.linux.errno(std.os.linux.ioctl(file.handle, request, @intFromPtr(&args))) == .SUCCESS;
 }
 
@@ -376,18 +352,18 @@ const VolArgs = extern struct {
 pub fn makeFixture(io: Io, allocator: Allocator, root: []const u8, files: usize) ![]const u8 {
 	const tree = try std.fmt.allocPrint(allocator, "{s}/tree", .{root});
 	try std.Io.Dir.cwd().createDirPath(io, root);
-	if (std.os.linux.geteuid() != 0 or !createSubvolume(io, root, "tree")) {
+	if (std.os.linux.geteuid() != 0 or !subvolumeIoctl(io, root, "tree", std.os.linux.IOCTL.IOW(0x94, 14, VolArgs))) {
 		try std.Io.Dir.cwd().createDirPath(io, tree);
 	}
 
 	const deep = try std.fmt.allocPrint(allocator, "{s}/deep", .{tree});
 	try std.Io.Dir.cwd().createDirPath(io, deep);
-	var deep_path = awaitAlloc(allocator, deep);
+	var deep_path = deep;
 	for (0..40) |level| {
 		deep_path = try std.fmt.allocPrint(allocator, "{s}/d{d}", .{ deep_path, level });
 		try std.Io.Dir.cwd().createDirPath(io, deep_path);
 	}
-	try writeFile(io, allocator, deep_path, "leaf.txt", "leaf\n");
+	try writeRaw(io, try std.fmt.allocPrint(allocator, "{s}/leaf.txt", .{deep_path}), "leaf\n");
 
 	const wide = try std.fmt.allocPrint(allocator, "{s}/wide", .{tree});
 	try std.Io.Dir.cwd().createDirPath(io, wide);
@@ -423,15 +399,6 @@ pub fn makeFixture(io: Io, allocator: Allocator, root: []const u8, files: usize)
 	try std.Io.Dir.cwd().symLink(io, tree, loop, .{});
 
 	return tree;
-}
-
-fn awaitAlloc(allocator: Allocator, value: []const u8) []const u8 {
-	return allocator.dupe(u8, value) catch value;
-}
-
-fn writeFile(io: Io, allocator: Allocator, dir: []const u8, name: []const u8, body: []const u8) !void {
-	const path = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ dir, name });
-	try writeRaw(io, path, body);
 }
 
 fn writeRaw(io: Io, path: []const u8, body: []const u8) !void {
@@ -499,11 +466,7 @@ fn queryTimes(allocator: Allocator, loaded: cache.Cache) !struct { p50: f64, p99
 	}
 
 	if (samples.items.len == 0) return .{ .p50 = 0, .p99 = 0 };
-	sortmod.stable(f64, samples.items, {}, struct {
-		fn less(_: void, a: f64, b: f64) bool {
-			return a < b;
-		}
-	}.less);
+	sortmod.stable(f64, samples.items, {}, std.sort.asc(f64));
 
 	return .{
 		.p50 = samples.items[samples.items.len / 2],
@@ -522,8 +485,6 @@ fn referenceScanners(io: Io, allocator: Allocator) []const u8 {
 	if (found.items.len == 0) return "none installed (no root install performed)";
 	return found.items;
 }
-
-
 
 fn gate(io: Io, allocator: Allocator, row: Row) !bool {
 	const disk = switch (try report.baseline(io, allocator, "disk", row, row.accuracy)) {

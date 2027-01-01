@@ -14,33 +14,23 @@ const exec = @import("../../lib/sys/exec.zig");
 const clipboard = @import("../../lib/sys/clipboard.zig");
 const http = @import("../../lib/net/http.zig");
 const Settings = @import("../../services/settings.zig").Settings;
-const environ = @import("../../lib/sys/environ.zig");
 const proc = @import("../../lib/sys/proc.zig");
 const hypr = @import("../../lib/desktop/hypr.zig");
 const fmt = @import("../../lib/text/fmt.zig");
 const iconsmod = @import("../../lib/desktop/icons.zig");
 
 const index_mod = @import("index.zig");
-const IndexRef = index_mod.IndexRef;
 const IndexEntry = index_mod.IndexEntry;
 const Index = index_mod.Index;
 const loadIndexFile = index_mod.loadIndexFile;
-const parseIndex = index_mod.parseIndex;
 const catalogue = @import("catalogue.zig");
-const Mode = catalogue.Mode;
 const Group = catalogue.Group;
-const Page = catalogue.Page;
-const View = catalogue.View;
 const modes = catalogue.modes;
 const groups = catalogue.groups;
-const aliases = catalogue.aliases;
 const web_searches = catalogue.web_searches;
-const ignored = catalogue.ignored;
-const promptOf = catalogue.promptOf;
 const modeOf = catalogue.modeOf;
 const groupOf = catalogue.groupOf;
 const parentOf = catalogue.parentOf;
-const emptyOf = catalogue.emptyOf;
 const rememberable = catalogue.rememberable;
 const displayMode = catalogue.displayMode;
 const detectPrefix = catalogue.detectPrefix;
@@ -51,17 +41,10 @@ const glyph_command = catalogue.glyph_command;
 const glyph_calc = catalogue.glyph_calc;
 const glyph_clip = catalogue.glyph_clip;
 const glyph_image = catalogue.glyph_image;
-const glyph_apps = catalogue.glyph_apps;
-const glyph_wallpaper = catalogue.glyph_wallpaper;
 const glyph_process = catalogue.glyph_process;
-const glyph_power = catalogue.glyph_power;
-const glyph_appearance = catalogue.glyph_appearance;
 const glyph_theme = catalogue.glyph_theme;
-const glyph_colors = catalogue.glyph_colors;
 const glyph_fonts = catalogue.glyph_fonts;
 const glyph_live = catalogue.glyph_live;
-const glyph_prompt = catalogue.glyph_prompt;
-const glyph_emoji = catalogue.glyph_emoji;
 const glyph_caffeine = catalogue.glyph_caffeine;
 const state_mod = @import("state.zig");
 const Usage = state_mod.Usage;
@@ -71,7 +54,6 @@ const programs = @import("../../services/programs.zig");
 const Saved = state_mod.Saved;
 const Place = @import("../../lib/store/place.zig").Place;
 const history_max = state_mod.history_max;
-const usage_max = state_mod.usage_max;
 const UsageEntry = state_mod.UsageEntry;
 const pushHistory = state_mod.pushHistory;
 const dropGoneFiles = state_mod.dropGoneFiles;
@@ -88,7 +70,6 @@ const pageEnd = clips.pageEnd;
 const pageText = clips.pageText;
 const wordCount = clips.wordCount;
 const sourceOf = clips.sourceOf;
-const page_bytes = clips.page_bytes;
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -107,8 +88,7 @@ const drag_settle_ms = 50;
 const Clip = struct {
 	id: []u8,
 	text: []u8,
-	kind: []u8,
-	format: []u8,
+	image: bool,
 	app: []u8,
 	time: i64 = 0,
 };
@@ -141,7 +121,6 @@ const Row = struct {
 	surface: []const u8 = "",
 	foreground: []const u8 = "",
 	accents: []const []const u8 = &.{},
-	picture: []const u8 = "",
 };
 
 const RowOut = struct {
@@ -326,27 +305,18 @@ pub const Launcher = struct {
 		switch (node.page) {
 			.none => {},
 			.images, .live => if (self.deps.pictures) |source| {
+				const images = node.page == .images;
 				const list = try source.run(source.ctx, arena);
+				const entries = if (images) list.images else list.live;
 
-				if (node.page == .images) {
-					for (list.images) |entry| try rows.append(arena, .{
-						.id = try std.fmt.allocPrint(arena, "wallpaper:{s}", .{entry.id}),
-						.kind = "wallpaper",
-						.name = entry.name,
-						.glyph = glyph_image,
-						.thumb = if (entry.thumb.len > 0) entry.thumb else entry.id,
-						.active = std.mem.eql(u8, entry.id, list.active),
-					});
-				} else {
-					for (list.live) |entry| try rows.append(arena, .{
-						.id = try std.fmt.allocPrint(arena, "wallpaper:{s}", .{entry.id}),
-						.kind = "wallpaper",
-						.name = entry.name,
-						.glyph = glyph_live,
-						.thumb = entry.thumb,
-						.active = std.mem.eql(u8, entry.id, list.active),
-					});
-				}
+				for (entries) |entry| try rows.append(arena, .{
+					.id = try std.fmt.allocPrint(arena, "wallpaper:{s}", .{entry.id}),
+					.kind = "wallpaper",
+					.name = entry.name,
+					.glyph = if (images) glyph_image else glyph_live,
+					.thumb = if (images and entry.thumb.len == 0) entry.id else entry.thumb,
+					.active = std.mem.eql(u8, entry.id, list.active),
+				});
 			},
 			.themes, .colors => if (self.deps.themes) |source| {
 				const colors = node.page == .colors;
@@ -456,7 +426,7 @@ pub const Launcher = struct {
 		const target = json.textAt(value, "open");
 		self.readLook();
 		self.hear("");
-		self.opened();
+		self.file_search.opened();
 		self.drag(true);
 		self.enter(turnOf(value), if (modeOf(target) != null) target else "", if (groupOf(target) != null) target else "");
 	}
@@ -536,7 +506,7 @@ pub const Launcher = struct {
 
 	fn cmdKill(self: *Launcher, value: json.Value) void {
 		const kill = json.integer(json.field(value, "kill"));
-		if (kill > 0) self.killProcess(@intCast(kill));
+		if (kill > 0) actions.killProcess(self.io, self.allocator, @intCast(kill));
 	}
 
 	fn cmdClips(self: *Launcher, value: json.Value) void {
@@ -546,11 +516,11 @@ pub const Launcher = struct {
 	fn cmdOpened(self: *Launcher, value: json.Value) void {
 		if (!json.flag(value, "opened")) return;
 		self.hear("");
-		self.opened();
+		self.file_search.opened();
 	}
 
 	fn cmdRebuildFiles(self: *Launcher, value: json.Value) void {
-		if (json.flag(value, "rebuildFiles")) self.rebuildFiles();
+		if (json.flag(value, "rebuildFiles")) self.file_search.rebuild();
 	}
 
 	fn cmdClipMore(self: *Launcher, value: json.Value) void {
@@ -558,7 +528,7 @@ pub const Launcher = struct {
 	}
 
 	fn cmdFilesMore(self: *Launcher, value: json.Value) void {
-		if (json.flag(value, "filesMore")) self.moreFiles();
+		if (json.flag(value, "filesMore") and self.file_search.more()) self.hub.publishOne("launcher");
 	}
 
 	fn cmdDrag(self: *Launcher, value: json.Value) void {
@@ -567,7 +537,7 @@ pub const Launcher = struct {
 
 	fn cmdPower(self: *Launcher, value: json.Value) void {
 		const power_index = json.integer(json.field(value, "power"));
-		if (json.field(value, "power") != null and power_index >= 0) self.power(@intCast(power_index));
+		if (json.field(value, "power") != null and power_index >= 0) actions.power(self.io, self.allocator, @intCast(power_index));
 	}
 
 	pub fn start(self: *Launcher, deps: Deps) !void {
@@ -587,14 +557,6 @@ pub const Launcher = struct {
 		self.refreshClips();
 	}
 
-	fn cachePath(self: *Launcher, allocator: Allocator, name: []const u8) ![]u8 {
-		return std.fmt.allocPrint(allocator, "{s}/launcher/{s}", .{ cachepaths.cacheDir(self.io, allocator), name });
-	}
-
-	fn statePath(self: *Launcher, allocator: Allocator, name: []const u8) ![]u8 {
-		return std.fmt.allocPrint(allocator, "{s}/launcher/{s}", .{ cachepaths.stateDir(self.io, allocator), name });
-	}
-
 	fn load(self: *Launcher) void {
 		self.loadUsage();
 		self.loadSaved();
@@ -609,7 +571,7 @@ pub const Launcher = struct {
 	}
 
 	fn loadUsage(self: *Launcher) void {
-		const path = self.cachePath(self.allocator, "usage.txt") catch return;
+		const path = cachepaths.cacheFile(self.io, self.allocator, "launcher/usage.txt");
 		defer self.allocator.free(path);
 
 		const file = persist.load(self.io, self.allocator, path);
@@ -623,19 +585,15 @@ pub const Launcher = struct {
 		const pruned = dropGoneFiles(self.io, self.allocator, &next);
 
 		self.mutex.lockUncancelable(self.io);
-		self.clearUsage();
+		usage_svc.deinit(&self.usage, self.allocator);
 		self.usage = next;
 		self.mutex.unlock(self.io);
 
 		if (pruned) self.saveUsage();
 	}
 
-	fn clearUsage(self: *Launcher) void {
-		usage_svc.deinit(&self.usage, self.allocator);
-	}
-
 	fn loadSaved(self: *Launcher) void {
-		const path = self.statePath(self.allocator, "entries.txt") catch return;
+		const path = cachepaths.stateFile(self.io, self.allocator, "launcher/entries.txt");
 		defer self.allocator.free(path);
 
 		const file = persist.load(self.io, self.allocator, path);
@@ -670,15 +628,15 @@ pub const Launcher = struct {
 		const out = clipboard.history(self.io, self.allocator, 60) catch return;
 		defer self.allocator.free(out);
 
-		const sources_path = self.cachePath(self.allocator, "clip-apps.txt") catch "";
-		defer if (sources_path.len > 0) self.allocator.free(sources_path);
+		const sources_path = cachepaths.cacheFile(self.io, self.allocator, "launcher/clip-apps.txt");
+		defer self.allocator.free(sources_path);
 
 		const sources_file = persist.load(self.io, self.allocator, sources_path);
 		defer sources_file.deinit(self.allocator);
 		const sources = sources_file.body;
 
-		const times_path = self.cachePath(self.allocator, "clip-times.txt") catch "";
-		defer if (times_path.len > 0) self.allocator.free(times_path);
+		const times_path = cachepaths.cacheFile(self.io, self.allocator, "launcher/clip-times.txt");
+		defer self.allocator.free(times_path);
 
 		const times_file = persist.load(self.io, self.allocator, times_path);
 		defer times_file.deinit(self.allocator);
@@ -696,13 +654,10 @@ pub const Launcher = struct {
 
 			if (id.len == 0 or preview.len == 0) continue;
 
-			const format = imageFormat(preview);
-
 			next.append(self.allocator, .{
 				.id = self.allocator.dupe(u8, id) catch continue,
 				.text = self.allocator.dupe(u8, preview) catch continue,
-				.kind = self.allocator.dupe(u8, if (format.len > 0) "image" else "text") catch continue,
-				.format = self.allocator.dupe(u8, format) catch continue,
+				.image = imageFormat(preview).len > 0,
 				.app = self.allocator.dupe(u8, sourceOf(sources, id)) catch continue,
 				.time = std.fmt.parseInt(i64, sourceOf(times, id), 10) catch 0,
 			}) catch continue;
@@ -712,8 +667,6 @@ pub const Launcher = struct {
 		for (self.clips.items) |entry| {
 			self.allocator.free(entry.id);
 			self.allocator.free(entry.text);
-			self.allocator.free(entry.kind);
-			self.allocator.free(entry.format);
 			self.allocator.free(entry.app);
 		}
 		self.clips.deinit(self.allocator);
@@ -864,7 +817,7 @@ pub const Launcher = struct {
 		self.save_mutex.lockUncancelable(self.io);
 		defer self.save_mutex.unlock(self.io);
 
-		const path = self.cachePath(self.allocator, "usage.txt") catch return;
+		const path = cachepaths.cacheFile(self.io, self.allocator, "launcher/usage.txt");
 		defer self.allocator.free(path);
 
 		var arena = std.heap.ArenaAllocator.init(self.allocator);
@@ -924,7 +877,7 @@ pub const Launcher = struct {
 	}
 
 	fn saveSaved(self: *Launcher) void {
-		const path = self.statePath(self.allocator, "entries.txt") catch return;
+		const path = cachepaths.stateFile(self.io, self.allocator, "launcher/entries.txt");
 		defer self.allocator.free(path);
 
 		self.mutex.lockUncancelable(self.io);
@@ -939,7 +892,7 @@ pub const Launcher = struct {
 	}
 
 	fn loadHistory(self: *Launcher) void {
-		const path = self.statePath(self.allocator, "history.txt") catch return;
+		const path = cachepaths.stateFile(self.io, self.allocator, "launcher/history.txt");
 		defer self.allocator.free(path);
 
 		const body = proc.readFile(self.io, self.allocator, path) catch return;
@@ -962,7 +915,7 @@ pub const Launcher = struct {
 		self.mutex.unlock(self.io);
 		defer self.allocator.free(out);
 
-		const path = self.statePath(self.allocator, "history.txt") catch return;
+		const path = cachepaths.stateFile(self.io, self.allocator, "launcher/history.txt");
 		defer self.allocator.free(path);
 
 		proc.writeFileAtomic(self.io, self.allocator, path, out) catch {};
@@ -996,10 +949,8 @@ pub const Launcher = struct {
 		}
 
 		self.setStr(&self.clip_id, id);
-		self.mutex.unlock(self.io);
 
 		if (id.len == 0) {
-			self.mutex.lockUncancelable(self.io);
 			self.setStr(&self.clip_full, "");
 			self.setStr(&self.clip_path, "");
 			self.clip_words = 0;
@@ -1007,6 +958,8 @@ pub const Launcher = struct {
 			self.hub.publish();
 			return;
 		}
+
+		self.mutex.unlock(self.io);
 
 		const result = clipboard.decode(self.io, self.allocator, id) catch return;
 		defer result.deinit(self.allocator);
@@ -1062,14 +1015,6 @@ pub const Launcher = struct {
 		if (self.watch) |watch| watch.markSelf();
 
 		clipboard.restore(self.io, self.allocator, id);
-	}
-
-	pub fn killProcess(self: *Launcher, pid: i32) void {
-		actions.killProcess(self.io, self.allocator, pid);
-	}
-
-	pub fn power(self: *Launcher, index: usize) void {
-		actions.power(self.io, self.allocator, index);
 	}
 
 	/// Window dragging is off while the launcher is open so a drag can move the launcher instead.
@@ -1168,7 +1113,7 @@ pub const Launcher = struct {
 			try childRows(arena, id, &rows);
 
 			if (std.mem.eql(u8, id, "apps")) {
-				self.appsView(arena, search, &rows) catch {};
+				self.appsView(arena, &rows) catch {};
 			}
 
 			return self.rankOrWeb(arena, rows.items, search, false);
@@ -1189,7 +1134,7 @@ pub const Launcher = struct {
 		};
 		if (search.len == 0 and !self.all) return rows.items;
 		self.savedRows(arena, &rows) catch {};
-		self.appsView(arena, search, &rows) catch {};
+		self.appsView(arena, &rows) catch {};
 
 		return self.rankOrWeb(arena, rows.items, search, true);
 	}
@@ -1202,23 +1147,27 @@ pub const Launcher = struct {
 
 		var rows: std.ArrayListUnmanaged(Row) = .empty;
 
-		switch (action) {
-			.toggle => {
-				if (source.run(source.ctx)) {
-					try rows.append(arena, .{ .id = "caff:off", .kind = "action", .name = "Turn caffeine off", .glyph = glyph_caffeine });
-				} else {
-					try rows.append(arena, .{ .id = "caff:on", .kind = "action", .name = "Turn caffeine on", .glyph = glyph_caffeine });
-				}
+		const on = switch (action) {
+			.toggle => source.run(source.ctx),
+			.on => false,
+			.off => true,
+			.span => |seconds| {
+				try rows.append(arena, .{
+					.id = try std.fmt.allocPrint(arena, "caff:{d}", .{seconds}),
+					.kind = "action",
+					.name = try std.fmt.allocPrint(arena, "Caffeine for {s}", .{std.mem.trim(u8, trimmed[head_len..], " \t")}),
+					.glyph = glyph_caffeine,
+				});
+				return rows.items;
 			},
-			.on => try rows.append(arena, .{ .id = "caff:on", .kind = "action", .name = "Turn caffeine on", .glyph = glyph_caffeine }),
-			.off => try rows.append(arena, .{ .id = "caff:off", .kind = "action", .name = "Turn caffeine off", .glyph = glyph_caffeine }),
-			.span => |seconds| try rows.append(arena, .{
-				.id = try std.fmt.allocPrint(arena, "caff:{d}", .{seconds}),
-				.kind = "action",
-				.name = try std.fmt.allocPrint(arena, "Caffeine for {s}", .{std.mem.trim(u8, trimmed[head_len..], " \t")}),
-				.glyph = glyph_caffeine,
-			}),
-		}
+		};
+
+		try rows.append(arena, .{
+			.id = if (on) "caff:off" else "caff:on",
+			.kind = "action",
+			.name = if (on) "Turn caffeine off" else "Turn caffeine on",
+			.glyph = glyph_caffeine,
+		});
 
 		return rows.items;
 	}
@@ -1313,10 +1262,9 @@ pub const Launcher = struct {
 		}
 	}
 
-	fn appsView(self: *Launcher, arena: Allocator, search: []const u8, rows: *std.ArrayListUnmanaged(Row)) !void {
+	fn appsView(self: *Launcher, arena: Allocator, rows: *std.ArrayListUnmanaged(Row)) !void {
 		const apps = self.deps.apps orelse return;
 
-		_ = search;
 		for (apps.run(apps.ctx, arena) catch return) |entry| {
 			if (isIgnored(entry.id)) continue;
 			if (isDropped(entry.id)) continue;
@@ -1369,21 +1317,20 @@ pub const Launcher = struct {
 
 	fn buildClips(self: *Launcher, arena: Allocator, search: []const u8, rows: *std.ArrayListUnmanaged(Row)) !void {
 		for (self.clips.items) |entry| {
-			const name = if (std.mem.eql(u8, entry.kind, "image")) "Image" else entry.text;
+			const name = if (entry.image) "Image" else entry.text;
 
 			if (!containsIgnoreCase(name, search)) continue;
 
 			const id = try arena.dupe(u8, entry.id);
-			const image = std.mem.eql(u8, entry.kind, "image");
 
 			try rows.append(arena, .{
 				.id = try std.fmt.allocPrint(arena, "clip:{s}", .{id}),
 				.kind = "clip",
 				.name = try arena.dupe(u8, name),
-				.glyph = if (image) glyph_image else glyph_clip,
+				.glyph = if (entry.image) glyph_image else glyph_clip,
 				.app_id = try arena.dupe(u8, entry.app),
 				.clip_id = id,
-				.image = std.mem.eql(u8, entry.kind, "image"),
+				.image = entry.image,
 			});
 		}
 	}
@@ -1430,33 +1377,6 @@ pub const Launcher = struct {
 		const self: *Launcher = @ptrCast(@alignCast(ctx));
 		self.hub.publishOne("launcher");
 	}
-
-
-
-
-
-
-
-
-
-
-	pub fn moreFiles(self: *Launcher) void {
-		if (self.file_search.more()) self.hub.publishOne("launcher");
-	}
-
-	pub fn opened(self: *Launcher) void {
-		self.file_search.opened();
-	}
-
-
-
-
-
-	pub fn rebuildFiles(self: *Launcher) void {
-		self.file_search.rebuild();
-	}
-
-
 
 	fn ensureIndex(self: *Launcher) void {
 		self.index_mutex.lockUncancelable(self.io);
@@ -1538,15 +1458,7 @@ pub const Launcher = struct {
 				continue;
 			}
 
-			var score: f64 = 0;
-
-			if (row.pre_scored) {
-				score = row.score;
-			} else if (rowScore(arena, row, search)) |found| {
-				score = found;
-			} else {
-				continue;
-			}
+			const score = if (row.pre_scored) row.score else (rowScore(arena, row, search) orelse continue);
 
 			var next = row;
 			next.score = score;
@@ -1858,37 +1770,17 @@ test "the query prefix picks the mode and strips its mark" {
 }
 
 test "an index entry becomes an emoji row" {
-	const raw = [_]u8{
-		89, 73, 68, 88, 1, 0, 0, 0, 1, 0, 0, 0,
-		1, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0,
-		23, 0, 0, 0, 115, 109, 105, 108, 101, 240, 159, 153,
-		130, 83, 109, 105, 108, 105, 110, 103, 115, 109, 105, 108,
-		105, 110, 103, 0, 0, 0, 0, 5, 0, 0, 0, 0,
-		0, 0, 5, 0, 0, 0, 4, 0, 0, 0, 9, 0,
-		0, 0, 7, 0, 0, 0, 16, 0, 0, 0, 7, 0,
-		0, 0, 0, 0, 0, 0, 1, 0, 0, 0,
-	};
-	const allocator = std.testing.allocator;
-
-	const index = try parseIndex(allocator, @constCast(&raw)[0..]);
-	defer {
-		allocator.free(index.refs);
-		allocator.free(index.ids);
-		allocator.free(index.entries);
-		allocator.destroy(index);
-	}
-
-	try std.testing.expectEqual(@as(usize, 1), index.entries.len);
-	try std.testing.expectEqualStrings("🙂", index.entries[0].text);
-	try std.testing.expectEqualStrings("Smiling", index.entries[0].name);
-	try std.testing.expectEqualStrings("smiling", index.entries[0].name_lower);
-	try std.testing.expectEqualStrings("smile", index.pool[index.refs[0].off..][0..5]);
-	try std.testing.expectEqual(@as(u32, 0), index.ids[0]);
-
 	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
 	defer arena.deinit();
 
-	const row = try emojiRow(arena.allocator(), index.entries[0]);
+	const row = try emojiRow(arena.allocator(), .{
+		.kind = 0,
+		.text = "🙂",
+		.name = "Smiling",
+		.name_lower = "smiling",
+		.id_start = 0,
+		.id_count = 0,
+	});
 	try std.testing.expectEqualStrings("emoji:🙂", row.id);
 	try std.testing.expectEqualStrings("emoji", row.kind);
 	try std.testing.expectEqualStrings("Smiling", row.name);
@@ -1955,8 +1847,7 @@ test "every mode id renders rows of its own kind" {
 	try self.clips.append(allocator, .{
 		.id = try allocator.dupe(u8, "9"),
 		.text = try allocator.dupe(u8, "hello"),
-		.kind = try allocator.dupe(u8, "text"),
-		.format = try allocator.dupe(u8, ""),
+		.image = false,
 		.app = try allocator.dupe(u8, ""),
 	});
 

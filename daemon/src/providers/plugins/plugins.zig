@@ -37,6 +37,8 @@ const satisfies = @import("../../lib/text/version.zig").satisfies;
 const default_easing = manifest_mod.default_easing;
 pub const atlases = manifest_mod.atlases;
 pub const manifestJson = manifest_mod.manifestJson;
+const Verb = enum { list, reload, build, theme, load, unload, add, update };
+const binary_suffixes = [_][]const u8{ ".so", ".bin", ".o", ".a", ".dylib", ".dll", ".exe" };
 
 
 pub const Paths = struct {
@@ -245,12 +247,8 @@ pub const Plugins = struct {
 	}
 
 	pub fn start(self: *Plugins) !void {
-		const thread = try std.Thread.spawn(.{}, startThread, .{self});
+		const thread = try std.Thread.spawn(.{}, reload, .{self});
 		thread.detach();
-	}
-
-	fn startThread(self: *Plugins) void {
-		self.reload();
 	}
 
 	pub fn reload(self: *Plugins) void {
@@ -258,6 +256,10 @@ pub const Plugins = struct {
 		self.reloadLockedMode(true);
 		self.mutex.unlock(self.io);
 
+		self.afterReload();
+	}
+
+	fn afterReload(self: *Plugins) void {
 		self.hub.publish();
 		self.reloadConfig();
 	}
@@ -272,128 +274,88 @@ pub const Plugins = struct {
 	}
 
 	fn callList(self: *Plugins, args: std.json.Value, allocator: Allocator) ![]u8 {
-		return self.verb("list", args, allocator);
+		return self.verb(.list, args, allocator);
 	}
 
 	fn callReload(self: *Plugins, args: std.json.Value, allocator: Allocator) ![]u8 {
-		return self.verb("reload", args, allocator);
+		return self.verb(.reload, args, allocator);
 	}
 
 	fn callBuild(self: *Plugins, args: std.json.Value, allocator: Allocator) ![]u8 {
-		return self.verb("build", args, allocator);
+		return self.verb(.build, args, allocator);
 	}
 
 	fn callTheme(self: *Plugins, args: std.json.Value, allocator: Allocator) ![]u8 {
-		return self.verb("theme", args, allocator);
+		return self.verb(.theme, args, allocator);
 	}
 
 	fn callLoad(self: *Plugins, args: std.json.Value, allocator: Allocator) ![]u8 {
-		return self.verb("load", args, allocator);
+		return self.verb(.load, args, allocator);
 	}
 
 	fn callUnload(self: *Plugins, args: std.json.Value, allocator: Allocator) ![]u8 {
-		return self.verb("unload", args, allocator);
+		return self.verb(.unload, args, allocator);
 	}
 
 	fn callAdd(self: *Plugins, args: std.json.Value, allocator: Allocator) ![]u8 {
-		return self.verb("add", args, allocator);
+		return self.verb(.add, args, allocator);
 	}
 
 	fn callUpdate(self: *Plugins, args: std.json.Value, allocator: Allocator) ![]u8 {
-		return self.verb("update", args, allocator);
+		return self.verb(.update, args, allocator);
 	}
 
-	fn verb(self: *Plugins, method: []const u8, args: std.json.Value, allocator: Allocator) ![]u8 {
-		if (std.mem.eql(u8, method, "list")) {
-			self.mutex.lockUncancelable(self.io);
-			defer self.mutex.unlock(self.io);
-
-			return self.listJson(allocator);
-		}
-
-		if (std.mem.eql(u8, method, "reload")) {
-			self.mutex.lockUncancelable(self.io);
-			self.reloadLocked();
-			self.mutex.unlock(self.io);
-			self.hub.publish();
-			self.reloadConfig();
-
-			return allocator.dupe(u8, "{\"ok\":true}");
-		}
-
+	fn verb(self: *Plugins, action: Verb, args: std.json.Value, allocator: Allocator) ![]u8 {
 		const id = json.textAt(args, "id");
 		const url = json.textAt(args, "url");
 
-		if (std.mem.eql(u8, method, "build")) {
-			if (id.len == 0) return error.MissingArgs;
+		const body = switch (action) {
+			.list => blk: {
+				self.mutex.lockUncancelable(self.io);
+				defer self.mutex.unlock(self.io);
+				break :blk try self.listJson(allocator);
+			},
+			.reload => blk: {
+				self.mutex.lockUncancelable(self.io);
+				defer self.mutex.unlock(self.io);
+				self.reloadLocked();
+				break :blk try allocator.dupe(u8, "{\"ok\":true}");
+			},
+			.build => blk: {
+				if (id.len == 0) return error.MissingArgs;
+				self.mutex.lockUncancelable(self.io);
+				defer self.mutex.unlock(self.io);
+				try self.buildOneLocked(id);
+				break :blk try allocator.dupe(u8, "{\"ok\":true}");
+			},
+			.theme, .load, .unload => blk: {
+				if (id.len == 0) return error.MissingArgs;
+				self.mutex.lockUncancelable(self.io);
+				defer self.mutex.unlock(self.io);
+				if (action == .theme) try self.setThemeLocked(id) else try self.editListLocked(id, action == .load);
+				self.reloadLocked();
+				break :blk try self.loadListJson(allocator);
+			},
+			.add => blk: {
+				if (url.len == 0) return error.MissingArgs;
+				self.mutex.lockUncancelable(self.io);
+				defer self.mutex.unlock(self.io);
+				const summary = try self.addLocked(url, allocator);
+				self.reloadLocked();
+				break :blk summary;
+			},
+			.update => blk: {
+				if (id.len == 0) return error.MissingArgs;
+				self.mutex.lockUncancelable(self.io);
+				defer self.mutex.unlock(self.io);
+				const summary = try self.updateLocked(id, allocator);
+				self.reloadLocked();
+				break :blk summary;
+			},
+		};
 
-			self.mutex.lockUncancelable(self.io);
-			self.buildOneLocked(id) catch |err| {
-				self.mutex.unlock(self.io);
-				return err;
-			};
-			self.mutex.unlock(self.io);
-			self.hub.publish();
-			self.reloadConfig();
-
-			return allocator.dupe(u8, "{\"ok\":true}");
-		}
-
-		const theme = std.mem.eql(u8, method, "theme");
-
-		if (theme or std.mem.eql(u8, method, "load") or std.mem.eql(u8, method, "unload")) {
-			if (id.len == 0) return error.MissingArgs;
-
-			self.mutex.lockUncancelable(self.io);
-			(if (theme) self.setThemeLocked(id) else self.editListLocked(id, std.mem.eql(u8, method, "load"))) catch |err| {
-				self.mutex.unlock(self.io);
-				return err;
-			};
-			self.reloadLocked();
-			const body = self.loadListJson(allocator) catch |err| {
-				self.mutex.unlock(self.io);
-				return err;
-			};
-			self.mutex.unlock(self.io);
-			self.hub.publish();
-			self.reloadConfig();
-
-			return body;
-		}
-
-		if (std.mem.eql(u8, method, "add")) {
-			if (url.len == 0) return error.MissingArgs;
-
-			self.mutex.lockUncancelable(self.io);
-			const summary = self.addLocked(url, allocator) catch |err| {
-				self.mutex.unlock(self.io);
-				return err;
-			};
-			self.reloadLocked();
-			self.mutex.unlock(self.io);
-			self.hub.publish();
-			self.reloadConfig();
-
-			return summary;
-		}
-
-		if (std.mem.eql(u8, method, "update")) {
-			if (id.len == 0) return error.MissingArgs;
-
-			self.mutex.lockUncancelable(self.io);
-			const summary = self.updateLocked(id, allocator) catch |err| {
-				self.mutex.unlock(self.io);
-				return err;
-			};
-			self.reloadLocked();
-			self.mutex.unlock(self.io);
-			self.hub.publish();
-			self.reloadConfig();
-
-			return summary;
-		}
-
-		return error.UnknownMethod;
+		if (action != .list) self.afterReload();
+		return body;
 	}
 
 	fn listJson(self: *Plugins, allocator: Allocator) ![]u8 {
@@ -448,22 +410,23 @@ pub const Plugins = struct {
 		return true;
 	}
 
+	fn clearOutputs(self: *Plugins, arena: Allocator) void {
+		self.hyprland = self.hyprlandVersion(arena);
+		self.writeLoadedOwned(arena, &.{});
+		self.writeThemeOwned(arena, &.{});
+		self.writeZshOwned(arena, &.{});
+	}
+
 	fn reloadPluginsLocked(self: *Plugins, arena: Allocator, require_env: bool) usize {
 		const load = loadlist.read(self.io, self.allocator, arena, self.paths.load) catch |err| {
 			self.error_text = std.fmt.allocPrint(arena, "plugins.toml: {s}", .{@errorName(err)}) catch "plugins.toml is invalid";
-			self.hyprland = self.hyprlandVersion(arena);
-			self.writeLoadedOwned(arena, &.{});
-			self.writeThemeOwned(arena, &.{});
-			self.writeZshOwned(arena, &.{});
+			self.clearOutputs(arena);
 			return 0;
 		};
 
 		if (load.error_text.len > 0) {
 			self.error_text = load.error_text;
-			self.hyprland = self.hyprlandVersion(arena);
-			self.writeLoadedOwned(arena, &.{});
-			self.writeThemeOwned(arena, &.{});
-			self.writeZshOwned(arena, &.{});
+			self.clearOutputs(arena);
 			if (self.notes) |notes| notes.run(notes.ctx, "yudae", "plugins.toml is invalid", self.error_text, 8000);
 			return 0;
 		}
@@ -496,87 +459,61 @@ pub const Plugins = struct {
 
 			seen.put(arena, id, {}) catch {};
 
-			if (candidate.manifest.kind == .hypr) {
-				const built = self.prepareHypr(arena, candidate) catch |err| {
+			switch (candidate.manifest.kind) {
+				.hypr => {
+					const built = self.prepareHypr(arena, candidate) catch |err| {
+						self.failedRow(arena, &rows, candidate, err, false);
+						continue;
+					};
+
 					var row = candidate.row;
-					row.state = "failed";
-					row.failure = self.error_textOrName(arena, err);
+					row.state = "loaded";
+					row.out = built.out;
 					rows.append(arena, row) catch {};
-					continue;
-				};
+					loaded.append(arena, built) catch {};
+				},
+				.theme => {
+					const theme = self.prepareTheme(arena, candidate) catch |err| {
+						self.failedRow(arena, &rows, candidate, err, true);
+						continue;
+					};
 
-				var row = candidate.row;
-				row.state = "loaded";
-				row.out = built.out;
-				rows.append(arena, row) catch {};
-				loaded.append(arena, built) catch {};
-				continue;
-			}
-
-			if (candidate.manifest.kind == .theme) {
-				const theme = self.prepareTheme(arena, candidate) catch |err| {
-					const detail = self.error_textOrName(arena, err);
-					self.note(arena, candidate.row.id, "build failed", detail);
 					var row = candidate.row;
-					row.state = "failed";
-					row.failure = detail;
+					row.state = "loaded";
 					rows.append(arena, row) catch {};
-					continue;
-				};
-
-				var row = candidate.row;
-				row.state = "loaded";
-				rows.append(arena, row) catch {};
-				themes.append(arena, theme) catch {};
-				continue;
-			}
-
-			if (candidate.manifest.kind == .shell) {
-				var row = candidate.row;
-				row.state = "loaded";
-				row.at = @tagName(candidate.manifest.at);
-				row.text = candidate.manifest.text;
-				rows.append(arena, row) catch {};
-				continue;
-			}
-
-			if (candidate.manifest.kind == .app) {
-				self.prepareRendered(arena, candidate) catch |err| {
-					const detail = self.error_textOrName(arena, err);
-					self.note(arena, candidate.row.id, "build failed", detail);
+					themes.append(arena, theme) catch {};
+				},
+				.shell => {
 					var row = candidate.row;
-					row.state = "failed";
-					row.failure = detail;
+					row.state = "loaded";
+					row.at = @tagName(candidate.manifest.at);
+					row.text = candidate.manifest.text;
 					rows.append(arena, row) catch {};
-					continue;
-				};
+				},
+				.app => {
+					build.run(self.io, self.allocator, &self.error_text, arena, candidate.manifest, candidate.row.dir, candidate.row.out) catch |err| {
+						self.failedRow(arena, &rows, candidate, err, true);
+						continue;
+					};
 
-				var row = candidate.row;
-				row.state = "loaded";
-				rows.append(arena, row) catch {};
-				continue;
-			}
-
-			if (candidate.manifest.kind == .zsh) {
-				const entry = self.prepareZsh(arena, candidate) catch |err| {
-					const detail = self.error_textOrName(arena, err);
-					self.note(arena, candidate.row.id, "build failed", detail);
 					var row = candidate.row;
-					row.state = "failed";
-					row.failure = detail;
+					row.state = "loaded";
 					rows.append(arena, row) catch {};
-					continue;
-				};
+				},
+				.zsh => {
+					const entry = self.prepareZsh(arena, candidate) catch |err| {
+						self.failedRow(arena, &rows, candidate, err, true);
+						continue;
+					};
 
-				var row = candidate.row;
-				row.state = "loaded";
-				row.entry = entry;
-				rows.append(arena, row) catch {};
-				scripts.append(arena, entry) catch {};
-				continue;
+					var row = candidate.row;
+					row.state = "loaded";
+					row.entry = entry;
+					rows.append(arena, row) catch {};
+					scripts.append(arena, entry) catch {};
+				},
+				else => rows.append(arena, candidate.row) catch {},
 			}
-
-			rows.append(arena, candidate.row) catch {};
 		}
 
 		self.writeLoadedOwned(arena, loaded.items);
@@ -587,6 +524,15 @@ pub const Plugins = struct {
 
 		if (!self.live) return 0;
 		return self.liveLoad(loaded.items, require_env);
+	}
+
+	fn failedRow(self: *Plugins, arena: Allocator, rows: *std.ArrayListUnmanaged(Row), candidate: Candidate, err: anyerror, report: bool) void {
+		const detail = self.error_textOrName(arena, err);
+		if (report) self.note(arena, candidate.row.id, "build failed", detail);
+		var row = candidate.row;
+		row.state = "failed";
+		row.failure = detail;
+		rows.append(arena, row) catch {};
 	}
 
 	fn kindOf(self: *Plugins, arena: Allocator, id: []const u8) ?Kind {
@@ -633,13 +579,10 @@ pub const Plugins = struct {
 		}
 		const out = try self.paths.build(arena, id);
 		const commit = registry.readCommit(self.io, self.allocator, arena, self.paths.commit(arena, id) catch return error.BadConfig);
-		var options: ?configmod.Value = null;
-		if (load_config.direct(id)) |value| {
-			switch (value) {
-				.table => |table| options = .{ .table = table },
-				else => {},
-			}
-		}
+		const options: ?configmod.Value = if (load_config.direct(id)) |value| switch (value) {
+			.table => |table| .{ .table = table },
+			else => null,
+		} else null;
 
 		return .{
 			.manifest = manifest,
@@ -753,15 +696,9 @@ pub const Plugins = struct {
 			if (entry.kind != .file) continue;
 			if (ignoredPath(entry.path)) continue;
 
-			const binary_suffix = std.mem.endsWith(u8, entry.basename, ".so") or
-				std.mem.endsWith(u8, entry.basename, ".bin") or
-				std.mem.endsWith(u8, entry.basename, ".o") or
-				std.mem.endsWith(u8, entry.basename, ".a") or
-				std.mem.endsWith(u8, entry.basename, ".dylib") or
-				std.mem.endsWith(u8, entry.basename, ".dll") or
-				std.mem.endsWith(u8, entry.basename, ".exe");
-
-			if (binary_suffix) return arena.dupe(u8, entry.path) catch entry.path;
+			for (binary_suffixes) |suffix| {
+				if (std.mem.endsWith(u8, entry.basename, suffix)) return arena.dupe(u8, entry.path) catch entry.path;
+			}
 
 			var file = entry.dir.openFile(self.io, entry.basename, .{}) catch continue;
 			var buffer: [4]u8 = undefined;
@@ -773,10 +710,6 @@ pub const Plugins = struct {
 		}
 
 		return null;
-	}
-
-	fn prepareRendered(self: *Plugins, arena: Allocator, candidate: Candidate) !void {
-		try build.run(self.io, self.allocator, &self.error_text, arena, candidate.manifest, candidate.row.dir, candidate.row.out);
 	}
 
 	fn prepareZsh(self: *Plugins, arena: Allocator, candidate: Candidate) ![]const u8 {
@@ -792,7 +725,6 @@ pub const Plugins = struct {
 
 	fn writeZshOwned(self: *Plugins, arena: Allocator, entries: []const []const u8) void {
 		const path = self.paths.zsh(arena) catch return;
-		std.Io.Dir.cwd().createDirPath(self.io, self.paths.state) catch {};
 
 		var out: Writer.Allocating = .init(arena);
 		out.writer.writeAll("# generated by yudaemond; edits are overwritten\n") catch return;
@@ -808,7 +740,6 @@ pub const Plugins = struct {
 
 	fn writeThemeOwned(self: *Plugins, arena: Allocator, themes: []const Theme) void {
 		const path = self.paths.theme(arena) catch return;
-		std.Io.Dir.cwd().createDirPath(self.io, self.paths.state) catch {};
 
 		var merged: std.ArrayListUnmanaged(MergeSection) = .empty;
 		for (themes) |theme| {
@@ -1159,7 +1090,7 @@ test "an absent load list means no plugins" {
 	try std.testing.expectEqual(@as(usize, 0), loader.rows.len);
 	const body = try proc.readFile(std.testing.io, std.testing.allocator, try loader.paths.loaded(arena.allocator()));
 	defer std.testing.allocator.free(body);
-	try std.testing.expect(std.mem.indexOf(u8, body, "generated by yudaemond") != null);
+	try std.testing.expect(std.mem.find(u8, body, "generated by yudaemond") != null);
 }
 
 test "a zsh plugin writes a source line for its entry" {
@@ -1183,15 +1114,15 @@ test "a zsh plugin writes a source line for its entry" {
 
 	const body = try proc.readFile(std.testing.io, std.testing.allocator, try loader.paths.zsh(a));
 	defer std.testing.allocator.free(body);
-	try std.testing.expect(std.mem.indexOf(u8, body, "source '") != null);
-	try std.testing.expect(std.mem.indexOf(u8, body, "/theme/prompt.zsh'") != null);
+	try std.testing.expect(std.mem.find(u8, body, "source '") != null);
+	try std.testing.expect(std.mem.find(u8, body, "/theme/prompt.zsh'") != null);
 
 	try loader.editListLocked("theme", false);
 	loader.reloadLocked();
 
 	const cleared = try proc.readFile(std.testing.io, std.testing.allocator, try loader.paths.zsh(a));
 	defer std.testing.allocator.free(cleared);
-	try std.testing.expect(std.mem.indexOf(u8, cleared, "source '") == null);
+	try std.testing.expect(std.mem.find(u8, cleared, "source '") == null);
 }
 
 test "a listed plugin with no folder fails alone" {
@@ -1382,9 +1313,9 @@ test "themes layer in load order" {
 
 	const body = try proc.readFile(std.testing.io, std.testing.allocator, try loader.paths.theme(a));
 	defer std.testing.allocator.free(body);
-	try std.testing.expect(std.mem.indexOf(u8, body, "surface = \"#202020\"") != null);
-	try std.testing.expect(std.mem.indexOf(u8, body, "red = \"#ff0000\"") != null);
-	try std.testing.expect(std.mem.indexOf(u8, body, "yellow = \"#ffff00\"") != null);
+	try std.testing.expect(std.mem.find(u8, body, "surface = \"#202020\"") != null);
+	try std.testing.expect(std.mem.find(u8, body, "red = \"#ff0000\"") != null);
+	try std.testing.expect(std.mem.find(u8, body, "yellow = \"#ffff00\"") != null);
 }
 
 test "the theme verb swaps the loaded theme and keeps the rest" {
@@ -1492,8 +1423,8 @@ test "a real hypr template builds and writes plugins.lua" {
 	defer std.testing.allocator.free(body);
 	const gate = try std.fmt.allocPrint(a, "if hl.version() ~= \"{s}\" then return end\n", .{loader.hyprland});
 	try std.testing.expect(std.mem.startsWith(u8, body, gate));
-	try std.testing.expect(std.mem.indexOf(u8, body, "template-hypr.so") != null);
-	try std.testing.expect(std.mem.indexOf(u8, body, "options = { [\"enabled\"] = false }") != null);
+	try std.testing.expect(std.mem.find(u8, body, "template-hypr.so") != null);
+	try std.testing.expect(std.mem.find(u8, body, "options = { [\"enabled\"] = false }") != null);
 }
 
 pub const Wallpaper = manifest_mod.Wallpaper;

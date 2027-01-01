@@ -131,8 +131,10 @@ pub const Remote = struct {
 		if (moved) self.set(&self.relay, relay orelse "");
 		const flipped = self.on.swap(on, .monotonic) != on;
 		if (flipped or moved) self.hangUp();
-		if (flipped) self.state = if (on) .starting else .off;
-		if (flipped) self.set(&self.trouble, "");
+		if (flipped) {
+			self.state = if (on) .starting else .off;
+			self.set(&self.trouble, "");
+		}
 		if (on and self.awake_fd < 0) self.awake_fd = inhibit.take("idle", "other computers may connect", "block");
 		if (!on) {
 			inhibit.release(self.awake_fd);
@@ -285,7 +287,7 @@ pub const Remote = struct {
 			shown += 1;
 		}
 		if (shown > 0) try text.writer.print(" {s} connected to this PC remotely", .{if (shown == 1) "is" else "are"});
-		try writer.print("{f}", .{std.json.fmt(text.written(), .{})});
+		try json.write(writer, text.written());
 	}
 
 	fn fail(self: *Remote, why: []const u8) void {
@@ -368,7 +370,7 @@ pub const Remote = struct {
 		});
 		try self.writeSign(writer);
 		try writer.print(",\"cover\":\"{s}\",\"link\":", .{if (self.cover.covered()) stage.name else ""});
-		if (self.link.len > 0 and now < self.link_until) try writer.writeAll(self.link) else try writer.writeAll("null");
+		try writer.writeAll(if (self.link.len > 0 and now < self.link_until) self.link else "null");
 		try writer.writeByte('}');
 	}
 

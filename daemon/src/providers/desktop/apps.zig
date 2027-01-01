@@ -299,7 +299,7 @@ pub const Apps = struct {
 	}
 
 	fn setError(self: *Apps, message: []const u8) void {
-		const copy: []u8 = if (message.len == 0) &.{} else self.allocator.dupe(u8, message) catch &.{};
+		const copy: []u8 = self.allocator.dupe(u8, message) catch &.{};
 
 		self.mutex.lockUncancelable(self.io);
 		const changed = !std.mem.eql(u8, self.@"error", copy);
@@ -380,12 +380,12 @@ pub const Apps = struct {
 
 		var arena = std.heap.ArenaAllocator.init(self.allocator);
 		defer arena.deinit();
+		const a = arena.allocator();
 
-		const dirs = launching.appDirs(self.io, arena.allocator()) catch return;
+		const dirs = launching.appDirs(self.io, a) catch return;
 
-		var seen: Ids = .empty;
-		defer dropIds(self.allocator, &seen);
-		for (dirs) |dir| self.scanDir(dir, &found, &seen, 0);
+		var seen: std.StringHashMapUnmanaged(void) = .empty;
+		for (dirs) |dir| self.scanDir(dir, &found, &seen, 0, a);
 
 		self.mutex.lockUncancelable(self.io);
 		for (self.entries.items) |entry| self.freeEntry(entry);
@@ -399,16 +399,10 @@ pub const Apps = struct {
 	}
 
 	fn freeEntry(self: *Apps, entry: Entry) void {
-		self.allocator.free(entry.id);
-		self.allocator.free(entry.name);
-		self.allocator.free(entry.icon);
-		self.allocator.free(entry.exec);
-		self.allocator.free(entry.command);
-		if (entry.wmclass.len > 0) self.allocator.free(entry.wmclass);
-		if (entry.comment.len > 0) self.allocator.free(entry.comment);
+		for ([_][]u8{ entry.id, entry.name, entry.icon, entry.exec, entry.command, entry.wmclass, entry.comment }) |value| self.allocator.free(value);
 	}
 
-	fn scanDir(self: *Apps, path: []const u8, out: *std.ArrayListUnmanaged(Entry), seen: *Ids, depth: usize) void {
+	fn scanDir(self: *Apps, path: []const u8, out: *std.ArrayListUnmanaged(Entry), seen: *std.StringHashMapUnmanaged(void), depth: usize, arena: Allocator) void {
 		var dir = std.Io.Dir.cwd().openDir(self.io, path, .{ .iterate = true }) catch return;
 		defer dir.close(self.io);
 
@@ -419,7 +413,7 @@ pub const Apps = struct {
 			defer self.allocator.free(child);
 
 			if (item.kind == .directory) {
-				if (depth < 5) self.scanDir(child, out, seen, depth + 1);
+				if (depth < 5) self.scanDir(child, out, seen, depth + 1, arena);
 				continue;
 			}
 
@@ -428,12 +422,12 @@ pub const Apps = struct {
 
 			const id = item.name[0 .. item.name.len - ".desktop".len];
 			if (seen.contains(id)) continue;
-			seen.put(self.allocator, self.allocator.dupe(u8, id) catch continue, {}) catch continue;
-			if (self.parseEntry(child, item.name)) |entry| out.append(self.allocator, entry) catch self.freeEntry(entry);
+			seen.put(arena, arena.dupe(u8, id) catch continue, {}) catch continue;
+			if (self.parseEntry(child, id)) |entry| out.append(self.allocator, entry) catch self.freeEntry(entry);
 		}
 	}
 
-	fn parseEntry(self: *Apps, path: []const u8, file_name: []const u8) ?Entry {
+	fn parseEntry(self: *Apps, path: []const u8, id: []const u8) ?Entry {
 		const body = proc.readFile(self.io, self.allocator, path) catch return null;
 		defer self.allocator.free(body);
 
@@ -442,12 +436,10 @@ pub const Apps = struct {
 		const entry = entrymod.parse(arena.allocator(), body, launching.locale(self.io, arena.allocator())) catch return null;
 		if (!entry.shown()) return null;
 
-		const dot = std.mem.lastIndexOfScalar(u8, file_name, '.') orelse file_name.len;
-
 		const command = execmod.line(self.allocator, entry.exec) catch return null;
 
 		return .{
-			.id = self.allocator.dupe(u8, file_name[0..dot]) catch return null,
+			.id = self.allocator.dupe(u8, id) catch return null,
 			.name = self.allocator.dupe(u8, entry.name) catch return null,
 			.icon = self.allocator.dupe(u8, entry.icon) catch return null,
 			.exec = self.allocator.dupe(u8, command) catch return null,
@@ -545,14 +537,6 @@ fn matchApp(arena: Allocator, entries: []const Entry, query: []const u8) ?usize 
 fn eqlTrimmedIgnoreCase(text: []const u8, needle: []const u8) bool {
 	const trimmed = std.mem.trim(u8, text, " \t\r\n");
 	return trimmed.len > 0 and std.ascii.eqlIgnoreCase(trimmed, needle);
-}
-
-const Ids = std.StringHashMapUnmanaged(void);
-
-fn dropIds(allocator: Allocator, ids: *Ids) void {
-	var keys = ids.keyIterator();
-	while (keys.next()) |key| allocator.free(key.*);
-	ids.deinit(allocator);
 }
 
 fn schemeOf(target: []const u8) ?[]const u8 {
@@ -675,9 +659,10 @@ test "the desktop scan walks nested dirs, skips hidden entries and stops at the 
 		out.deinit(std.testing.allocator);
 	}
 
-	var seen: Ids = .empty;
-	defer dropIds(std.testing.allocator, &seen);
-	self.scanDir(buffer[0..len], &out, &seen, 0);
+	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+	defer arena.deinit();
+	var seen: std.StringHashMapUnmanaged(void) = .empty;
+	self.scanDir(buffer[0..len], &out, &seen, 0, arena.allocator());
 
 	try std.testing.expectEqual(@as(usize, 2), out.items.len);
 

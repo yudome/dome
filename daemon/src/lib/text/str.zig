@@ -8,15 +8,13 @@ pub fn setStr(allocator: std.mem.Allocator, slot: *[]u8, value: []const u8) !voi
 
 pub fn luaString(body: []const u8, key: []const u8) ?[]const u8 {
 	var at: usize = 0;
-	while (std.mem.indexOfPos(u8, body, at, key)) |found| {
+	while (std.mem.findPos(u8, body, at, key)) |found| {
 		at = found + key.len;
-		var index = at;
-		while (index < body.len and (body[index] == ' ' or body[index] == '\t')) index += 1;
+		var index = std.mem.findNonePos(u8, body, at, " \t") orelse body.len;
 		if (index >= body.len or body[index] != '=') continue;
-		index += 1;
-		while (index < body.len and (body[index] == ' ' or body[index] == '\t')) index += 1;
+		index = std.mem.findNonePos(u8, body, index + 1, " \t") orelse body.len;
 		if (index >= body.len or (body[index] != '"' and body[index] != '\'')) return null;
-		const end = std.mem.indexOfScalarPos(u8, body, index + 1, body[index]) orelse return null;
+		const end = std.mem.findScalarPos(u8, body, index + 1, body[index]) orelse return null;
 		return body[index + 1 .. end];
 	}
 	return null;

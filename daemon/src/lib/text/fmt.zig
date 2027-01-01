@@ -41,7 +41,7 @@ pub fn msFromIso(text: []const u8) ?i64 {
 	if (month < 1 or month > 12 or day < 1 or day > 31) return null;
 	const second = if (text.len >= 19 and text[16] == ':') at(text, 17) orelse return null else 0;
 	var shift: i64 = 0;
-	if (std.mem.indexOfAnyPos(u8, text, 16, "+-")) |sign| {
+	if (std.mem.findAnyPos(u8, text, 16, "+-")) |sign| {
 		const hours = at(text, sign + 1) orelse return null;
 		const digits = if (sign + 3 < text.len and text[sign + 3] == ':') sign + 4 else sign + 3;
 		const minutes = at(text, digits) orelse 0;
@@ -63,10 +63,6 @@ pub fn untilText(arena: Allocator, ms: i64) ![]const u8 {
 
 pub fn seconds(ms: i64) f64 {
 	return @as(f64, @floatFromInt(ms)) / 1000.0;
-}
-
-pub fn round2(value: f64) f64 {
-	return @round(value * 100.0) / 100.0;
 }
 
 pub fn clampi(value: i64, low: i64, high: i64) i64 {
@@ -148,10 +144,6 @@ test "civil dates round trip" {
 	try std.testing.expectEqual(@as(i64, 28), daysInMonth(2026, 2));
 	try std.testing.expectEqual(@as(i64, 29), daysInMonth(2028, 2));
 	try std.testing.expectEqual(@as(i64, 31), daysInMonth(2026, 12));
-}
-
-test "round2 keeps two decimals" {
-	try std.testing.expectEqual(@as(f64, 1.23), round2(1.2349));
 }
 
 pub fn kbText(arena: Allocator, kb: i64) ![]const u8 {

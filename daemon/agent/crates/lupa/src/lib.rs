@@ -54,8 +54,7 @@ pub async fn turn(sock: &Path, a: Ask, out: &mut dyn Write, err: &mut dyn Write,
             "confirm" => {
                 let labels: Vec<&str> = v["choices"].as_array().into_iter().flatten().filter_map(|c| c["label"].as_str()).collect();
                 let q = v["q"].as_str().unwrap_or("");
-                let said = if v["fill"] == true { None } else if labels.is_empty() { yes(q).then_some("") } else { labels.iter().copied().find(|l| yes(&format!("{q} {l}"))) };
-                if v["fill"] == true { writeln!(err, "{q} (say it in the next request)")? }
+                let said = if v["fill"] == true { writeln!(err, "{q} (say it in the next request)")?; None } else if labels.is_empty() { yes(q).then_some("") } else { labels.iter().copied().find(|l| yes(&format!("{q} {l}"))) };
                 w.write_all(format!("{}\n", json!({"confirm": {"id": v["id"], "yes": said.is_some(), "text": said.unwrap_or("")}})).as_bytes()).await?;
             }
             "done" => { writeln!(out)?; return Ok(v["text"].as_str().unwrap_or("").into()) }

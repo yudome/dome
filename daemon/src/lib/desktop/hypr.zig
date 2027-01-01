@@ -14,7 +14,7 @@ pub fn request(io: Io, allocator: Allocator, command: []const u8) ![]u8 {
 	const signature = try findSignature(io, allocator);
 	defer allocator.free(signature);
 
-	return requestSigned(io, allocator, signature, command);
+	return talk(io, allocator, try open(io, allocator, signature), command);
 }
 
 pub const Client = struct {
@@ -64,11 +64,14 @@ pub fn findSignature(io: Io, allocator: Allocator) ![]const u8 {
 }
 
 fn socketLive(io: Io, allocator: Allocator, signature: []const u8) bool {
-	const runtime = proc.runtimeDir(io, allocator);
-	const path = std.fmt.allocPrint(allocator, "{s}/hypr/{s}/.socket.sock", .{ runtime, signature }) catch return false;
+	const path = socketPath(io, allocator, signature, ".socket.sock") catch return false;
 	defer allocator.free(path);
 
 	return connects(io, path);
+}
+
+fn socketPath(io: Io, allocator: Allocator, signature: []const u8, name: []const u8) ![]u8 {
+	return std.fmt.allocPrint(allocator, "{s}/hypr/{s}/{s}", .{ proc.runtimeDir(io, allocator), signature, name });
 }
 
 fn connects(io: Io, path: []const u8) bool {
@@ -84,14 +87,10 @@ fn newestSignature(io: Io, allocator: Allocator, base: []const u8) ![]const u8 {
 	defer dir.close(io);
 
 	var iterator = dir.iterate();
-	var live: ?[]u8 = null;
-	var live_time: i96 = std.math.minInt(i96);
-	var any: ?[]u8 = null;
-	var any_time: i96 = std.math.minInt(i96);
-	errdefer {
-		if (live) |value| allocator.free(value);
-		if (any) |value| allocator.free(value);
-	}
+	var best: ?[]u8 = null;
+	var best_time: i96 = std.math.minInt(i96);
+	var best_alive = false;
+	errdefer if (best) |value| allocator.free(value);
 
 	while (iterator.next(io) catch null) |entry| {
 		if (entry.kind != .directory) continue;
@@ -104,25 +103,17 @@ fn newestSignature(io: Io, allocator: Allocator, base: []const u8) ![]const u8 {
 		const alive = connects(io, socket);
 		allocator.free(socket);
 
-		if (alive and stat.mtime.nanoseconds > live_time) {
-			if (live) |value| allocator.free(value);
-			live = try allocator.dupe(u8, entry.name);
-			live_time = stat.mtime.nanoseconds;
-		}
+		const better = if (best == null) true else if (alive != best_alive) alive else stat.mtime.nanoseconds > best_time;
+		if (!better) continue;
 
-		if (any == null or stat.mtime.nanoseconds > any_time) {
-			if (any) |value| allocator.free(value);
-			any = try allocator.dupe(u8, entry.name);
-			any_time = stat.mtime.nanoseconds;
-		}
+		const copy = try allocator.dupe(u8, entry.name);
+		if (best) |value| allocator.free(value);
+		best = copy;
+		best_time = stat.mtime.nanoseconds;
+		best_alive = alive;
 	}
 
-	if (live) |value| {
-		if (any) |other| allocator.free(other);
-		return value;
-	}
-
-	return any orelse error.NoHyprland;
+	return best orelse error.NoHyprland;
 }
 
 test "the newest live instance wins over a stale one" {
@@ -164,13 +155,8 @@ test "the newest live instance wins over a stale one" {
 	try std.testing.expectEqualStrings("live", picked);
 }
 
-pub fn requestSigned(io: Io, allocator: Allocator, signature: []const u8, command: []const u8) ![]u8 {
-	return talk(io, allocator, try open(io, allocator, signature), command);
-}
-
 fn open(io: Io, allocator: Allocator, signature: []const u8) !std.Io.net.Stream {
-	const runtime = proc.runtimeDir(io, allocator);
-	const path = try std.fmt.allocPrint(allocator, "{s}/hypr/{s}/.socket.sock", .{ runtime, signature });
+	const path = try socketPath(io, allocator, signature, ".socket.sock");
 	defer allocator.free(path);
 
 	const address = try std.Io.net.UnixAddress.init(path);
@@ -225,9 +211,7 @@ pub fn windowDrag(io: Io, allocator: Allocator, on: bool) !void {
 pub fn monitorPath(io: Io, allocator: Allocator) ?[]u8 {
 	const signature = findSignature(io, allocator) catch return null;
 	defer allocator.free(signature);
-
-	const runtime = proc.runtimeDir(io, allocator);
-	return std.fmt.allocPrint(allocator, "{s}/hypr/{s}/.socket2.sock", .{ runtime, signature }) catch null;
+	return socketPath(io, allocator, signature, ".socket2.sock") catch null;
 }
 
 pub fn usingLua(io: Io, allocator: Allocator) bool {

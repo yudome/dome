@@ -128,7 +128,7 @@ fn keep(io: Io, line: *sock.Connection, devices: *Devices) End {
 	devices.look();
 
 	var said: [32]u8 = undefined;
-	line.writeLine(std.fmt.bufPrint(&said, "{{\"held\":{d}}}", .{devices.len}) catch unreachable) catch return .gone;
+	line.writeLine(std.fmt.bufPrint(&said, "{{\"held\":{d}}}", .{devices.len}) catch return .gone) catch return .gone;
 	var esc: Escape = .{};
 	var last = fmt.nowMs(io);
 	var told: ?i64 = null;

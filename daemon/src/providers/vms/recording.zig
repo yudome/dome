@@ -53,7 +53,8 @@ pub fn trace(allocator: Allocator, luma: []const Sample, diff: []const Sample) !
 		return .{ .lines = lines.written(), .summary = out.written() };
 	}
 
-	const sorted = try allocator.dupe(f64, try values(allocator, luma));
+	const sorted = try allocator.alloc(f64, luma.len);
+	for (luma, sorted) |sample, *value| value.* = sample.value;
 	sortmod.stable(f64, sorted, {}, std.sort.asc(f64));
 	const median = sorted[sorted.len / 2];
 	const seconds = luma[luma.len - 1].t - luma[0].t;
@@ -104,12 +105,6 @@ fn stillRuns(allocator: Allocator, diff: []const Sample) ![]const Run {
 		run = 0;
 	}
 	return out.items;
-}
-
-fn values(allocator: Allocator, samples: []const Sample) ![]f64 {
-	const out = try allocator.alloc(f64, samples.len);
-	for (samples, 0..) |sample, index| out[index] = sample.value;
-	return out;
 }
 
 test "a recording trace parses ffmpeg frames and finds a flash" {

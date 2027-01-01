@@ -39,12 +39,8 @@ pub const Stats = struct {
 	started_ns: i128 = 0,
 	ended_ns: i128 = 0,
 
-	pub fn elapsedNs(self: Stats) i128 {
-		return self.ended_ns - self.started_ns;
-	}
-
 	pub fn entriesPerSecond(self: Stats) f64 {
-		const ns = self.elapsedNs();
+		const ns = self.ended_ns - self.started_ns;
 		if (ns <= 0) return 0;
 		return @as(f64, @floatFromInt(self.entries)) * 1_000_000_000.0 / @as(f64, @floatFromInt(ns));
 	}
@@ -83,15 +79,27 @@ pub const Scan = struct {
 		return self.nodes.items[0].size;
 	}
 
-	pub fn run(self: *Scan, root: []const u8) !void {
+	const Root = struct {
+		fd: i32,
+		st: linux.Statx,
+	};
+
+	fn startRoot(self: *Scan, root: []const u8) !Root {
 		if (self.root.len > 0) self.allocator.free(self.root);
 		self.root = try self.allocator.dupe(u8, root);
 		self.stats.started_ns = nowNs();
-
 		const fd = try guardmod.openRoot(root);
-		defer _ = linux.close(fd);
+		const st = statFd(fd) catch |err| {
+			_ = linux.close(fd);
+			return err;
+		};
+		return .{ .fd = fd, .st = st };
+	}
 
-		const st = try statFd(fd);
+	pub fn run(self: *Scan, root: []const u8) !void {
+		const started = try self.startRoot(root);
+		defer _ = linux.close(started.fd);
+		const st = started.st;
 		self.root_dev = devOf(st);
 		try self.path.appendSlice(self.allocator, root);
 
@@ -99,7 +107,7 @@ pub const Scan = struct {
 		self.stats.directories += 1;
 		self.stats.entries += 1;
 
-		try self.scanDir(fd, root_index, st);
+		try self.scanDir(started.fd, root_index);
 		self.rollup(root_index);
 
 		self.stats.ended_ns = nowNs();
@@ -144,14 +152,11 @@ pub const Scan = struct {
 		name: []const u8,
 	};
 
-	fn runBtrfsImpl(self: *Scan, root: []const u8) !void {
-		if (self.root.len > 0) self.allocator.free(self.root);
-		self.root = try self.allocator.dupe(u8, root);
-		self.stats.started_ns = nowNs();
-
-		const fd = try guardmod.openRoot(root);
-		defer _ = linux.close(fd);
-		const root_stat = try statFd(fd);
+	pub fn runBtrfs(self: *Scan, root: []const u8) !void {
+		const started = try self.startRoot(root);
+		defer _ = linux.close(started.fd);
+		const fd = started.fd;
+		const root_stat = started.st;
 		if (root_stat.ino != 256) return error.NotSubvolumeRoot;
 
 		var inodes = std.AutoHashMapUnmanaged(u64, Inode).empty;
@@ -171,12 +176,9 @@ pub const Scan = struct {
 
 		const request = linux.IOCTL.IOWR(btrfs_ioctl_magic, 17, SearchArgs);
 		var key: SearchKey = .{
-			.tree_id = 0,
 			.min_objectid = 256,
 			.max_objectid = std.math.maxInt(u64),
-			.min_offset = 0,
 			.max_offset = std.math.maxInt(u64),
-			.min_transid = 0,
 			.max_transid = std.math.maxInt(u64),
 			.min_type = 1,
 			.max_type = 255,
@@ -336,123 +338,54 @@ pub const Scan = struct {
 		return std.mem.readInt(u16, bytes[offset..][0..2], .little);
 	}
 
-	pub fn runBtrfs(self: *Scan, root: []const u8) !void {
-		return self.runBtrfsImpl(root);
+	fn runWorkers(self: *Scan, root: []const u8, threads: usize, comptime worker: fn (*Scan, *Queue) void) !void {
+		const started = try self.startRoot(root);
+		_ = linux.close(started.fd);
+		const st = started.st;
+		self.root_dev = devOf(st);
+		const root_index = try self.addNode(none, root, st, .directory, blocksOf(st));
+		self.stats.directories += 1;
+		self.stats.entries += 1;
+
+		var queue: Queue = .{};
+		queue.push(self.allocator, .{ .parent = root_index, .path = try self.allocator.dupe(u8, root) });
+
+		var workers: [64]std.Thread = undefined;
+		const count = @min(@max(threads, 1), workers.len);
+
+		for (workers[0..count]) |*slot| slot.* = try std.Thread.spawn(.{}, worker, .{ self, &queue });
+		for (workers[0..count]) |thread| thread.join();
+
+		if (queue.failure) |err| {
+			queue.freePending(self.allocator);
+			self.stats.ended_ns = nowNs();
+			return err;
+		}
+
+		self.rollup(root_index);
+		self.stats.ended_ns = nowNs();
+		queue.jobs.deinit(self.allocator);
 	}
 
 	pub fn runThreaded(self: *Scan, root: []const u8, threads: usize) !void {
-		if (self.root.len > 0) self.allocator.free(self.root);
-		self.root = try self.allocator.dupe(u8, root);
-		self.stats.started_ns = nowNs();
-
-		const fd = try guardmod.openRoot(root);
-		const st = try statFd(fd);
-		_ = linux.close(fd);
-
-		self.root_dev = devOf(st);
-		const root_index = try self.addNode(none, root, st, .directory, blocksOf(st));
-		self.stats.directories += 1;
-		self.stats.entries += 1;
-
-		var queue: Queue = .{};
-		queue.push(self.allocator, .{ .parent = root_index, .path = try self.allocator.dupe(u8, root) });
-
-		var workers: [64]std.Thread = undefined;
-		const count = @min(@max(threads, 1), workers.len);
-
-		for (workers[0..count]) |*worker| {
-			worker.* = try std.Thread.spawn(.{}, workerLoop, .{ self, &queue });
-		}
-
-		for (workers[0..count]) |worker| worker.join();
-
-		if (queue.failure) |err| {
-			queue.freePending(self.allocator);
-			self.stats.ended_ns = nowNs();
-			return err;
-		}
-
-		self.rollup(root_index);
-		self.stats.ended_ns = nowNs();
-		queue.jobs.deinit(self.allocator);
+		try self.runWorkers(root, threads, workerLoop);
 	}
 
 	pub fn runUringThreaded(self: *Scan, root: []const u8, threads: usize) !void {
-		if (self.root.len > 0) self.allocator.free(self.root);
-		self.root = try self.allocator.dupe(u8, root);
-		self.stats.started_ns = nowNs();
-
-		const fd = try guardmod.openRoot(root);
-		const st = try statFd(fd);
-		_ = linux.close(fd);
-
-		self.root_dev = devOf(st);
-		const root_index = try self.addNode(none, root, st, .directory, blocksOf(st));
-		self.stats.directories += 1;
-		self.stats.entries += 1;
-
-		var queue: Queue = .{};
-		queue.push(self.allocator, .{ .parent = root_index, .path = try self.allocator.dupe(u8, root) });
-
-		var workers: [64]std.Thread = undefined;
-		const count = @min(@max(threads, 1), workers.len);
-
-		for (workers[0..count]) |*worker| {
-			worker.* = try std.Thread.spawn(.{}, uringWorker, .{ self, &queue });
-		}
-		for (workers[0..count]) |worker| worker.join();
-
-		if (queue.failure) |err| {
-			queue.freePending(self.allocator);
-			self.stats.ended_ns = nowNs();
-			return err;
-		}
-
-		self.rollup(root_index);
-		self.stats.ended_ns = nowNs();
-		queue.jobs.deinit(self.allocator);
+		try self.runWorkers(root, threads, uringWorker);
 	}
 
 	fn uringWorker(self: *Scan, queue: *Queue) void {
 		var ring = linux.IoUring.init(256, 0) catch {
-			queue.mutex.lockUncancelable(mutexIo());
-			if (queue.failure == null) queue.failure = error.RingInit;
-			queue.mutex.unlock(mutexIo());
+			queue.fail(error.RingInit);
 			return;
 		};
 		defer ring.deinit();
 
-		while (true) {
-			queue.mutex.lockUncancelable(mutexIo());
-			if (queue.failure != null) {
-				queue.mutex.unlock(mutexIo());
-				return;
-			}
-			if (queue.jobs.items.len == 0) {
-				if (queue.active == 0) {
-					queue.mutex.unlock(mutexIo());
-					return;
-				}
-				queue.mutex.unlock(mutexIo());
-				std.Thread.yield() catch {};
-				continue;
-			}
-
-			const job = queue.jobs.pop().?;
-			queue.active += 1;
-			queue.mutex.unlock(mutexIo());
-
-			self.threadDirUring(job, queue, &ring) catch |err| {
-				queue.mutex.lockUncancelable(mutexIo());
-				if (queue.failure == null) queue.failure = err;
-				queue.mutex.unlock(mutexIo());
-			};
-
+		while (queue.take()) |job| {
+			self.threadDirUring(job, queue, &ring) catch |err| queue.fail(err);
 			self.allocator.free(job.path);
-
-			queue.mutex.lockUncancelable(mutexIo());
-			queue.active -= 1;
-			queue.mutex.unlock(mutexIo());
+			queue.finish();
 		}
 	}
 
@@ -465,11 +398,10 @@ pub const Scan = struct {
 		var buffer: [128 * 1024]u8 = undefined;
 		while (true) {
 			const count = linux.getdents64(fd, &buffer, buffer.len);
-			self.bumpSyscall();
+			self.bump(&.{"syscalls"});
 			if (linux.errno(count) != .SUCCESS) return error.ReadFailed;
 			if (count == 0) break;
 
-			var names: [uring_batch][:0]const u8 = undefined;
 			var stats: [uring_batch]linux.Statx = undefined;
 			var paths: [uring_batch][]u8 = undefined;
 			var batch: usize = 0;
@@ -484,28 +416,23 @@ pub const Scan = struct {
 				if (std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) continue;
 				if (name.len == 0 or name.len > std.math.maxInt(u16)) continue;
 
-				const child_path = if (std.mem.eql(u8, job.path, "/"))
-					try std.fmt.allocPrint(self.allocator, "/{s}", .{name})
-				else
-					try std.fmt.allocPrint(self.allocator, "{s}/{s}", .{ job.path, name });
-
+				const child_path = try std.fmt.allocPrint(self.allocator, "{s}/{s}", .{ if (std.mem.eql(u8, job.path, "/")) "" else job.path, name });
 				if (self.skipPath(child_path)) {
 					self.allocator.free(child_path);
 					continue;
 				}
 
-				names[batch] = name;
 				paths[batch] = child_path;
 				_ = ring.statx(batch, fd, name, linux.AT.SYMLINK_NOFOLLOW, statMask(), &stats[batch]) catch return error.SubmitFailed;
 				batch += 1;
 
 				if (batch == uring_batch) {
-					try self.flushUring(job.parent, queue, ring, names[0..batch], &stats, paths[0..batch]);
+					try self.flushUring(job.parent, queue, ring, &stats, paths[0..batch]);
 					batch = 0;
 				}
 			}
 
-			if (batch > 0) try self.flushUring(job.parent, queue, ring, names[0..batch], &stats, paths[0..batch]);
+			if (batch > 0) try self.flushUring(job.parent, queue, ring, &stats, paths[0..batch]);
 		}
 	}
 
@@ -514,13 +441,11 @@ pub const Scan = struct {
 		parent: u32,
 		queue: *Queue,
 		ring: *linux.IoUring,
-		names: []const [:0]const u8,
 		stats: *[uring_batch]linux.Statx,
 		paths: []const []u8,
 	) !void {
-		_ = names;
 		_ = try ring.submit_and_wait(@intCast(paths.len));
-		self.bumpSyscall();
+		self.bump(&.{"syscalls"});
 
 		var cqes: [uring_batch]linux.io_uring_cqe = undefined;
 		var got: usize = 0;
@@ -537,75 +462,46 @@ pub const Scan = struct {
 
 			if (cqe.err() != .SUCCESS) return error.StatFailed;
 			const st = stats[index];
-
-			if (!self.full_disk and devOf(st) != self.root_dev) continue;
-			if (st.nlink > 1 and !std.posix.S.ISDIR(st.mode)) {
-				const key = linkKey(st);
-				self.shared.lockUncancelable(mutexIo());
-				const seen = self.links.contains(key);
-				if (!seen) self.links.put(self.allocator, key, {}) catch {};
-				self.shared.unlock(mutexIo());
-				if (seen) {
-					self.bumpHardlink();
-					continue;
-				}
-			}
-
 			const name = std.fs.path.basename(child_path);
-			if (std.posix.S.ISDIR(st.mode)) {
-				const index_node = try self.addNode(parent, name, st, .directory, blocksOf(st));
-				self.bumpDir();
-				queue.push(self.allocator, .{ .parent = index_node, .path = try self.allocator.dupe(u8, child_path) });
-				continue;
-			}
-
-			const size = blocksOf(st);
-			self.bumpFile();
-			if (size < self.fold) {
-				self.addFolded(parent, size);
-				self.bumpFolded();
-				continue;
-			}
-
-			const kind: Kind = if (std.posix.S.ISREG(st.mode)) .file else .other;
-			_ = try self.addNode(parent, name, st, kind, size);
+			try self.addFound(queue, parent, name, child_path, st);
 		}
 	}
 
-	fn workerLoop(self: *Scan, queue: *Queue) void {
-		while (true) {
-			queue.mutex.lockUncancelable(mutexIo());
-
-			if (queue.failure != null) {
-				queue.mutex.unlock(mutexIo());
+	fn addFound(self: *Scan, queue: *Queue, parent: u32, name: []const u8, child_path: []const u8, st: linux.Statx) !void {
+		if (!self.full_disk and devOf(st) != self.root_dev) return;
+		if (st.nlink > 1 and !std.posix.S.ISDIR(st.mode)) {
+			const key = linkKey(st);
+			self.shared.lockUncancelable(mutexIo());
+			const seen = self.links.contains(key);
+			if (!seen) self.links.put(self.allocator, key, {}) catch {};
+			self.shared.unlock(mutexIo());
+			if (seen) {
+				self.bump(&.{"hardlinks"});
 				return;
 			}
+		}
+		if (std.posix.S.ISDIR(st.mode)) {
+			const index = try self.addNode(parent, name, st, .directory, blocksOf(st));
+			self.bump(&.{ "directories", "entries" });
+			queue.push(self.allocator, .{ .parent = index, .path = try self.allocator.dupe(u8, child_path) });
+			return;
+		}
+		const size = blocksOf(st);
+		self.bump(&.{ "files", "entries" });
+		if (size < self.fold) {
+			self.addFolded(parent, size);
+			self.bump(&.{"folded"});
+			return;
+		}
+		const kind: Kind = if (std.posix.S.ISREG(st.mode)) .file else .other;
+		_ = try self.addNode(parent, name, st, kind, size);
+	}
 
-			if (queue.jobs.items.len == 0) {
-				if (queue.active == 0) {
-					queue.mutex.unlock(mutexIo());
-					return;
-				}
-				queue.mutex.unlock(mutexIo());
-				std.Thread.yield() catch {};
-				continue;
-			}
-
-			const job = queue.jobs.pop().?;
-			queue.active += 1;
-			queue.mutex.unlock(mutexIo());
-
-			self.threadDir(job, queue) catch |err| {
-				queue.mutex.lockUncancelable(mutexIo());
-				if (queue.failure == null) queue.failure = err;
-				queue.mutex.unlock(mutexIo());
-			};
-
+	fn workerLoop(self: *Scan, queue: *Queue) void {
+		while (queue.take()) |job| {
+			self.threadDir(job, queue) catch |err| queue.fail(err);
 			self.allocator.free(job.path);
-
-			queue.mutex.lockUncancelable(mutexIo());
-			queue.active -= 1;
-			queue.mutex.unlock(mutexIo());
+			queue.finish();
 		}
 	}
 
@@ -616,7 +512,7 @@ pub const Scan = struct {
 		var buffer: [128 * 1024]u8 = undefined;
 		while (true) {
 			const count = linux.getdents64(fd, &buffer, buffer.len);
-			self.bumpSyscall();
+			self.bump(&.{"syscalls"});
 			if (linux.errno(count) != .SUCCESS) return error.ReadFailed;
 			if (count == 0) break;
 
@@ -630,86 +526,27 @@ pub const Scan = struct {
 				if (std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) continue;
 				if (name.len == 0 or name.len > std.math.maxInt(u16)) continue;
 
-				const child_path = if (std.mem.eql(u8, job.path, "/"))
-					try std.fmt.allocPrint(self.allocator, "/{s}", .{name})
-				else
-					try std.fmt.allocPrint(self.allocator, "{s}/{s}", .{ job.path, name });
+				const child_path = try std.fmt.allocPrint(self.allocator, "{s}/{s}", .{ if (std.mem.eql(u8, job.path, "/")) "" else job.path, name });
 				defer self.allocator.free(child_path);
 
 				if (self.skipPath(child_path)) continue;
 
 				var st: linux.Statx = undefined;
 				const result = linux.statx(fd, @ptrCast(&entry.name), linux.AT.SYMLINK_NOFOLLOW, statMask(), &st);
-				self.bumpSyscall();
+				self.bump(&.{"syscalls"});
 				if (linux.errno(result) != .SUCCESS) return error.StatFailed;
-				if (!self.full_disk and devOf(st) != self.root_dev) continue;
-
-				if (st.nlink > 1 and !std.posix.S.ISDIR(st.mode)) {
-					const key = linkKey(st);
-					self.shared.lockUncancelable(mutexIo());
-					const seen = self.links.contains(key);
-					if (!seen) self.links.put(self.allocator, key, {}) catch {};
-					self.shared.unlock(mutexIo());
-					if (seen) {
-						self.bumpHardlink();
-						continue;
-					}
-				}
-
-				if (std.posix.S.ISDIR(st.mode)) {
-					const index = try self.addNode(job.parent, name, st, .directory, blocksOf(st));
-					self.bumpDir();
-					queue.push(self.allocator, .{ .parent = index, .path = try self.allocator.dupe(u8, child_path) });
-					continue;
-				}
-
-				const size = blocksOf(st);
-				self.bumpFile();
-				if (size < self.fold) {
-					self.addFolded(job.parent, size);
-					self.bumpFolded();
-					continue;
-				}
-
-				const kind: Kind = if (std.posix.S.ISREG(st.mode)) .file else .other;
-				_ = try self.addNode(job.parent, name, st, kind, size);
+				try self.addFound(queue, job.parent, name, child_path, st);
 			}
 		}
 	}
 
-	fn bumpSyscall(self: *Scan) void {
+	fn bump(self: *Scan, comptime fields: []const []const u8) void {
 		self.shared.lockUncancelable(mutexIo());
-		self.stats.syscalls += 1;
-		self.shared.unlock(mutexIo());
+		defer self.shared.unlock(mutexIo());
+		inline for (fields) |field| @field(self.stats, field) += 1;
 	}
 
-	fn bumpDir(self: *Scan) void {
-		self.shared.lockUncancelable(mutexIo());
-		self.stats.directories += 1;
-		self.stats.entries += 1;
-		self.shared.unlock(mutexIo());
-	}
-
-	fn bumpFile(self: *Scan) void {
-		self.shared.lockUncancelable(mutexIo());
-		self.stats.files += 1;
-		self.stats.entries += 1;
-		self.shared.unlock(mutexIo());
-	}
-
-	fn bumpHardlink(self: *Scan) void {
-		self.shared.lockUncancelable(mutexIo());
-		self.stats.hardlinks += 1;
-		self.shared.unlock(mutexIo());
-	}
-
-	fn bumpFolded(self: *Scan) void {
-		self.shared.lockUncancelable(mutexIo());
-		self.stats.folded += 1;
-		self.shared.unlock(mutexIo());
-	}
-
-	fn scanDir(self: *Scan, fd: i32, parent: u32, parent_stat: linux.Statx) !void {
+	fn scanDir(self: *Scan, fd: i32, parent: u32) !void {
 		var buffer: [128 * 1024]u8 = undefined;
 
 		while (true) {
@@ -761,7 +598,7 @@ pub const Scan = struct {
 					self.stats.directories += 1;
 					self.stats.entries += 1;
 
-					try self.scanDir(child_fd, index, st);
+					try self.scanDir(child_fd, index);
 					continue;
 				}
 
@@ -779,8 +616,6 @@ pub const Scan = struct {
 				_ = try self.addNode(parent, name, st, kind, size);
 			}
 		}
-
-		_ = parent_stat;
 	}
 
 	fn addNode(self: *Scan, parent: u32, name: []const u8, st: linux.Statx, kind: Kind, size: u64) !u32 {
@@ -899,6 +734,41 @@ const Queue = struct {
 		};
 	}
 
+	fn take(self: *Queue) ?Job {
+		while (true) {
+			self.mutex.lockUncancelable(mutexIo());
+			if (self.failure != null) {
+				self.mutex.unlock(mutexIo());
+				return null;
+			}
+			if (self.jobs.items.len == 0) {
+				if (self.active == 0) {
+					self.mutex.unlock(mutexIo());
+					return null;
+				}
+				self.mutex.unlock(mutexIo());
+				std.Thread.yield() catch {};
+				continue;
+			}
+			const job = self.jobs.pop().?;
+			self.active += 1;
+			self.mutex.unlock(mutexIo());
+			return job;
+		}
+	}
+
+	fn fail(self: *Queue, err: anytype) void {
+		self.mutex.lockUncancelable(mutexIo());
+		if (self.failure == null) self.failure = err;
+		self.mutex.unlock(mutexIo());
+	}
+
+	fn finish(self: *Queue) void {
+		self.mutex.lockUncancelable(mutexIo());
+		self.active -= 1;
+		self.mutex.unlock(mutexIo());
+	}
+
 	fn freePending(self: *Queue, allocator: Allocator) void {
 		for (self.jobs.items) |job| allocator.free(job.path);
 		self.jobs.deinit(allocator);
@@ -939,26 +809,23 @@ fn writeTestFile(io: Io, allocator: Allocator, base: []const u8, relative: []con
 	file.close(io);
 }
 
-fn usedOf(allocator: Allocator, path: []const u8) u64 {
-	var st: linux.Statx = undefined;
-	const z = allocator.allocSentinel(u8, path.len, 0) catch return 0;
-	@memcpy(z, path);
+fn statPath(allocator: Allocator, path: []const u8) ?linux.Statx {
+	const z = allocator.allocSentinel(u8, path.len, 0) catch return null;
 	defer allocator.free(z);
-
+	@memcpy(z, path);
+	var st: linux.Statx = undefined;
 	const result = linux.statx(linux.AT.FDCWD, z.ptr, linux.AT.SYMLINK_NOFOLLOW, statMask(), &st);
-	if (linux.errno(result) != .SUCCESS) return 0;
+	if (linux.errno(result) != .SUCCESS) return null;
+	return st;
+}
+
+fn usedOf(allocator: Allocator, path: []const u8) u64 {
+	const st = statPath(allocator, path) orelse return 0;
 	return blocksOf(st);
 }
 
 fn expectedUsed(io: Io, allocator: Allocator, path: []const u8, skip: []const u8) u64 {
-	var st: linux.Statx = undefined;
-	const z = allocator.allocSentinel(u8, path.len, 0) catch return 0;
-	@memcpy(z, path);
-	defer allocator.free(z);
-
-	const result = linux.statx(linux.AT.FDCWD, z.ptr, linux.AT.SYMLINK_NOFOLLOW, statMask(), &st);
-	if (linux.errno(result) != .SUCCESS) return 0;
-
+	const st = statPath(allocator, path) orelse return 0;
 	var total = blocksOf(st);
 	if (!std.posix.S.ISDIR(st.mode)) return total;
 

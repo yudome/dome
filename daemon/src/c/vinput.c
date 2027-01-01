@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 
 #include "vinput.h"
+#include "wl.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -39,11 +40,7 @@ struct state {
 	int held_count;
 };
 
-static uint32_t now_ms(void) {
-	struct timespec ts;
-	clock_gettime(CLOCK_MONOTONIC, &ts);
-	return (uint32_t)(ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
-}
+static uint32_t now_ms(void) { return (uint32_t)wl_now_ms(); }
 
 static void nap(int ms) {
 	struct timespec ts = { ms / 1000, (long)(ms % 1000) * 1000000L };

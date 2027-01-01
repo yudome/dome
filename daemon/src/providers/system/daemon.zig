@@ -71,9 +71,8 @@ pub const Daemon = struct {
 	}
 
 	fn sample(self: *Daemon) void {
-		const pid: i32 = @intCast(std.os.linux.getpid());
 		const now = fmt.nowMs(self.io);
-		const threads = readThreads(self.io, self.allocator, pid);
+		const threads = readThreads(self.io, self.allocator);
 
 		self.mutex.lockUncancelable(self.io);
 		self.last_threads = threads;
@@ -91,8 +90,6 @@ pub const Daemon = struct {
 		self.mutex.lockUncancelable(self.io);
 		defer self.mutex.unlock(self.io);
 
-		_ = self.scratch.reset(.retain_capacity);
-
 		const out = Out{
 			.pid = @intCast(std.os.linux.getpid()),
 			.bootMs = self.started,
@@ -105,11 +102,8 @@ pub const Daemon = struct {
 	}
 };
 
-fn readThreads(io: Io, allocator: Allocator, pid: i32) i64 {
-	const path = std.fmt.allocPrint(allocator, "/proc/{d}/status", .{pid}) catch return 0;
-	defer allocator.free(path);
-
-	const body = proc.readFile(io, allocator, path) catch return 0;
+fn readThreads(io: Io, allocator: Allocator) i64 {
+	const body = proc.readFile(io, allocator, "/proc/self/status") catch return 0;
 	defer allocator.free(body);
 
 	var lines = std.mem.splitScalar(u8, body, '\n');

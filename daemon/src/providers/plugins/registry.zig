@@ -29,7 +29,6 @@ pub fn gitHead(io: Io, allocator: Allocator, arena: Allocator, dir: []const u8) 
 
 pub fn recordCommit(io: Io, allocator: Allocator, arena: Allocator, path: []const u8, commit: []const u8) !void {
 	if (commit.len == 0) return;
-	std.Io.Dir.cwd().createDirPath(io, std.fs.path.dirname(path) orelse ".") catch {};
 	try proc.writeFileAtomic(io, allocator, path, try std.fmt.allocPrint(arena, "{s}\n", .{commit}));
 }
 

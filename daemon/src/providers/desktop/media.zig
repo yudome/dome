@@ -183,12 +183,10 @@ pub const Media = struct {
 		}) catch return;
 
 		self.mutex.lockUncancelable(self.io);
-		const same = std.mem.eql(u8, self.signature, signature);
-		self.mutex.unlock(self.io);
-
-		if (same) return;
-
-		self.mutex.lockUncancelable(self.io);
+		if (std.mem.eql(u8, self.signature, signature)) {
+			self.mutex.unlock(self.io);
+			return;
+		}
 		setStr(self.allocator, &self.signature, signature) catch {};
 		setStr(self.allocator, &self.name, snapshot.name) catch {};
 		setStr(self.allocator, &self.title, snapshot.title) catch {};
