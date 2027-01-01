@@ -1,4 +1,4 @@
-{ pkgs, lib, launcher, ... }:
+{ pkgs, launcher, ... }:
 pkgs.mkShell {
   name = "dome";
   packages = [

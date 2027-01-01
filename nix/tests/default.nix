@@ -32,13 +32,12 @@ let
       cp -r ${../../settings} $out/share/dome/settings
     '';
   };
-  gaming = system' [
-    editions.dome
+  systemWith = edition: extra: system' [
+    edition
     bare
-    {
-      dome.features.gaming.enable = true;
-    }
+    extra
   ];
+  gaming = systemWith editions.dome { dome.features.gaming.enable = true; };
   refuses =
     name: machine:
     let
@@ -49,19 +48,17 @@ let
     else if accepted machine then throw "${name} was accepted" else pkgs.writeText "refuses-${name}" "refused";
   withManifest =
     manifest:
-    system' [
-      editions.agent
-      bare
-      {
-        dome.malta.manifest = builtins.toFile "malta.json" (builtins.toJSON manifest);
-      }
-    ];
+    systemWith editions.agent {
+      dome.malta.manifest = builtins.toFile "malta.json" (builtins.toJSON manifest);
+    };
   plain = {
     version = 1;
     packages = [ ];
     flatpaks = [ ];
     features = { };
   };
+  withPlain = extra: withManifest (plain // extra);
+  agentWithAccount = extra: systemWith editions.agent ({ dome.agent.accounts = [ "helper" ]; } // extra);
   rich = plain // {
     features = {
       desktop = true;
@@ -102,61 +99,43 @@ lib.mapAttrs' (n: v: lib.nameValuePair "eval-${n}-guest" (evaluates "${n}-guest"
 // {
   eval-pc = evaluates "pc" pc;
   eval-gaming = evaluates "gaming" gaming;
-  eval-manifest = evaluates "manifest" (withManifest (plain // { packages = [ "hello" ]; }));
+  eval-manifest = evaluates "manifest" (withPlain { packages = [ "hello" ]; });
   eval-rich = evaluates "rich" (withManifest rich);
-  eval-maintenance = evaluates "maintenance" (system' [
-    editions.agent
-    bare
-    {
-      dome.maintenance.preset = "development";
-      dome.maintenance.installTools = false;
-      nix.settings.min-free = 1024 * 1024 * 1024;
-      nix.settings.max-free = 8 * 1024 * 1024 * 1024;
-    }
-  ]);
-  eval-no-malta = evaluates "no-malta" (system' [
-    editions.dome
-    bare
-    { dome.malta.enable = false; }
-  ]);
-  refuse-manifest-version = refuses "a newer manifest" (withManifest (plain // { version = 2; }));
+  eval-maintenance = evaluates "maintenance" (systemWith editions.agent {
+    dome.maintenance.preset = "development";
+    dome.maintenance.installTools = false;
+    nix.settings.min-free = 1024 * 1024 * 1024;
+    nix.settings.max-free = 8 * 1024 * 1024 * 1024;
+  });
+  eval-no-malta = evaluates "no-malta" (systemWith editions.dome { dome.malta.enable = false; });
+  refuse-manifest-version = refuses "a newer manifest" (withPlain { version = 2; });
   refuse-manifest-code = refuses "code in a package name" (
-    withManifest (plain // { packages = [ "hello; rm" ]; })
+    withPlain { packages = [ "hello; rm" ]; }
   );
   refuse-manifest-unknown = refuses "a missing package" (
-    withManifest (plain // { packages = [ "no-such-package-here" ]; })
+    withPlain { packages = [ "no-such-package-here" ]; }
   );
   refuse-manifest-feature = refuses "an unknown feature" (
-    withManifest (plain // { features.nonsense = true; })
+    withPlain { features.nonsense = true; }
   );
   refuse-manifest-value = refuses "a feature that is not true or false" (
-    withManifest (plain // { features."features.containers" = "yes"; })
+    withPlain { features."features.containers" = "yes"; }
   );
   refuse-feature-without-desktop = refuses "gaming without a desktop" (
-    withManifest (plain // { features."features.gaming" = true; })
+    withPlain { features."features.gaming" = true; }
   );
   refuse-steam-without-gaming = refuses "steam without gaming" (
-    withManifest (plain // { features."features.gaming.steam" = true; })
+    withPlain { features."features.gaming.steam" = true; }
   );
   refuse-flatpak-without-feature = refuses "a Flathub app without the Flatpak feature" (
-    withManifest (plain // { flatpaks = [ "org.gimp.GIMP" ]; })
+    withPlain { flatpaks = [ "org.gimp.GIMP" ]; }
   );
-  refuse-agent-admin = refuses "an agent account that is an administrator" (system' [
-    editions.agent
-    bare
-    {
-      dome.agent.accounts = [ "helper" ];
-      users.users.helper.extraGroups = [ "wheel" ];
-    }
-  ]);
-  refuse-agent-trusted = refuses "an agent account that Nix trusts" (system' [
-    editions.agent
-    bare
-    {
-      dome.agent.accounts = [ "helper" ];
-      nix.settings.trusted-users = [ "helper" ];
-    }
-  ]);
+  refuse-agent-admin = refuses "an agent account that is an administrator" (
+    agentWithAccount { users.users.helper.extraGroups = [ "wheel" ]; }
+  );
+  refuse-agent-trusted = refuses "an agent account that Nix trusts" (
+    agentWithAccount { nix.settings.trusted-users = [ "helper" ]; }
+  );
 
   editions =
     let
@@ -180,8 +159,8 @@ lib.mapAttrs' (n: v: lib.nameValuePair "eval-${n}-guest" (evaluates "${n}-guest"
         both-share-one-kernel = installed.agent.config.boot.kernelPackages.kernel == installed.dome.config.boot.kernelPackages.kernel;
         every-feature-is-in-the-catalog =
           lib.subtractLists (lib.attrNames installed.dome.config.dome.catalog) (switches installed.dome) == [ ];
-        a-manifest-turns-a-feature-on = (withManifest (plain // { features."features.containers" = true; })).config.virtualisation.podman.enable;
-        a-manifest-beats-the-edition = !(withManifest (plain // { features.development = false; })).config.programs.direnv.enable;
+        a-manifest-turns-a-feature-on = (withPlain { features."features.containers" = true; }).config.virtualisation.podman.enable;
+        a-manifest-beats-the-edition = !(withPlain { features.development = false; }).config.programs.direnv.enable;
         off-leaves-nothing-behind = !(withManifest plain).config.virtualisation.podman.enable;
         off-removes-flatpak-service = !(withManifest plain).config.services.flatpak.enable;
         gaming-off-removes-steam =
@@ -195,7 +174,7 @@ lib.mapAttrs' (n: v: lib.nameValuePair "eval-${n}-guest" (evaluates "${n}-guest"
         a-stock-kernel-stays-bootable = installed.dome.config.specialisation ? stock-kernel;
         maintenance-has-one-gc = !installed.dome.config.nix.gc.automatic;
         maintenance-balanced-default = installed.dome.config.dome.maintenance.keepGenerations == 5 && installed.dome.config.dome.maintenance.keepDays == 14;
-        maintenance-turns-off = !(withManifest (plain // { features.maintenance = false; })).config.programs.nh.clean.enable;
+        maintenance-turns-off = !(withPlain { features.maintenance = false; }).config.programs.nh.clean.enable;
         every-edition-has-maintenance = lib.all (e: e.config.systemd.services ? nh-clean) (lib.attrValues installed);
       };
       broken = lib.attrNames (lib.filterAttrs (_: ok: !ok) facts);

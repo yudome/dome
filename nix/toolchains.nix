@@ -165,5 +165,5 @@ let
 in
 {
   inherit buck2 nativelink zig rust;
-  prelude = import ./prelude.nix { inherit pkgs lib; };
+  prelude = import ./prelude.nix { inherit pkgs; };
 }

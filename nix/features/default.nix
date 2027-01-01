@@ -92,18 +92,22 @@ let
     };
   };
   enabledHarnesses = lib.filterAttrs (name: _: cfg.harnesses.${name}.enable) harnesses;
+  features = {
+    flatpak = { title = "Flatpak"; description = "Apps from Flathub, next to the ones from nixpkgs."; requires = [ "desktop" ]; };
+    advancedTooling = { title = "Advanced tools"; description = "Extra terminal tools: lazygit, btop, strace, a second terminal."; };
+    containers = { title = "Containers"; description = "Rootless Podman, also answering to the docker command."; };
+    compatibility = { title = "Foreign programs"; description = "Run programs built for other distributions, and AppImages."; };
+    speech = { title = "Speech recognition"; description = "Lupa speech with Vulkan and, on NVIDIA, CUDA text recognition."; };
+    localAI = { title = "Local models"; description = "Ollama for local models, on this machine only."; };
+    remoteAccess = { title = "Remote access"; description = "Reach this machine over Tailscale and SSH keys."; };
+  };
 in
 {
   imports = [ ./gaming.nix ];
 
-  options.dome.features = {
-    flatpak.enable = switch "Apps from Flathub, next to the ones from nixpkgs.";
-    advancedTooling.enable = switch "Extra terminal tools: lazygit, btop, strace, a second terminal.";
-    containers.enable = switch "Rootless Podman, also answering to the docker command.";
-    compatibility.enable = switch "Run programs built for other distributions, and AppImages.";
-    speech.enable = switch "Lupa speech with Vulkan and, on NVIDIA, CUDA text recognition.";
-    localAI.enable = switch "Ollama for local models, on this machine only.";
-    remoteAccess.enable = switch "Reach this machine over Tailscale and SSH keys.";
+  options.dome.features = lib.mapAttrs (_: feature: {
+    enable = switch feature.description;
+  }) features // {
     harnesses = lib.mapAttrs (_: tool: {
       enable = switch "${tool.title}, a coding agent for the terminal.";
     }) harnesses;
@@ -111,19 +115,12 @@ in
 
   config = lib.mkMerge [
     {
-      dome.catalog = {
-        "features.flatpak" = {
-          title = "Flatpak";
-          requires = [ "desktop" ];
-        };
-        "features.advancedTooling".title = "Advanced tools";
-        "features.containers".title = "Containers";
-        "features.compatibility".title = "Foreign programs";
-        "features.speech".title = "Speech recognition";
-        "features.localAI".title = "Local models";
-        "features.remoteAccess".title = "Remote access";
-      }
-      // lib.mapAttrs' (name: tool: lib.nameValuePair "features.harnesses.${name}" { inherit (tool) title; }) harnesses;
+      dome.catalog =
+        lib.mapAttrs' (name: feature: lib.nameValuePair "features.${name}" {
+          inherit (feature) title;
+          requires = feature.requires or [ ];
+        }) features
+        // lib.mapAttrs' (name: tool: lib.nameValuePair "features.harnesses.${name}" { inherit (tool) title; }) harnesses;
 
       environment.systemPackages = lib.mapAttrsToList (_: tool: tool.package) enabledHarnesses;
       dome.unfree = lib.concatMap (tool: tool.unfree or [ ]) (lib.attrValues enabledHarnesses);
