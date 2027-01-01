@@ -47,7 +47,7 @@ impl<S: 'static> Stage<S> {
     }
     pub fn shell(shell: Shell<S>, room: Room, scale: f32) -> Self {
         let size = room.size;
-        let (held, post) = sim::build(shell, room, scale, false);
+        let (held, post) = sim::build(shell, room, scale);
         Self::with(held, Some(post), size, scale)
     }
     fn with(held: Held<S>, post: Option<Arc<Post<S>>>, size: (f32, f32), scale: f32) -> Self {

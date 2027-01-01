@@ -24,7 +24,7 @@ The kit knows nothing of the daemon or of dome.
 
 ## Tokens
 
-The daemon publishes the settings live; a change retints the running shell. A setting that is missing takes its built-in value from `src/fake.json`. The lock and greeter read the copy the daemon keeps in `$XDG_CACHE_HOME/yudae`.
+The daemon publishes the settings live; a change retints the running shell. A setting that is missing takes its built-in default value. The lock and greeter read the copy the daemon keeps in `$XDG_CACHE_HOME/yudae`.
 
 ### Color
 
@@ -82,7 +82,7 @@ While another computer is connected, `sign.rs` names it at the top of every moni
 
 ## Gallery
 
-`cargo run -p examples --bin gallery -- sim` in `desktop/` shows every part in every state. Use it as the reference when adding a part.
+`cargo run -p examples --bin gallery` in `desktop/` shows every part in every state. Use it as the reference when adding a part.
 
 ## Adding a part
 

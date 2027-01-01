@@ -4,22 +4,21 @@ mod hyprland;
 use kit::{Picture, Room, Shell, Stage};
 use std::{path::{Path, PathBuf}, time::Duration};
 
-const USE: &str = "use: [desktop | sim | shot FILE | call NAME | measure | level | blame] [--size WIDTHxHEIGHT] [--scale N] [--wallpaper FILE] [--open NAME] [--empty]";
+const USE: &str = "use: [desktop | shot FILE | call NAME | measure | level | blame] [--size WIDTHxHEIGHT] [--scale N] [--wallpaper FILE] [--open NAME] [--empty]";
 
 #[derive(Debug, PartialEq)]
-enum Way { Desktop, Sim, Measure, Level, Blame, Shot(PathBuf), Call(String) }
+enum Way { Desktop, Measure, Level, Blame, Shot(PathBuf), Call(String) }
 
 #[derive(Debug, PartialEq)]
 struct Asked { way: Way, size: (f32, f32), scale: f32, wallpaper: Option<PathBuf>, open: Option<String>, empty: bool }
 
 fn read(mut words: impl Iterator<Item = String>) -> Result<Asked, String> {
-    let mut asked = Asked { way: if cfg!(target_os = "linux") { Way::Desktop } else { Way::Sim }, size: (1280.0, 800.0), scale: 1.0, wallpaper: None, open: None, empty: false };
+    let mut asked = Asked { way: Way::Desktop, size: (1280.0, 800.0), scale: 1.0, wallpaper: None, open: None, empty: false };
     while let Some(word) = words.next() {
         let mut next = || words.next().ok_or_else(|| format!("{word} needs a value\n{USE}"));
         let number = |v: &str| v.parse::<f32>().ok().filter(|n| n.is_finite() && *n > 0.0).ok_or_else(|| format!("{v} is not a size\n{USE}"));
         match word.as_str() {
             "desktop" => asked.way = Way::Desktop,
-            "sim" => asked.way = Way::Sim,
             "blame" => asked.way = Way::Blame,
             "measure" => asked.way = Way::Measure,
             "level" => asked.way = Way::Level,
@@ -106,7 +105,6 @@ fn go<S: 'static>(shell: Shell<S>, words: impl Iterator<Item = String>) -> Resul
             }), hyprland::focused_screen, cfg!(debug_assertions))
         }
         Way::Call(_) => {}
-        Way::Sim => kit::simulate(shell, room(&asked)?),
         Way::Measure => measure(shell, &asked)?,
         Way::Level => level(shell, &asked)?,
         Way::Blame => blame(shell, &asked)?,
@@ -139,7 +137,6 @@ mod tests {
     fn reads_what_was_asked() {
         let a = said("shot out.png --size 1920x1200 --scale 1.25 --open panel --empty").unwrap();
         assert_eq!(a, Asked { way: Way::Shot("out.png".into()), size: (1920.0, 1200.0), scale: 1.25, wallpaper: None, open: Some("panel".into()), empty: true });
-        assert_eq!(said("sim").unwrap().way, Way::Sim);
         assert_eq!(said("call panel").unwrap().way, Way::Call("panel".into()));
         for wrong in ["shot", "call", "--size 10", "--size 0x10", "--scale x", "fly"] { assert!(said(wrong).unwrap_err().contains("use:"), "{wrong}") }
     }

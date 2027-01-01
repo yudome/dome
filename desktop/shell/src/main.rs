@@ -5,6 +5,7 @@ mod clips;
 mod clock;
 mod corner;
 mod data;
+mod defaults;
 mod github;
 mod greetd;
 mod launcher;
@@ -51,7 +52,6 @@ const PHOTO_PIXELS: u32 = 192;
 impl Dome {
     fn new(remote: Remote<Dome>) -> Self {
         let from = Source::pick(Source::<Data>::runtime_socket("yudaemond.sock"), data::fake);
-        let from = if source::pretends() { from.fill(data::session, data::SESSION) } else { from };
         remote.change(lock::start);
         let link = run::follow(remote.clone(), from, |s: &mut Dome| &mut s.live, Dome::changed);
         Self::with(remote, link)
@@ -196,9 +196,7 @@ mod tests {
     fn a_right_click_on_a_tray_icon_opens_its_menu() {
         let mut stage = stage(shell());
         stage.act(|s, act| {
-            data::SESSION.iter().for_each(|part| source::Parts::copy(&mut s.live.data, part, &data::session_data()));
-            s.live.data.settings = data::sample().settings;
-            s.live.data.bar = data::sample().bar;
+            s.live.data = data::session_data();
             act.dress(&look::theme(&s.live.data)).expect("the theme is whole");
         });
         assert!(stage.middle("tray chat").is_none());
@@ -213,12 +211,13 @@ mod tests {
 
     #[test]
     fn a_missing_setting_leaves_the_theme_whole() {
-        let all = data::whole();
-        let names: Vec<String> = all["settings"].as_object().unwrap().keys().cloned().collect();
+        let all = source::serde_json::to_value(data::sample().settings).unwrap();
+        let names: Vec<String> = all.as_object().unwrap().keys().cloned().collect();
         let (tell, told) = std::sync::mpsc::channel();
         stage(shell()).act(move |_, act| for name in names {
             let mut less = all.clone();
-            less["settings"].as_object_mut().unwrap().remove(&name);
+            less.as_object_mut().unwrap().remove(&name);
+            let less = source::json!({ "settings": less });
             if let Err(why) = act.dress(&look::theme(&data::read(&less))) { tell.send(format!("{name}: {why}")).unwrap() }
         });
         let broken: Vec<String> = told.into_iter().collect();

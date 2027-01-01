@@ -9,7 +9,6 @@
         "daemon": "//daemon:yudaemond",
         "daemon-c": "//daemon:daemon_c",
         "daemon-headless": "//daemon:yudaemond-headless",
-        "daemon-sim": "//daemon:yudaemond-sim",
         "daemon-tests": "//daemon:daemon-tests",
         "dome-app": "//apps/dome:bundle" if host_info().os.is_macos else "//apps/dome:dome-app",
         "dome": "//desktop/shell:shell",

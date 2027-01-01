@@ -10,7 +10,7 @@ usage: nix run . -- COMMAND
   test [NAME...]     every test when no name is given
       --release  --changed  --affected  --since REV  --jobs N  --low-memory
       --priority low|high  --standalone
-  run NAME [ARGS]    sim dome    lint    bench    doctor
+  run NAME [ARGS]    lint    bench    doctor
   install [PIECE]    macOS only (dome-app, lupa, oculus)
   release [--minor|--major|--version X.Y.Z] [--name TEXT] [--notes TEXT] [--draft]
   notes VERSION [--auto]
@@ -352,10 +352,6 @@ main() {
 			profile_report
 			;;
 		lint | bench | doctor | install) script "$@" ;;
-		sim)
-			[ "${2:-}" = dome ] || die 'usage: nix run .#sim -- dome [ARGS]'
-			script sim "${@:3}"
-			;;
 		clean)
 			case "${*:2}" in '' | --workspace) ;; *) die 'usage: nix run .#clean -- [--workspace]; the shared cache is nix run .#cache -- clean' ;; esac
 			cd "$ROOT"

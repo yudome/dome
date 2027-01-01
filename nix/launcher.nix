@@ -266,7 +266,6 @@ let
     build = [ "build" ];
     test = [ "test" ];
     run = [ "run" ];
-    sim = [ "sim" ];
     lint = [ "lint" ];
     bench = [ "bench" ];
     doctor = [ "doctor" ];

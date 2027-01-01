@@ -48,7 +48,7 @@ Read the matching skill in `.agents/skills/` first. It lists the rules and the d
 
 Lupa is the Rust workspace in `daemon/agent/` (`agentd`), reached only through `daemon/src/providers/lupa/` and drawn by `desktop/shell/src/lupa.rs`. Read `daemon/agent/README.md` before touching it.
 
-`PLANS.md` is the source of truth for the order of work. `nix run .` is the single entry point: build, install, test, lint, bench, doctor, and `nix run .#run --` for plugin and vm; `nix run .#sim -- dome` runs the simulator.
+`PLANS.md` is the source of truth for the order of work. `nix run .` is the single entry point: build, install, test, lint, bench, doctor, and `nix run .#run --` for plugin and vm.
 
 # Done means verified
 

@@ -7,7 +7,7 @@ Build a bar, popups, a launcher, a dock, a background or a lock screen for Hyprl
 - Colors, sizes and fonts live in a theme file. A wrong name does not build.
 - Your data comes from any program that can write lines of JSON to a socket.
 
-You need a current stable Rust, and Hyprland to use a shell for real. The simulator also runs without it.
+You need a current stable Rust and Hyprland to use a shell for real.
 
 ## Start
 
@@ -30,12 +30,11 @@ source = { git = "https://github.com/yudome/dome" }
 Then run it:
 
 ```sh
-cargo run -- sim
 cargo run
 cargo test
 ```
 
-`sim` opens a window with a wallpaper, some windows and made-up data. Plain `cargo run` starts it on Hyprland.
+`cargo run` starts it on Hyprland.
 
 | Crate | What it gives you |
 |---|---|
@@ -494,7 +493,6 @@ One JSON object per line, both ways. `$XDG_RUNTIME_DIR/mine.sock` is what `runti
 | Words | Does |
 |---|---|
 | none, or `desktop` | the real thing, on Hyprland |
-| `sim` | a window with a pretend desktop |
 | `shot FILE` | saves a picture |
 | `measure` | draws while idle, time per frame, memory |
 
@@ -547,7 +545,7 @@ To use a shell every day, build it with `cargo build --profile ship --bin my-she
 
 ## Examples
 
-Run one from this folder with `cargo run -p examples --bin NAME -- sim`.
+Run one from this folder with `cargo run -p examples --bin NAME`.
 
 | Name | Shows |
 |---|---|

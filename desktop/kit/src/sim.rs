@@ -1,7 +1,7 @@
-use crate::{Bar, Box, Color, Frame, Image, Layer, LockNews, Node, Part, Picture, Remote, Screen, Seat, Shader, Shell, Text, Ui, act::{Ask, Change, Held, Hub, Shared, Spot, typed}, color, effect, place::{self, Mark, Rect}, press::mark, reload, size, space, surface::{Away, Body, FRAME, Set, Spare, flaps, spare}, text, theme, tip};
-use rune::{AppHandle, AppSpec, El, Tx};
+use crate::{Bar, Box, Color, Frame, Image, Layer, LockNews, Node, Part, Picture, Remote, Screen, Seat, Shader, Shell, Text, Ui, act::{Ask, Change, Held, Hub, Shared, Spot}, color, effect, place::{self, Mark, Rect}, press::mark, size, space, surface::{Away, Body, FRAME, Set, Spare, flaps, spare}, text, theme, tip};
+use rune::{El, Tx};
 use crate::part::el;
-use std::{cell::{Cell, RefCell}, rc::Rc, sync::{Arc, Mutex, OnceLock}, time::Duration};
+use std::{cell::{Cell, RefCell}, rc::Rc, sync::{Arc, Mutex}, time::Duration};
 
 pub struct Room { pub(crate) size: (f32, f32), pub(crate) wallpaper: Option<Picture>, pub(crate) windows: bool }
 
@@ -17,7 +17,7 @@ struct Shown { name: &'static str, open: bool, gone_at: Option<f64> }
 
 pub(crate) struct Sim<S: 'static> { set: Set<S>, room: Room, shown: RefCell<Vec<Shown>>, locked: Cell<bool>, turned: RefCell<Vec<(&'static str, bool)>> }
 
-pub(crate) struct Post<S: 'static> { waiting: Mutex<Vec<Change<S>>>, poke: OnceLock<AppHandle<Held<S>>> }
+pub(crate) struct Post<S: 'static> { waiting: Mutex<Vec<Change<S>>> }
 
 impl<S: 'static> Post<S> {
     pub(crate) fn drain(&self, h: &mut Held<S>, tx: &mut Tx) -> bool {
@@ -27,42 +27,24 @@ impl<S: 'static> Post<S> {
         any
     }
     pub(crate) fn any(&self) -> bool { !self.waiting.lock().unwrap().is_empty() }
-    fn poke(self: &Arc<Self>) {
-        let post = self.clone();
-        if let Some(app) = self.poke.get() { app.update_if(move |h, tx| post.drain(h, tx)) }
-    }
 }
 
-const NAME: &str = "simulator";
+const NAME: &str = "stage";
 
 fn scope(name: &str) -> String { format!("surface-{name}") }
 
-pub(crate) fn build<S: 'static>(shell: Shell<S>, room: Room, scale: f32, live: bool) -> (Held<S>, Arc<Post<S>>) {
+pub(crate) fn build<S: 'static>(shell: Shell<S>, room: Room, scale: f32) -> (Held<S>, Arc<Post<S>>) {
     if let Some(own) = shell.theme && let Err(e) = theme::set(own) { eprintln!("{e}") }
-    let post = Arc::new(Post { waiting: Mutex::default(), poke: OnceLock::new() });
+    let post = Arc::new(Post { waiting: Mutex::default() });
     let far = post.clone();
-    let remote = Remote(Arc::new(move |f| { far.waiting.lock().unwrap().push(f); far.poke() }));
-    if live { reload::watch(remote.clone(), shell.theme) }
+    let remote = Remote(Arc::new(move |f| far.waiting.lock().unwrap().push(f)));
     let state = (shell.init)(remote.clone());
-    if live && let Some(f) = shell.ready { f(remote) }
     let screen = Screen { name: NAME.into(), x: 0.0, y: 0.0, width: room.size.0, height: room.size.1, scale };
     let shown = shell.set.overlays.iter().filter(|o| o.from_start).map(|o| Shown { name: o.name, open: false, gone_at: None }).collect();
     let sim = Rc::new(Sim { set: shell.set, room, shown: RefCell::new(shown), locked: Cell::new(false), turned: RefCell::default() });
     let view = sim.clone();
     let held = Held::new(Shared::new(state), Rc::new(move |s, ui| view.draw(s, ui)), Spot { name: NAME, screen }, Some(sim), Body::Plain, true);
     (held, post)
-}
-
-pub fn simulate<S: 'static>(shell: Shell<S>, room: Room) {
-    let (title, size) = (shell.name, room.size);
-    let (held, post) = build(shell, room, 1.0, true);
-    let mut spec = AppSpec::without_init(title, size, Held::draw);
-    spec.poll = Some(|h: &mut Held<S>, clock, tx| h.sweep(clock, tx));
-    spec.on_key = Some(typed);
-    let app = spec.with_state(held).on_modifiers(|h: &mut Held<S>, m, tx| h.held(m, tx));
-    let _ = post.poke.set(app.handle());
-    post.poke();
-    app.run()
 }
 
 impl<S: 'static> Sim<S> {

@@ -117,21 +117,15 @@ zig_version(
     version = read_config("dome", "version", "dev"),
 )
 
-[
-    zig_binary(
-        name = name,
-        srcs = _ZIG,
-        modules = [":version"],
-        deps = [":daemon_c"],
-        flags = flags,
-        linker_flags = _LINK,
-        main = main,
-    )
-    for name, main, flags in [
-        ("yudaemond", "src/main.zig", _MODE),
-        ("yudaemond-sim", "src/main.zig", ["-fno-llvm"]),
-    ]
-]
+zig_binary(
+    name = "yudaemond",
+    srcs = _ZIG,
+    modules = [":version"],
+    deps = [":daemon_c"],
+    flags = _MODE,
+    linker_flags = _LINK,
+    main = "src/main.zig",
+)
 
 zig_binary(
     name = "yudaemond-headless",

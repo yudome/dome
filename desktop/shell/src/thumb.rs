@@ -94,7 +94,7 @@ mod tests {
     }
 
     fn data(path: Option<&str>) -> crate::data::Screenshot {
-        crate::data::Screenshot { latest: path.map(|p| Shot { path: p.into(), width: 1600.0, height: 800.0, monitor: "sim".into() }), after: "thumbnail".into(), thumb: Corners { ms: 60_000, corner: "bottomRight".into(), size: 220.0 } }
+        crate::data::Screenshot { latest: path.map(|p| Shot { path: p.into(), width: 1600.0, height: 800.0, monitor: "DP-1".into() }), after: "thumbnail".into(), thumb: Corners { ms: 60_000, corner: "bottomRight".into(), size: 220.0 } }
     }
 
     #[test]

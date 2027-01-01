@@ -100,6 +100,6 @@ A VM's disk is an overlay on the store path, held by a garbage collector root in
 
 Agents install extra packages in their own VM with `yudae vm exec <vm> 'mt temp install dev <pkg...>'` and run them with `yudae vm exec <vm> 'mt temp run dev <cmd...>'`; packages live in the temporary environment, not the host or guest system, and need no root password. A package every agent needs goes into the guest modules in `nix/modules/` and is rebuilt with `vm/images build`; the guest image includes `mt`, `podman`, `crun`, `shadow`, `fuse-overlayfs` and the user's `subuid`/`subgid` range.
 
-For a shell change, `nix run .#sim -- dome` opens it in a window and `nix run .#sim -- dome shot FILE --open NAME` draws one surface to a picture. `nix run .#test -- //desktop/...` runs every test and `nix run .#lint` the gate. Then look at it in your own VM.
+For a shell change, `nix run .#test -- //desktop/...` runs every test and `nix run .#lint` the gate. Then look at it in your own VM.
 
 `vm view <name>` marks the VM human-controlled, so agent input fails with "human has control", and sets the guest to 2560x1440 at scale 1.6667. `vm release <name>` returns the guest to 1536x864 at scale 1 for agents. There is no host viewer app: inspect a guest with `vm screenshot`, `vm record` or `ui_tree`.

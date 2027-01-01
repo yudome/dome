@@ -68,7 +68,7 @@ dotfiles/
 
 | task | does |
 | --- | --- |
-| `nix run .#build -- dome` / `daemon` / `lupa` / `malta` / `oculus` | build one piece; root aliases also cover `daemon-c`, `daemon-headless`, `daemon-sim`, `build-index`, `theme-cover`; `nix run .#test` takes `daemon-tests`, `malta-tests`, `oculus-tests` and `//tools:` with `oculus_ui_test`, `plugin_check`, `hypr_check`, `icons_test`, `desktop_gate_test` |
+| `nix run .#build -- dome` / `daemon` / `lupa` / `malta` / `oculus` | build one piece; root aliases also cover `daemon-c`, `daemon-headless`, `build-index`, `theme-cover`; `nix run .#test` takes `daemon-tests`, `malta-tests`, `oculus-tests` and `//tools:` with `oculus_ui_test`, `plugin_check`, `hypr_check`, `icons_test`, `desktop_gate_test` |
 | `nix run .#install -- [PIECE]` | on macOS, install Dome.app and Lupa by default, or select `dome-app`, `lupa` or `oculus` |
 | `nix run .#run -- plugin` | rebuild every `plugins/*/Makefile` into `~/.local/state/yudae/build/<id>`; hypr plugins keep `make` |
 | `nix run .#run -- icons` | export `assets/icons/*.svg`, dark and light, as svg, png, pdf, ico and icns into `build/icons` (dome also writes root `icon.png` and `favicon.png`); `nix run .#run -- icons -- malta --format png --size 64 512 --tone dark --out DIR` picks. All but svg need `rsvg-convert` |
@@ -76,7 +76,6 @@ dotfiles/
 | `nix run .#run -- desktop-gate` | the static rules plus the measured frame, idle and RAM budgets of `desktop/examples`, `dome-shell` and the starter when `DESKTOP_DRAWN` is not `0` |
 | `nix run .#test` | every test: daemon parsers/protocol, plugin conformance, desktop, agent, app and the standalone apps |
 | `nix run .#test -- //tools:hypr_check` | load every module `config/hypr/hyprland.lua` requires under a stub `hl`, then check the workspace versions |
-| `nix run .#sim -- dome` | quick builds of the shell and the daemon, then the shell in a window fed by a private daemon (Linux only: elsewhere `DOME_SIM_HOST=USER@HOST` names the machine that runs it over ssh, without one the data is made up). The daemon sees a throwaway copy of `$HOME` and none of the session's sockets. `nix run .#sim -- dome shot FILE` saves a picture |
 | `nix run .#build -- --release dome-app` | the Dome app: `target/bin/apps/dome/Dome.app` on a Mac, `target/bin/apps/dome/dome-app` on Linux. `nix run .#test -- //apps/dome:test` tests it |
 | `nix run .#bench` | headless daemon cold build, size, start, idle RSS and spawns, then `yudaemond bench` against `bench/baseline.json` |
 | `nix run .#run -- dead-code` | list Zig declarations in `daemon/src` that nothing references; `nix run .#run -- dead-code -- --strict` fails on findings |
@@ -84,6 +83,6 @@ dotfiles/
 | `nix run .#doctor` | host and VM checks, `nix run .#doctor -- --json` for machines |
 | `nix run .#run -- blame -- [mem\|cpu] [surface]` | rank shell surfaces by memory or CPU above idle |
 
-The task scripts are Bash in `tools/`. `sim` and VM processes leave the build's memory limit through `systemd-run --scope --slice=app.slice`.
+The task scripts are Bash in `tools/`. VM processes leave the build's memory limit through `systemd-run --scope --slice=app.slice`.
 
 The daemon runs `qemu-system-x86_64` from `PATH`. `YUDAE_QEMU` overrides it.
