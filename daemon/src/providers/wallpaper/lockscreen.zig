@@ -43,7 +43,7 @@ const SessionOut = struct { name: []const u8, exec: []const []const u8 };
 const ProfileOut = struct { lock: EntryOut, greeter: EntryOut, users: []const UserOut, sessions: []const SessionOut };
 
 /// Locks the shell on logind `Lock` and before sleep, and writes the wallpaper profile the lock
-/// screen and the greeter both read from `/var/tmp/yudae-lockscreen/<machine-id>/profile.json`.
+/// screen and the greeter both read from `/var/tmp/dome-lockscreen/<machine-id>/profile.json`.
 const verbs = [_][]const u8{ "suspend", "reboot", "poweroff" };
 
 pub const Lockscreen = struct {
@@ -210,7 +210,7 @@ pub const Lockscreen = struct {
 	fn marker(_: *Lockscreen, buffer: []u8, what: []const u8) ?[]const u8 {
 		const runtime = std.mem.span(std.c.getenv("XDG_RUNTIME_DIR") orelse "/tmp");
 		const instance = std.mem.span(std.c.getenv("HYPRLAND_INSTANCE_SIGNATURE") orelse "session");
-		return std.fmt.bufPrint(buffer, "{s}/yudae-{s}-{s}", .{ runtime, what, instance }) catch null;
+		return std.fmt.bufPrint(buffer, "{s}/dome-{s}-{s}", .{ runtime, what, instance }) catch null;
 	}
 
 	/// Only these verbs run, so a client cannot pass systemctl anything else.
@@ -329,7 +329,7 @@ pub const Lockscreen = struct {
 
 		const dir = paths.profileDir(self.io, a);
 		if (!writable(self.io, a, dir)) {
-			std.debug.print("yudaemond: lockscreen profile has no writable folder\n", .{});
+			std.debug.print("dome: lockscreen profile has no writable folder\n", .{});
 			return;
 		}
 
@@ -345,7 +345,7 @@ pub const Lockscreen = struct {
 		proc.writeFileAtomic(self.io, self.allocator, file, body) catch return;
 		self.prune(a, dir, keep.items);
 		self.publishProfile(body);
-		std.debug.print("yudaemond: lockscreen profile {s}\n", .{file});
+		std.debug.print("dome: lockscreen profile {s}\n", .{file});
 	}
 
 	fn describe(self: *Lockscreen, a: Allocator, dir: []const u8, src: []const u8, copy: bool, loop: bool, keep: *std.ArrayListUnmanaged([]const u8)) !EntryOut {
@@ -506,7 +506,7 @@ fn execArgs(a: Allocator, command: []const u8) ![]const []const u8 {
 }
 
 fn report(err: anyerror) void {
-	std.debug.print("yudaemond: lockscreen profile failed: {s}\n", .{@errorName(err)});
+	std.debug.print("dome: lockscreen profile failed: {s}\n", .{@errorName(err)});
 }
 
 /// A read-only repo (a VM's share) sends the profile to `fallback_dir`, which the greeter reads too.

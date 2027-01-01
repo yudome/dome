@@ -31,7 +31,7 @@ pub fn main() !void {
 	const command = if (args.len > 1) args[1] else "run";
 
 	if (!std.mem.eql(u8, command, "run")) {
-		std.debug.print("usage: yudaemond-headless run\n", .{});
+		std.debug.print("usage: dome-headless run\n", .{});
 		return;
 	}
 
@@ -43,7 +43,7 @@ fn run(io: Io) !void {
 	const lock_path = try std.fmt.allocPrint(allocator, "{s}.lock", .{socket_path});
 
 	var guard = (try sock.Lock.take(lock_path)) orelse {
-		std.debug.print("yudaemond already serves {s}\n", .{socket_path});
+		std.debug.print("dome already serves {s}\n", .{socket_path});
 		return;
 	};
 	defer guard.release();
@@ -54,7 +54,7 @@ fn run(io: Io) !void {
 	const daemon_provider = try daemon.Daemon.create(allocator, io, hub);
 	try hub.add(daemon_provider.provider());
 
-	std.debug.print("yudaemond-headless listening on {s}\n", .{socket_path});
+	std.debug.print("dome-headless listening on {s}\n", .{socket_path});
 
 	hub.ipc = try ipc.Ipc.init(allocator, io, socket_path, .{
 		.ctx = hub,

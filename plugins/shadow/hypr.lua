@@ -1,4 +1,4 @@
-local options = YUDAE_PLUGIN.options or {}
+local options = DOME_PLUGIN.options or {}
 local enabled = options.enabled ~= false
 
 local shadow = {

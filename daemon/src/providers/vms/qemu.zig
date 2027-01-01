@@ -28,7 +28,7 @@ pub const Config = struct {
 };
 
 pub fn binary() []const u8 {
-	return if (std.c.getenv("YUDAE_QEMU")) |value| std.mem.span(value) else "qemu-system-x86_64";
+	return if (std.c.getenv("DOME_QEMU")) |value| std.mem.span(value) else "qemu-system-x86_64";
 }
 
 pub fn args(allocator: Allocator, config: Config) ![]const []const u8 {
@@ -40,7 +40,7 @@ pub fn args(allocator: Allocator, config: Config) ![]const []const u8 {
 	const wall = try std.fs.path.join(allocator, &.{ config.dir, "wallpaper.sock" });
 
 	try list.append(allocator, binary());
-	try addPair(allocator, &list, "-name", try std.fmt.allocPrint(allocator, "yudae-{s}", .{config.name}));
+	try addPair(allocator, &list, "-name", try std.fmt.allocPrint(allocator, "dome-{s}", .{config.name}));
 	try addPair(allocator, &list, "-machine", "q35,accel=kvm");
 	try addPair(allocator, &list, "-rtc", "base=utc,clock=host");
 	try list.append(allocator, "-nodefaults");
@@ -51,7 +51,7 @@ pub fn args(allocator: Allocator, config: Config) ![]const []const u8 {
 	try addPair(allocator, &list, "-numa", "node,memdev=mem");
 	try addPair(allocator, &list, "-drive", try std.fmt.allocPrint(allocator, "file={s},if=virtio,format=qcow2,cache=none,aio=io_uring,id=disk0", .{config.disk}));
 	switch (config.audio) {
-		.alsa => try addPair(allocator, &list, "-audiodev", try std.fmt.allocPrint(allocator, "alsa,id=snd0,out.dev=yudae{d},out.frequency=48000,out.channels=2,out.format=s16", .{config.audio_index})),
+		.alsa => try addPair(allocator, &list, "-audiodev", try std.fmt.allocPrint(allocator, "alsa,id=snd0,out.dev=dome{d},out.frequency=48000,out.channels=2,out.format=s16", .{config.audio_index})),
 		.pa => try addPair(allocator, &list, "-audiodev", "pa,id=snd0"),
 		.none => try addPair(allocator, &list, "-audiodev", "none,id=snd0"),
 	}
@@ -82,7 +82,7 @@ pub fn args(allocator: Allocator, config: Config) ![]const []const u8 {
 	}
 	if (config.state) {
 		try addPair(allocator, &list, "-chardev", try std.fmt.allocPrint(allocator, "socket,id=state0,path={s}/state.sock", .{config.dir}));
-		try addPair(allocator, &list, "-device", "vhost-user-fs-pci,chardev=state0,tag=yudae-state");
+		try addPair(allocator, &list, "-device", "vhost-user-fs-pci,chardev=state0,tag=dome-state");
 	}
 	try addPair(allocator, &list, "-vga", "none");
 	try addPair(allocator, &list, "-device", "virtio-rng-pci");

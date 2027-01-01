@@ -247,7 +247,7 @@ pub mod tests {
             let mut end = bound().await;
             for _ in 0..40 { if end.is_ok() { break } sleep(Duration::from_millis(50)).await; end = bound().await }
             let end = end.unwrap();
-            tokio::spawn(dome_remote::serve(Arc::new(Gate { keys: Keys::new(keys.clone()), agent: sock, daemon: yudae_client::Client::new(daemon), name: "Home".into(), screen: "".into(), sessions: Default::default(), shells: Default::default() }), end.clone()));
+            tokio::spawn(dome_remote::serve(Arc::new(Gate { keys: Keys::new(keys.clone()), agent: sock, daemon: dome_client::Client::new(daemon), name: "Home".into(), screen: "".into(), sessions: Default::default(), shells: Default::default() }), end.clone()));
             end
         });
         Server { keys: Keys::new(keys.clone()), dir: keys, end }

@@ -13,8 +13,8 @@ let
   fallback = pkgs.runCommand "dome-guest-repo" { } ''
     mkdir -p $out/target/bin/{daemon,assets}
     ln -s ${cfg.packages.source}/share/dome/* $out/
-    ln -s ${cfg.packages.dome}/bin/yudaemond $out/target/bin/daemon/
-    ln -s ${cfg.packages.dome}/share/yudae/launcher-index.bin.gz $out/target/bin/assets/
+    ln -s ${cfg.packages.dome}/bin/dome $out/target/bin/daemon/
+    ln -s ${cfg.packages.dome}/share/dome/launcher-index.bin.gz $out/target/bin/assets/
     ${lib.optionalString cfg.desktop.enable ''
       mkdir -p $out/target/bin/desktop/shell
       ln -s ${cfg.packages.dome}/bin/dome-shell $out/target/bin/desktop/shell/
@@ -31,7 +31,7 @@ in
     image = lib.mkOption {
       type = lib.types.package;
       readOnly = true;
-      description = "The image folder yudae boots: golden.qcow2 with vmlinuz, initrd and cmdline next to it.";
+      description = "The image folder dome boots: golden.qcow2 with vmlinuz, initrd and cmdline next to it.";
     };
   };
 
@@ -109,11 +109,11 @@ in
     dome.desktop.lockAtStart = false;
 
     systemd.services = {
-      yudae-shares = {
-        description = "yudae host shares";
+      dome-shares = {
+        description = "dome host shares";
         wantedBy = [ "multi-user.target" ];
         before = [
-          "yudae-agent.service"
+          "dome-agent.service"
           "greetd.service"
         ];
         after = [ "local-fs.target" ];
@@ -126,14 +126,14 @@ in
           RemainAfterExit = true;
         };
         script = ''
-          [ -x ${repo}/target/bin/daemon/yudaemond ] || mount --bind ${fallback} ${repo}
-          ${builtins.readFile ../../vm/guest/yudae-shares}
+          [ -x ${repo}/target/bin/daemon/dome ] || mount --bind ${fallback} ${repo}
+          ${builtins.readFile ../../vm/guest/dome-shares}
         '';
       };
-      yudae-agent = {
-        description = "yudaemond guest agent";
+      dome-agent = {
+        description = "dome guest agent";
         wantedBy = [ "multi-user.target" ];
-        after = [ "yudae-shares.service" ];
+        after = [ "dome-shares.service" ];
         environment = {
           HOME = "/home/${cfg.user}";
           XDG_RUNTIME_DIR = "/run/user/1000";
@@ -143,16 +143,16 @@ in
         serviceConfig = {
           User = cfg.user;
           ImportCredential = "dome-vm-key";
-          ExecStart = "${pkgs.runtimeShell} -c 'exec ${repo}/target/bin/daemon/yudaemond agent'";
+          ExecStart = "${pkgs.runtimeShell} -c 'exec ${repo}/target/bin/daemon/dome agent'";
           StandardOutput = "journal+console";
           StandardError = "journal+console";
           Restart = "on-failure";
           RestartSec = 2;
         };
       };
-      greetd = lib.mkIf cfg.desktop.enable { after = [ "yudae-shares.service" ]; };
+      greetd = lib.mkIf cfg.desktop.enable { after = [ "dome-shares.service" ]; };
     };
-    systemd.user.services = lib.mkIf cfg.desktop.enable { yudaemond.environment.DOME_SETTINGS = lib.mkForce ""; };
+    systemd.user.services = lib.mkIf cfg.desktop.enable { dome.environment.DOME_SETTINGS = lib.mkForce ""; };
 
     environment.sessionVariables.MESA_GL_VERSION_OVERRIDE = "4.3";
     environment.systemPackages = [

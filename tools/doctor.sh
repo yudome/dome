@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 . "${BASH_SOURCE[0]%/*}/lib.sh"
 
-daemon=$BIN/daemon/yudaemond missing=0 json=()
+daemon=$BIN/daemon/dome missing=0 json=()
 [ "${1:-}" != --json ] || json=(--json)
 
 mark() {
@@ -25,11 +25,11 @@ if [ ${#json[@]} = 0 ]; then
 	mark 'daemon binary' test -f "$daemon"
 	mark 'libghostty-vt (terminal wallpapers)' grep -q libghostty-vt "$ROOT/.buckconfig.local"
 	mark 'luajit (terminal wallpapers)' command -v luajit
-	mark yudaemond.service systemctl --user is-enabled yudaemond
+	mark dome.service systemctl --user is-enabled dome
 	echo
 fi
 [ -f "$daemon" ] || {
-	echo 'build yudaemond first: nix run .#build -- daemon' >&2
+	echo 'build dome first: nix run .#build -- daemon' >&2
 	exit 1
 }
 cd "$ROOT"

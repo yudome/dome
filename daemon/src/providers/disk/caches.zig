@@ -50,9 +50,9 @@ fn loadEntries(io: Io, allocator: Allocator, home: []const u8) !std.ArrayList(En
 	defer dir.close(io);
 	var it = dir.iterate();
 	while (try it.next(io)) |child| {
-		if (child.kind != .directory or !std.mem.startsWith(u8, child.name, "yudae")) continue;
+		if (child.kind != .directory or !std.mem.startsWith(u8, child.name, "dome")) continue;
 		try entries.append(allocator, .{
-			.id = try std.fmt.allocPrint(allocator, "yudae:{s}", .{child.name}),
+			.id = try std.fmt.allocPrint(allocator, "dome:{s}", .{child.name}),
 			.label = try allocator.dupe(u8, child.name),
 			.path = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ cache_root, child.name }),
 			.tool = "",

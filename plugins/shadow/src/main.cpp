@@ -340,7 +340,7 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     for (const auto& WINDOW : Desktop::windowState()->windows())
         addDecoration(WINDOW);
 
-    return {"shadow", "General soft window shadows", "yudae", "1.0.0"};
+    return {"shadow", "General soft window shadows", "dome", "1.0.0"};
 }
 
 APICALL EXPORT void PLUGIN_EXIT() {

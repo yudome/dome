@@ -3,7 +3,7 @@ use kit::{Act, Box, Cell, Cells, Layer, Letters, Node, Overlay, Part, Picture, S
 use source::{Source, json};
 use std::{collections::HashSet, io::Read, os::unix::net::UnixStream, path::Path, sync::{Arc, atomic::{AtomicBool, AtomicU64, Ordering::Relaxed}}, time::Duration};
 
-pub const WALL: Overlay<Dome> = Overlay::new("wall", draw).full().quiet().layer(Layer::Bottom).on_every_screen().known_as("yudae-wallpaper-plugin").motion(motion::WALL).draws_when(|s| s.wall.turn);
+pub const WALL: Overlay<Dome> = Overlay::new("wall", draw).full().quiet().layer(Layer::Bottom).on_every_screen().known_as("dome-wallpaper-plugin").motion(motion::WALL).draws_when(|s| s.wall.turn);
 
 const HEADER: usize = 22;
 const CELL: usize = 12;
@@ -72,7 +72,7 @@ pub fn changed(s: &mut Dome, act: &mut Act) {
 }
 
 fn follow(far: &kit::Remote<Dome>, tint: Option<[u8; 3]>, frames: &AtomicU64, stop: &Arc<AtomicBool>) -> Result<(), String> {
-    let Ok(mut from) = UnixStream::connect(Source::<crate::Data>::runtime_socket("yudaemond-grid.sock")) else { return Ok(()) };
+    let Ok(mut from) = UnixStream::connect(Source::<crate::Data>::runtime_socket("dome-grid.sock")) else { return Ok(()) };
     let mut now: Option<(Sheet, Cells)> = None;
     let (mut top, mut body) = ([0; HEADER], vec![]);
     while from.read_exact(&mut top).is_ok() && !stop.load(Relaxed) {

@@ -56,7 +56,7 @@ MEMBERS = {
         ],
     },
     "daemon/agent/crates/client": {
-        "crate": "yudae_client",
+        "crate": "dome_client",
         "dev": [
             "//third-party/rust:tempfile",
         ],

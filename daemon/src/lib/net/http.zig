@@ -21,7 +21,7 @@ pub const Reply = struct {
 pub const Client = struct {
 	io: Io,
 	http: std.http.Client,
-	user_agent: []const u8 = "yudaemond",
+	user_agent: []const u8 = "dome",
 
 	pub fn init(allocator: Allocator, io: Io) Client {
 		return .{ .io = io, .http = .{ .allocator = allocator, .io = io } };
@@ -112,7 +112,7 @@ pub const Client = struct {
 
 	pub fn stream(self: *Client, url: []const u8, auth: ?[]const u8, ctx: *anyopaque, on_line: *const fn (*anyopaque, []const u8) void) !void {
 		var request = try self.http.request(.GET, try std.Uri.parse(url), .{
-			.headers = requestHeaders("yudaemond", auth),
+			.headers = requestHeaders("dome", auth),
 			.keep_alive = true,
 		});
 		defer request.deinit();

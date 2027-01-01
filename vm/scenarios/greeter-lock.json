@@ -12,13 +12,13 @@
     },
     {
       "do": "exec",
-      "cmd": "echo user:vmpass | sudo chpasswd && ffmpeg -v error -y -f lavfi -i 'mandelbrot=s=1280x720:rate=30:end_scale=0.02:maxiter=200' -t 6 -c:v libx264 -pix_fmt yuv420p -preset veryfast /tmp/lock-test.mp4 && rm -rf /tmp/cfg && cp -r ~/dotfiles/settings /tmp/cfg && sed -i 's|^lockWallpaper = .*|lockWallpaper = \"/tmp/lock-test.mp4\"|' /tmp/cfg/power.toml && sudo mount --bind /tmp/cfg ~/dotfiles/settings && systemctl --user restart yudaemond",
+      "cmd": "echo user:vmpass | sudo chpasswd && ffmpeg -v error -y -f lavfi -i 'mandelbrot=s=1280x720:rate=30:end_scale=0.02:maxiter=200' -t 6 -c:v libx264 -pix_fmt yuv420p -preset veryfast /tmp/lock-test.mp4 && rm -rf /tmp/cfg && cp -r ~/dotfiles/settings /tmp/cfg && sed -i 's|^lockWallpaper = .*|lockWallpaper = \"/tmp/lock-test.mp4\"|' /tmp/cfg/power.toml && sudo mount --bind /tmp/cfg ~/dotfiles/settings && systemctl --user restart dome",
       "code": 0,
       "timeout": 300000
     },
     {
       "do": "wait",
-      "until": "exec:grep -q '\"video\":true' /var/tmp/yudae-lockscreen/$(cat /etc/machine-id)/profile.json",
+      "until": "exec:grep -q '\"video\":true' /var/tmp/dome-lockscreen/$(cat /etc/machine-id)/profile.json",
       "timeout": 60000
     },
     {
@@ -32,12 +32,12 @@
     },
     {
       "do": "exec",
-      "cmd": "~/dotfiles/target/bin/daemon/yudaemond lock",
+      "cmd": "~/dotfiles/target/bin/daemon/dome lock",
       "code": 0
     },
     {
       "do": "wait",
-      "until": "exec:ls /run/user/1000/yudae-locked-* >/dev/null 2>&1",
+      "until": "exec:ls /run/user/1000/dome-locked-* >/dev/null 2>&1",
       "timeout": 10000
     },
     {
@@ -122,7 +122,7 @@
     },
     {
       "do": "wait",
-      "until": "exec:! ls /run/user/1000/yudae-locked-* >/dev/null 2>&1",
+      "until": "exec:! ls /run/user/1000/dome-locked-* >/dev/null 2>&1",
       "timeout": 10000
     },
     {
@@ -134,7 +134,7 @@
     },
     {
       "do": "exec",
-      "cmd": "ls -t /run/user/1000/hypr | head -1 > /tmp/old-hypr-inst && sudo touch /run/yudae-lock-at-start && sudo rm -f /run/greetd.run && sudo systemd-run --no-block systemctl restart greetd",
+      "cmd": "ls -t /run/user/1000/hypr | head -1 > /tmp/old-hypr-inst && sudo touch /run/dome-lock-at-start && sudo rm -f /run/greetd.run && sudo systemd-run --no-block systemctl restart greetd",
       "code": 0,
       "timeout": 300000
     },
@@ -150,7 +150,7 @@
     },
     {
       "do": "wait",
-      "until": "exec:ls /run/user/1000/yudae-locked-* >/dev/null 2>&1",
+      "until": "exec:ls /run/user/1000/dome-locked-* >/dev/null 2>&1",
       "timeout": 30000
     },
     {
@@ -172,7 +172,7 @@
     },
     {
       "do": "wait",
-      "until": "exec:! ls /run/user/1000/yudae-locked-* >/dev/null 2>&1",
+      "until": "exec:! ls /run/user/1000/dome-locked-* >/dev/null 2>&1",
       "timeout": 10000
     },
     {
@@ -184,7 +184,7 @@
     },
     {
       "do": "exec",
-      "cmd": "ls /run/user/1000/yudae-started-* >/dev/null",
+      "cmd": "ls /run/user/1000/dome-started-* >/dev/null",
       "code": 0
     },
     {
@@ -203,7 +203,7 @@
     },
     {
       "do": "exec",
-      "cmd": "! ls /run/user/1000/yudae-locked-* >/dev/null 2>&1",
+      "cmd": "! ls /run/user/1000/dome-locked-* >/dev/null 2>&1",
       "code": 0
     },
     {
@@ -221,7 +221,7 @@
     },
     {
       "do": "wait",
-      "until": "exec:g=$(id -u greeter); i=$(sudo ls /run/user/$g/hypr | head -1); d=$(sudo ls /run/user/$g | grep -m1 '^wayland-[0-9]$'); sudo -u greeter env XDG_RUNTIME_DIR=/run/user/$g WAYLAND_DISPLAY=$d HYPRLAND_INSTANCE_SIGNATURE=$i hyprctl layers | grep -q 'namespace: yudae-greeter,'",
+      "until": "exec:g=$(id -u greeter); i=$(sudo ls /run/user/$g/hypr | head -1); d=$(sudo ls /run/user/$g | grep -m1 '^wayland-[0-9]$'); sudo -u greeter env XDG_RUNTIME_DIR=/run/user/$g WAYLAND_DISPLAY=$d HYPRLAND_INSTANCE_SIGNATURE=$i hyprctl layers | grep -q 'namespace: dome-greeter,'",
       "timeout": 60000
     },
     {
@@ -311,7 +311,7 @@
     },
     {
       "do": "exec",
-      "cmd": "! ls /run/user/1000/yudae-locked-* >/dev/null 2>&1",
+      "cmd": "! ls /run/user/1000/dome-locked-* >/dev/null 2>&1",
       "code": 0
     },
     {
@@ -335,7 +335,7 @@
     },
     {
       "do": "wait",
-      "until": "exec:ls /run/user/1000/yudae-locked-* >/dev/null 2>&1",
+      "until": "exec:ls /run/user/1000/dome-locked-* >/dev/null 2>&1",
       "timeout": 10000
     },
     {
@@ -357,7 +357,7 @@
     },
     {
       "do": "wait",
-      "until": "exec:! ls /run/user/1000/yudae-locked-* >/dev/null 2>&1",
+      "until": "exec:! ls /run/user/1000/dome-locked-* >/dev/null 2>&1",
       "timeout": 10000
     },
     {
@@ -371,7 +371,7 @@
     },
     {
       "do": "wait",
-      "until": "exec:ls /run/user/1000/yudae-locked-* >/dev/null 2>&1",
+      "until": "exec:ls /run/user/1000/dome-locked-* >/dev/null 2>&1",
       "timeout": 10000
     },
     {
@@ -405,7 +405,7 @@
     },
     {
       "do": "exec",
-      "cmd": "ls /run/user/1000/yudae-locked-* >/dev/null",
+      "cmd": "ls /run/user/1000/dome-locked-* >/dev/null",
       "code": 0
     },
     {
@@ -420,7 +420,7 @@
     },
     {
       "do": "wait",
-      "until": "exec:! ls /run/user/1000/yudae-locked-* >/dev/null 2>&1",
+      "until": "exec:! ls /run/user/1000/dome-locked-* >/dev/null 2>&1",
       "timeout": 10000
     },
     {
@@ -441,7 +441,7 @@
     },
     {
       "do": "wait",
-      "until": "exec:ls /run/user/1000/yudae-locked-* >/dev/null 2>&1",
+      "until": "exec:ls /run/user/1000/dome-locked-* >/dev/null 2>&1",
       "timeout": 40000
     },
     {
@@ -484,7 +484,7 @@
     },
     {
       "do": "wait",
-      "until": "exec:! ls /run/user/1000/yudae-locked-* >/dev/null 2>&1",
+      "until": "exec:! ls /run/user/1000/dome-locked-* >/dev/null 2>&1",
       "timeout": 10000
     },
     {

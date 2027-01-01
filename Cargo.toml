@@ -32,7 +32,7 @@ edition = "2024"
 license = "MIT"
 
 [workspace.dependencies]
-yudae-client = { path = "daemon/agent/crates/client" }
+dome-client = { path = "daemon/agent/crates/client" }
 dome-core = { path = "daemon/agent/crates/core" }
 dome-llm = { path = "daemon/agent/crates/llm" }
 dome-memory = { path = "daemon/agent/crates/memory" }

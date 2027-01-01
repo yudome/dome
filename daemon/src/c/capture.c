@@ -313,7 +313,7 @@ static int capture_source(struct cap *c, struct ext_image_capture_source_v1 *sou
 		goto done;
 	}
 
-	fd = memfd_create("yudae-shot", MFD_CLOEXEC);
+	fd = memfd_create("dome-shot", MFD_CLOEXEC);
 	if (fd < 0) {
 		fail(err, errlen, "no shm memory");
 		goto done;

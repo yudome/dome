@@ -30,7 +30,7 @@ pub const Index = struct {
 };
 
 fn indexPath(io: Io, allocator: Allocator) ![]u8 {
-	if (proc.env(io, allocator, "YUDAE_LAUNCHER_INDEX")) |set| {
+	if (proc.env(io, allocator, "DOME_LAUNCHER_INDEX")) |set| {
 		if (set.len > 0) return allocator.dupe(u8, set);
 	}
 	const path = try std.fmt.allocPrint(allocator, "{s}/target/bin/assets/launcher-index.bin.gz", .{proc.repo(io, allocator)});

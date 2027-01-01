@@ -112,7 +112,7 @@ pub fn exec(io: Io, allocator: Allocator, target: Target, argv: []const []const 
 test "a poll leaves no transfer buffer in the caller's arena" {
 	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
 	defer arena.deinit();
-	const target: Target = .{ .path = "/nonexistent/yudaemond.sock" };
+	const target: Target = .{ .path = "/nonexistent/dome.sock" };
 	if (exec(std.testing.io, arena.allocator(), target, &.{"true"})) |_| return error.TestUnexpectedResult else |_| {}
 	if (state(std.testing.io, arena.allocator(), target)) |_| return error.TestUnexpectedResult else |_| {}
 	try std.testing.expect(arena.queryCapacity() < 1024 * 1024);

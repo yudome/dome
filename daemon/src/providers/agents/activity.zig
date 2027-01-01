@@ -90,7 +90,7 @@ pub const Activity = struct {
 
 	fn scan(self: *Activity, home: []const u8) void {
 		var buf: [std.fs.max_path_bytes]u8 = undefined;
-		const hooks = std.fmt.bufPrint(&buf, "{s}/yudae-claude", .{proc.runtimeDir(self.io, self.allocator)}) catch "";
+		const hooks = std.fmt.bufPrint(&buf, "{s}/dome-claude", .{proc.runtimeDir(self.io, self.allocator)}) catch "";
 		if (hooks.len > 0) self.watchDir(hooks);
 		self.scanClaude(home);
 		self.scanCodex(home);
@@ -162,7 +162,7 @@ pub const Activity = struct {
 	}
 
 	fn hookBlocked(self: *Activity, id: []const u8) bool {
-		const path = std.fmt.allocPrint(self.allocator, "{s}/yudae-claude/{s}", .{ proc.runtimeDir(self.io, self.allocator), id }) catch return false;
+		const path = std.fmt.allocPrint(self.allocator, "{s}/dome-claude/{s}", .{ proc.runtimeDir(self.io, self.allocator), id }) catch return false;
 		defer self.allocator.free(path);
 
 		const body = proc.readFile(self.io, self.allocator, path) catch return false;

@@ -6,14 +6,14 @@ pub const Allocator = std.mem.Allocator;
 
 pub const sync = "{\"sync\":true}";
 
-/// Connects to this session's yudaemond.
+/// Connects to this session's dome.
 pub fn daemon(io: std.Io, buffer: []u8) !Connection {
 	var arena = std.heap.ArenaAllocator.init(std.heap.smp_allocator);
 	defer arena.deinit();
 	return Connection.connect(try proc.socketPath(io, arena.allocator()), buffer);
 }
 
-/// One full snapshot from this session's yudaemond, owned by `allocator`.
+/// One full snapshot from this session's dome, owned by `allocator`.
 pub fn state(io: std.Io, allocator: Allocator) ![]u8 {
 	const buffer = try allocator.alloc(u8, 1 << 20);
 	defer allocator.free(buffer);
@@ -234,7 +234,7 @@ test "line framing keeps the remainder" {
 }
 
 test "the guard lets the first daemon in and turns the second one away" {
-	const path = try std.fmt.allocPrint(std.testing.allocator, "/tmp/yudae-lock-{d}", .{std.os.linux.getpid()});
+	const path = try std.fmt.allocPrint(std.testing.allocator, "/tmp/dome-lock-{d}", .{std.os.linux.getpid()});
 	defer std.testing.allocator.free(path);
 	defer std.Io.Dir.cwd().deleteFile(std.testing.io, path) catch {};
 

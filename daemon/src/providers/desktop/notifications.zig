@@ -289,7 +289,7 @@ pub const Notifications = struct {
 			if (png.encodeRgba(a, @intCast(note.image_width), @intCast(note.image_height), @intCast(note.image_stride), @intCast(note.image_channels), data)) |bytes| {
 				defer a.free(bytes);
 
-				if (std.fmt.allocPrint(a, "{s}/yudaemond-notify-{d}.png", .{ self.runtime, id }) catch null) |path| {
+				if (std.fmt.allocPrint(a, "{s}/dome-notify-{d}.png", .{ self.runtime, id }) catch null) |path| {
 					proc.writeFile(self.io, path, bytes) catch {
 						a.free(path);
 						return a.dupe(u8, "") catch &.{};

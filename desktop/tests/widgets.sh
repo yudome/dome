@@ -2,7 +2,7 @@
 vm=$1 main=${2:-WAYLAND-1} pictures=$3
 . "$(dirname "$0")/guest.sh"
 
-take() { [ -z "$pictures" ] || { sleep 0.5; guest "grim -o $main /tmp/$1.png" >/dev/null; yudae vm pull "$vm" "/tmp/$1.png" "$pictures/$1.png" >/dev/null; }; }
+take() { [ -z "$pictures" ] || { sleep 0.5; guest "grim -o $main /tmp/$1.png" >/dev/null; dome vm pull "$vm" "/tmp/$1.png" "$pictures/$1.png" >/dev/null; }; }
 
 until_ "the controls open by themselves" seen "^$main gallery-controls"
 move 700 800

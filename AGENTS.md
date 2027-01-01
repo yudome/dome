@@ -5,8 +5,8 @@
 3. NEVER install anything (packages, skills, MCP servers, plugins) without asking. Say what and why, then offer: (1) I give root, install now, (2) don't install, try another way, (3) don't install, I'll do it myself. Install only on 1.
 4. No comments in code. Replies in TLDR: fewest words.
 5. The maintainer's name appears only in attribution metadata (plugin `author`, copyright/licence). Never in code, config, paths, docs, tests, fixtures, mock data or the VM guest. Use `user`, `$USER`, `HOME` or `~`.
-6. Test visible and session-level changes in a VM, never on the user's desktop. `yudae vm create` with no name gives your own VM; pass that name to every `yudae vm` verb. Never start, reuse, stop or destroy another agent's VM, including `ui`. Shell and Hyprland-only changes may use a sandbox (`yudae vm create --sandbox`, `--dev` to run the repo's daemon build): same verbs, hidden on the host, no boot.
-7. Logic lives in the daemon. The shell (`desktop/shell`) only draws the snapshot and sends one command per user action. It may: lay out, animate, format a value it was given, keep view state (focus, cursor, hover, open/closed, drag position). Everything else goes to `yudaemond`, add it there first: building, filtering, splitting, sorting or ranking lists; deciding what is active, shown or valid; parsing; anything persisted across restarts; reading files, env or system state; running programs; multi-step actions. If the shell needs a list shaped differently, the daemon publishes it in that shape. Only the lock and greeter (`lock.rs`, `pam.rs`, `greetd.rs`) do their own work, because they must run with the daemon down. Never add an exception to `desktop/allowed.toml` to pass the gate; only the user approves those.
+6. Test visible and session-level changes in a VM, never on the user's desktop. `dome vm create` with no name gives your own VM; pass that name to every `dome vm` verb. Never start, reuse, stop or destroy another agent's VM, including `ui`. Shell and Hyprland-only changes may use a sandbox (`dome vm create --sandbox`, `--dev` to run the repo's daemon build): same verbs, hidden on the host, no boot.
+7. Logic lives in the daemon. The shell (`desktop/shell`) only draws the snapshot and sends one command per user action. It may: lay out, animate, format a value it was given, keep view state (focus, cursor, hover, open/closed, drag position). Everything else goes to the daemon (`dome`), add it there first: building, filtering, splitting, sorting or ranking lists; deciding what is active, shown or valid; parsing; anything persisted across restarts; reading files, env or system state; running programs; multi-step actions. If the shell needs a list shaped differently, the daemon publishes it in that shape. Only the lock and greeter (`lock.rs`, `pam.rs`, `greetd.rs`) do their own work, because they must run with the daemon down. Never add an exception to `desktop/allowed.toml` to pass the gate; only the user approves those.
 8. NEVER commit a file whose path contains `plan` (case-insensitive), starts with `.claude/`, or matches `HANDOFF-`. `.gitignore` ignores them; `.githooks/pre-commit` and the CI guard reject tracked ones; never force-add (`git add -f`, `jj file track`).
 9. Before writing new daemon code, find where it belongs. If an existing module already does it or almost does (polling, fetch, loop, clipboard, exec, json, persist...), use or extend that module. If it is new and a second feature could use it, make it a daemon module (`lib/` for primitives, `services/` for shared machinery) with its own tests. Only code specific to one feature lives in that feature's provider. Never copy a helper out of another provider; move it into `lib/` or `services/` and call it from both.
 
@@ -23,7 +23,7 @@ When more than one agent or session works at once, each edits its own checkout. 
 
 # The machine you are on
 
-- `yudae`, VMs, sandboxes, the daemon and the shell work only on the Linux PC. On a Mac, Nix builds the Dome app and the agent: `nix run .#build -- dome-app`, `nix run .#test -- //apps/dome/... //daemon/agent/...`, `nix run .#install -- dome-app`.
+- `dome`, VMs, sandboxes, the daemon and the shell work only on the Linux PC. On a Mac, Nix builds the Dome app and the agent: `nix run .#build -- dome-app`, `nix run .#test -- //apps/dome/... //daemon/agent/...`, `nix run .#install -- dome-app`.
 - Write commands for bash, the default shell. If yours is zsh (`echo $0`), quote every glob (`--include='*.zig'`: one without a match stops the command) and do not keep a command in a variable (`$cmd` is not split into words; use a function).
 - A Mac has BSD tools: no `grep -P`, `date -d`, `stat -c`, `find -printf`, `nproc` or `tac`, and `sed -i` needs `''`. Use `python3` there, which is also the name to use everywhere, not `python`.
 - A tool is missing: in your own VM use `mt temp install <name> <pkg...>` and `mt temp run <name> <cmd...>` (temporary, no root password; `mt temp list`, `mt temp env NAME`, `mt temp rm NAME`); package a tool every guest needs in `nix/modules/guest.nix` or the edition's modules and rebuild with `vm/images build`. Never use host root; on the host ask first (rule 3). Never skip the step in silence.
@@ -39,7 +39,7 @@ Read the matching skill in `.agents/skills/` first. It lists the rules and the d
 |---|---|---|
 | Shell UI, widgets, icons, colors, hints, `desktop/` | `shell` | `docs/design-system.md`, `desktop/README.md` |
 | Zig daemon, providers, IPC, snapshots | `daemon` | `docs/daemon.md` |
-| VM, guest scenarios, `yudae vm` verbs | `vm` | `docs/agent-tooling.md`, `docs/vm.md` |
+| VM, guest scenarios, `dome vm` verbs | `vm` | `docs/agent-tooling.md`, `docs/vm.md` |
 | Plugins, manifest, themes, `hypr.lua` | `plugin` | `docs/plugins.md` |
 | Zig 0.17 APIs, `std.Io`, build, quality, speed | `zig-craft` | |
 | Speed, budgets, benches | | `docs/perf.md` |
@@ -56,7 +56,7 @@ Never report done without running the checks for what you touched, and say what 
 
 | You changed | Run | Also |
 |---|---|---|
-| The shell or its kit (`desktop/`) | `nix run .#lint`, `nix run .#test -- //desktop/...` | Look at it in YOUR VM or sandbox: `yudae vm create` (`--sandbox` for shell-only changes), `yudae vm screenshot`; `yudae vm record` for motion, flashes and fades. Mandatory for every visible change; lint passing does not mean it renders. |
+| The shell or its kit (`desktop/`) | `nix run .#lint`, `nix run .#test -- //desktop/...` | Look at it in YOUR VM or sandbox: `dome vm create` (`--sandbox` for shell-only changes), `dome vm screenshot`; `dome vm record` for motion, flashes and fades. Mandatory for every visible change; lint passing does not mean it renders. |
 | Zig daemon (`daemon/`) | `nix run .#build -- daemon`, `nix run .#test -- //daemon:daemon-tests` | Test the checkout in your VM |
 | Lupa agent (`daemon/agent/`) | `nix run .#build -- lupa`, `nix run .#test -- //daemon/agent/...` | |
 | Plugin (`plugins/`) | `nix run .#test -- //tools:plugin_check` | `nix run .#run -- plugin` to rebuild |
@@ -66,7 +66,7 @@ Never report done without running the checks for what you touched, and say what 
 | Perf-sensitive code | `nix run .#bench` | |
 | Anything else or unsure | `nix run .#test` | |
 
-`nix run .#doctor` when the host or a VM misbehaves. Real-session behavior (lock, greeter, compositor, input) is tested in the VM or with `yudae vm scenario`, never assumed. Never test on the user's live desktop.
+`nix run .#doctor` when the host or a VM misbehaves. Real-session behavior (lock, greeter, compositor, input) is tested in the VM or with `dome vm scenario`, never assumed. Never test on the user's live desktop.
 
 # Ponytail, lazy senior dev mode
 You are a lazy senior developer. Lazy means efficient, not careless. The best code is the code never written.

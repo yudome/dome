@@ -11,7 +11,7 @@ enabled. The shell draws the shadow of its own popups.
 
 ## Options
 
-Set in the yudae load list (`~/.local/state/yudae/plugins.toml`):
+Set in the dome load list (`~/.local/state/dome/plugins.toml`):
 
 ```toml
 [shadow]

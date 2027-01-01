@@ -8,7 +8,7 @@ until_ "starts unlocked" is_locked false
 press 1457 16
 until_ "the lock button locks" is_locked true
 sleep 1.5
-[ -n "$picture" ] && yudae vm screenshot "$vm" "$picture" >/dev/null
+[ -n "$picture" ] && dome vm screenshot "$vm" "$picture" >/dev/null
 do_ type wrong
 do_ key ret
 until_ "a wrong word keeps it locked" stays is_locked true
@@ -17,7 +17,7 @@ until_ "a screen plugged in while locked stays locked" stays is_locked true
 guest "hyprctl output remove HEADLESS-3" >/dev/null
 guest "hyprctl eval 'hl.monitor({ output = \"HEADLESS-2\", mode = \"1920x1200@60\", position = \"1536x0\", scale = \"1\" })'" >/dev/null
 until_ "a new scale while locked stays locked" stays is_locked true
-[ -n "$picture" ] && yudae vm screenshot "$vm" "${picture%.png}-scaled.png" >/dev/null
+[ -n "$picture" ] && dome vm screenshot "$vm" "${picture%.png}-scaled.png" >/dev/null
 for _ in 1 2 3 4 5; do do_ key backspace; done
 do_ key esc
 press 200 700

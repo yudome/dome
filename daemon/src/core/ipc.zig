@@ -373,7 +373,7 @@ test "a fresh connection is answered after the commands it sent" {
 
 	probe_count = 0;
 
-	const path = try std.fmt.allocPrint(allocator, "/tmp/yudae-ipc-{d}.sock", .{std.os.linux.getpid()});
+	const path = try std.fmt.allocPrint(allocator, "/tmp/dome-ipc-{d}.sock", .{std.os.linux.getpid()});
 	defer allocator.free(path);
 
 	const server = try Ipc.init(allocator, io, path, .{
@@ -396,7 +396,7 @@ test "a fresh connection is answered after the commands it sent" {
 
 test "a keyed server answers only who holds the key" {
 	const allocator = std.heap.smp_allocator;
-	const path = try std.fmt.allocPrint(allocator, "/tmp/yudae-key-{d}.sock", .{std.os.linux.getpid()});
+	const path = try std.fmt.allocPrint(allocator, "/tmp/dome-key-{d}.sock", .{std.os.linux.getpid()});
 	defer allocator.free(path);
 	const server = try Ipc.init(allocator, std.testing.io, path, .{ .ctx = @ptrFromInt(1), .snapshot = probeSnapshot });
 	server.key = "right";
@@ -415,7 +415,7 @@ test "a keyed server answers only who holds the key" {
 test "a client that leaves during a broadcast outlives it" {
 	const io = std.testing.io;
 	const allocator = std.heap.smp_allocator;
-	const path = try std.fmt.allocPrint(allocator, "/tmp/yudae-leave-{d}.sock", .{std.os.linux.getpid()});
+	const path = try std.fmt.allocPrint(allocator, "/tmp/dome-leave-{d}.sock", .{std.os.linux.getpid()});
 	defer allocator.free(path);
 	const server = try Ipc.init(allocator, io, path, .{ .ctx = @ptrFromInt(1), .snapshot = probeSnapshot });
 	try server.start();
@@ -451,7 +451,7 @@ test "a socket client receives the broadcasts" {
 	const io = std.testing.io;
 	const allocator = std.heap.smp_allocator;
 
-	const path = try std.fmt.allocPrint(allocator, "/tmp/yudae-push-{d}.sock", .{std.os.linux.getpid()});
+	const path = try std.fmt.allocPrint(allocator, "/tmp/dome-push-{d}.sock", .{std.os.linux.getpid()});
 	defer allocator.free(path);
 
 	const server = try Ipc.init(allocator, io, path, .{

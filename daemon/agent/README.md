@@ -10,11 +10,11 @@ keyboard and mouse, opens and organizes files through XDG, and learns from every
 |---|---|
 | `crates/core` | the primitives: `Tool` (+ `register!`), `Ctx`, `Screen`, `Input`, `Event`, `Model`, `Ask`, and the agent loop |
 | `crates/llm` | `Model` over [genai]: a profile per provider (OpenAI, a ChatGPT plan, Anthropic, Gemini, OpenRouter, compatible, llama), retries, keys, the local `llama-server`, checked JSON for models without tool calls, and the choice between models; `agentd models` lists the models on your key and whether thinking can be off. `agentd login` signs in to ChatGPT so `provider = "chatgpt"` uses that plan instead of a key, `agentd logout` ends it; the sign-in is kept in `credentials/chatgpt.json` under the data folder |
-| `crates/client` | `yudae-client`, the one way to talk to yudaemond |
-| `crates/tools` | one file per tool: `open files organize undo desktop system settings vm clipboard verify discover observe mouse keyboard type wait memory delegate choose show`, and `bash` when `session.shell` is on. Most are thin calls to yudaemond, which owns the work. `risk.rs` asks before a click, key or text that deletes, sends, buys or runs something |
+| `crates/client` | `dome-client`, the one way to talk to dome |
+| `crates/tools` | one file per tool: `open files organize undo desktop system settings vm clipboard verify discover observe mouse keyboard type wait memory delegate choose show`, and `bash` when `session.shell` is on. Most are thin calls to dome, which owns the work. `risk.rs` asks before a click, key or text that deletes, sends, buys or runs something |
 | `crates/memory` | markdown memories in `$XDG_DATA_HOME/dome/memory` (700/600) with a tantivy index |
 | `crates/eyes` | element engine: detector (OmniParser `icon_detect_v3` via ONNX, or a flat-UI fallback), OCR (PP-OCR on the GPU, or `tesseract` in a build without CUDA), ids that stay with their element, and only the changed part read again. Pixels never leave this crate and `hand`: the model gets text |
-| `crates/hand` | loads window frames from yudaemond and scales what `eyes` finds to window coordinates. Input goes through `input.send` and `input.paste` |
+| `crates/hand` | loads window frames from dome and scales what `eyes` finds to window coordinates. Input goes through `input.send` and `input.paste` |
 | `crates/voice` | `dome-speech`: the one speech worker for the microphone and the computer's sound, driven by the daemon over stdin/stdout (Parakeet on transcribe.cpp on the GPU, Silero VAD on the CPU, `pw-record`) |
 | `crates/agentd` | the session daemon: socket protocol, confirms, recall, token budgets, plain commands that need no model (`direct.rs`), idle close with memory review |
 | `crates/lupa` | `lupa`, the terminal UI and the CLI, equal to voice |
@@ -47,7 +47,7 @@ lupa --private "what is in my notes folder"   # only a local model may see it
 lupa --model home                             # switch; --stop cancels, --sub prints events
 ```
 
-The terminal UI writes the chat into the terminal's own scrollback, once and in order (`paper.rs`); only the live text, the question and the input below it are redrawn, so scrolling, search and selection are the terminal's. Memory, history and usage open on the alternate screen. In the terminal UI, `/` lists the commands: `/new`, `/memory`, `/history`, `/jobs`, `/usage`, `/model`, `/load`, `/unload`, `/private`, `/login`, `/logout`, `/plan`, `/stop`, `/clear`, `/help` and `/quit`. Memory, history and usage come from yudaemond (`lupa.shelf`, `lupa.usage`, `memory.*`), and so does the ChatGPT sign-in (`lupa.plan`); the rest goes to the agent socket below.
+The terminal UI writes the chat into the terminal's own scrollback, once and in order (`paper.rs`); only the live text, the question and the input below it are redrawn, so scrolling, search and selection are the terminal's. Memory, history and usage open on the alternate screen. In the terminal UI, `/` lists the commands: `/new`, `/memory`, `/history`, `/jobs`, `/usage`, `/model`, `/load`, `/unload`, `/private`, `/login`, `/logout`, `/plan`, `/stop`, `/clear`, `/help` and `/quit`. Memory, history and usage come from dome (`lupa.shelf`, `lupa.usage`, `memory.*`), and so does the ChatGPT sign-in (`lupa.plan`); the rest goes to the agent socket below.
 
 `nix run .#build -- lupa` builds `agentd` with `onnx` enabled. OCR and the icon detector then run on the GPU and fail with a message instead of using the CPU. Speech runs on the GPU or not at all. Only voice detection (Silero, 1 MB) runs on the CPU. A local GGUF gets every layer on the GPU unless `gpu_layers` says otherwise.
 
@@ -61,17 +61,17 @@ A job that is running when `agentd` is asked to stop goes to `parked.json` in th
 
 ## Planned jobs
 
-"Every weekday at 9, sort my Downloads" makes a job (tool `jobs`, asked first); yudaemond keeps it and starts it (`docs/daemon.md`). It runs alone with only what needs no yes. At the first question it stops, keeps its place in `waiting/<job>.json` (0600) and says in the chat what it wants. A plain yes right after goes on from there and counts for that one question; a no forgets it. A job cannot plan jobs. Stop, and locking the screen, end one that runs. `/jobs` lists and removes them (`crates/agentd/src/jobs.rs`).
+"Every weekday at 9, sort my Downloads" makes a job (tool `jobs`, asked first); dome keeps it and starts it (`docs/daemon.md`). It runs alone with only what needs no yes. At the first question it stops, keeps its place in `waiting/<job>.json` (0600) and says in the chat what it wants. A plain yes right after goes on from there and counts for that one question; a no forgets it. A job cannot plan jobs. Stop, and locking the screen, end one that runs. `/jobs` lists and removes them (`crates/agentd/src/jobs.rs`).
 
 ## Socket
 
-`$XDG_RUNTIME_DIR/dome/agent.sock`, one JSON object per line. The shell never opens it: yudaemond's `lupa` provider
+`$XDG_RUNTIME_DIR/dome/agent.sock`, one JSON object per line. The shell never opens it: dome's `lupa` provider
 does, connects on the first use and publishes the `lupa` snapshot key.
 
 | Line in | Does |
 |---|---|
 | `{"sub":true}` | answers `session` (id and recent turns), `models` and any question that still waits, then streams every event; `models` tells the model in use and `offers` every one that can be picked; `ask` on the same connection adds no second copy |
-| `{"ask":{"text","from","cwd"?,"local"?}}` | one turn; `from` is `shell`, `voice`, `cli` or, from yudaemond with a `job` number, `job`, all in one session and history. `local` keeps it on this computer: a local model answers or the turn fails, and remote models never see it later |
+| `{"ask":{"text","from","cwd"?,"local"?}}` | one turn; `from` is `shell`, `voice`, `cli` or, from dome with a `job` number, `job`, all in one session and history. `local` keeps it on this computer: a local model answers or the turn fails, and remote models never see it later |
 | `{"model":"name"}` | use this model from the next turn on: an id from `offers`, a name, or `cloud` / `local` for the last one used there. Kept across restarts; answers a `models` event |
 | `{"logins":true}` | answers `logins`: every provider and whether it has a key |
 | `{"key":{"id","key"}}` | keep an API key for a provider (0600, in `~/.local/share/dome/credentials`), or remove it with `null`; no event ever holds a key |
@@ -97,15 +97,15 @@ Models to download yourself:
 
 ## Remote
 
-`yudaemond` starts, watches and stops `dome-remote`; Lupa does not have to run. It uses `iroh`: encrypted end to end, direct when the networks allow it, over a relay when not. No port is opened on the router. The free iroh servers see which computers connect to each other, never what is sent, and their makers do not recommend them for production; `remoteRelay` in `settings/remote.toml` sets an own relay.
+`dome` starts, watches and stops `dome-remote`; Lupa does not have to run. It uses `iroh`: encrypted end to end, direct when the networks allow it, over a relay when not. No port is opened on the router. The free iroh servers see which computers connect to each other, never what is sent, and their makers do not recommend them for production; `remoteRelay` in `settings/remote.toml` sets an own relay.
 
 ```sh
-yudae remote on                      # off by default, stays as set after a restart
-yudae remote link                    # a dome:// link (one use, 5 minutes, 5 tries)
-yudae remote devices                 # paired computers
-yudae remote rights <id> <preset>    # stats, view (a new computer), terminal, full; or +right and -right
-yudae remote remove <id>             # cut one off at once
-yudae remote off                     # end every session
+dome remote on                      # off by default, stays as set after a restart
+dome remote link                    # a dome:// link (one use, 5 minutes, 5 tries)
+dome remote devices                 # paired computers
+dome remote rights <id> <preset>    # stats, view (a new computer), terminal, full; or +right and -right
+dome remote remove <id>             # cut one off at once
+dome remote off                     # end every session
 dome-remote stop                     # end every session, nobody back in until an unlock in person
 ```
 
@@ -118,7 +118,7 @@ One JSON object per line. The first line is `{"v":1}`, or `{"v":1,"pair":{"code"
 | Line in | Does |
 |---|---|
 | `{"ask":{"text","from"?,"local"?}}`, `{"confirm"}`, `{"model"}`, `{"load"}`, `{"logins"}`, `{"key"}`, `{"chats"}`, `{"resume"}`, `{"new":true}`, `{"stop":true}` | as on the agent socket; `from` is `shell` or `voice`, never `job` |
-| `{"call":{"n","name","args"}}` | `shelf`, `jobDrop`, `usage`, `plan` (`in`, `out`) of yudaemond's `lupa`, or `pin`, `correct`, `forget` of its `memory`; answers `{"answer":{"n","ok"}}` or `{"answer":{"n","error"}}` |
+| `{"call":{"n","name","args"}}` | `shelf`, `jobDrop`, `usage`, `plan` (`in`, `out`) of dome's `lupa`, or `pin`, `correct`, `forget` of its `memory`; answers `{"answer":{"n","ok"}}` or `{"answer":{"n","error"}}` |
 | `{"mic":"start"}`, `{"mic":{"pcm"}}`, `{"mic":"stop"}`, `{"mic":"cancel"}` | sound of the other computer, base64 of 16 kHz mono i16, goes to `speech.remote` and is not kept; answers `{"mic":{"state":"on\|done\|failed\|off","text"}}` |
 | `{"screen":{"run","output","width","height","fps","window"}}`, `{"screen":null}` | pictures of one monitor as streams, `output` is the one on show and `names` lists them all; when every monitor is off or there is none, a virtual one of the size `window`; `{"pointer":[x,y]}` tells where its pointer is, as parts of the picture, when the pictures do not show it; needs `screen` |
 | `{"sound":<run>}`, `{"sound":null}` | what the speakers play, as datagrams; needs `sound` |
@@ -139,16 +139,16 @@ Agent events arrive as `{"agent":<event>}`, starting with the session. The agent
 `node bench/games/games.test.js`. `bench/mock_model.py` is a fake OpenAI-compatible server for running the real
 binaries without a key.
 
-## yudaemond
+## dome
 
-`crates/client` speaks yudaemond's own protocol: discovery through `daemon.commands`, typed calls, and `Watch` for
+`crates/client` speaks dome's own protocol: discovery through `daemon.commands`, typed calls, and `Watch` for
 snapshots and deltas. Its tests read `daemon/src/core/fixtures/catalog.json`, which a Zig test compares with what
 the daemon writes, so the two sides cannot drift apart. A change carries an operation ID (`docs/daemon.md`, Agent
-actions): when the answer is lost it is asked for again under the same ID, at most three times, and never runs twice. While yudaemond says it is still running the wait goes on, up to 30 minutes or until a stop.
+actions): when the answer is lost it is asked for again under the same ID, at most three times, and never runs twice. While dome says it is still running the wait goes on, up to 30 minutes or until a stop.
 
 The model gets the actions listed in `KINDS`, as `desktop`, `system`, `settings` and `vm`, in `crates/tools/src/daemon.rs`. Safety, ranges and hidden flags
 come from the live catalogue on every use. A command with an unreadable rule is unavailable.
 
-`XDG_RUNTIME_DIR=... cargo test -p yudae-client -- --ignored` checks a running yudaemond in a VM or sandbox.
+`XDG_RUNTIME_DIR=... cargo test -p dome-client -- --ignored` checks a running dome in a VM or sandbox.
 
 The app's icons are data: `apps/dome/icons/logos.json` has a logo per provider or maker (from models.dev and Lobe Icons, both MIT, and Simple Icons), and `apps/dome/icons/makers.json` lists each maker's model families. A new family is one word in that file; a name nobody claims gets its first letter.

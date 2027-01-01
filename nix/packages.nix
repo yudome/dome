@@ -74,13 +74,12 @@ let
   daemon = mkPackage {
     name = "daemon";
     files = [ ../daemon/BUCK ../daemon/src ../daemon/image ../third-party/rust ../tools ../assets/BUCK ];
-    targets = [ "//daemon:yudaemond" "//tools:yudae-clock.so" "//assets:launcher-index" ];
+    targets = [ "//daemon:dome" "//tools:dome-clock.so" "//assets:launcher-index" ];
     install = ''
-      mkdir -p $out/bin $out/lib/yudae $out/share/yudae
-      ln -s yudaemond $out/bin/yudae
-      install -m 755 target/bin/tools/yudae-clock.so $out/lib/yudae/yudae-clock.so
-      install -m 644 target/bin/assets/launcher-index.bin.gz $out/share/yudae/launcher-index.bin.gz
-      install -m 755 target/bin/daemon/yudaemond $out/bin/yudaemond
+      mkdir -p $out/bin $out/lib/dome $out/share/dome
+      install -m 755 target/bin/tools/dome-clock.so $out/lib/dome/dome-clock.so
+      install -m 644 target/bin/assets/launcher-index.bin.gz $out/share/dome/launcher-index.bin.gz
+      install -m 755 target/bin/daemon/dome $out/bin/dome
     '';
   };
 

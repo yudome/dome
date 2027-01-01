@@ -22,7 +22,7 @@ pub trait Backend: Send + Sync {
     fn call<'a>(&'a self, method: &'a str, args: Value) -> BoxFuture<'a, Result<Value>>;
 }
 
-pub struct Yud(pub yudae_client::Client);
+pub struct Yud(pub dome_client::Client);
 
 impl Backend for Yud {
     fn call<'a>(&'a self, method: &'a str, args: Value) -> BoxFuture<'a, Result<Value>> {
@@ -90,7 +90,7 @@ fn redact_all(v: &mut Value) {
 impl Store {
     pub fn new(b: impl Backend + 'static) -> Self { Store(Arc::new(b)) }
     pub fn ram() -> Self { Self::new(Ram::default()) }
-    pub fn daemon(sock: PathBuf) -> Self { Self::new(Yud(yudae_client::Client { connect: std::time::Duration::from_millis(500), ..yudae_client::Client::new(sock) })) }
+    pub fn daemon(sock: PathBuf) -> Self { Self::new(Yud(dome_client::Client { connect: std::time::Duration::from_millis(500), ..dome_client::Client::new(sock) })) }
 
     pub async fn add(&self, mut r: Record) -> Result<u64> {
         r.title = redact(&r.title);

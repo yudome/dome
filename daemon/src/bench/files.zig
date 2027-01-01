@@ -102,7 +102,7 @@ fn measure(io: Io, allocator: Allocator, root: []const u8, home: []const u8, out
 	defer workspace.deinit();
 	const work = workspace.allocator();
 	std.Io.Dir.cwd().deleteFile(io, out) catch {};
-	if (cold and !disk.dropCaches(io, allocator, home)) std.debug.print("bench files: cold cache needs yudae-fsd and org.yudae.fs.bench\n", .{});
+	if (cold and !disk.dropCaches(io, allocator, home)) std.debug.print("bench files: cold cache needs dome-fsd and org.dome.fs.bench\n", .{});
 
 	const started = report.nowNs();
 	try files.build(io, work, root, home, out, fmt.nowMs(io));

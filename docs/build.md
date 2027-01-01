@@ -44,7 +44,7 @@ Built programs are linked under `target/bin/<package>/<name>`, where services, V
 
 ```sh
 nix build                       # Linux: dome bundle; macOS: Dome.app
-nix build .#daemon              # Linux: bin/yudaemond
+nix build .#daemon              # Linux: bin/dome
 nix build .#headless            # Linux daemon and Lupa without the GUI
 nix build .#shell               # bin/dome-shell
 nix build .#lupa                # bin/agentd, lupa, dome-speech, dome-remote

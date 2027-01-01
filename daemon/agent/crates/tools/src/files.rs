@@ -3,7 +3,7 @@ use dome_core::{agent::DENIED, Ctx, DynTool, Out, Result, Run, Spec, Tier, clip}
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::{path::PathBuf, sync::Arc};
-use yudae_client::{Client, Reply};
+use dome_client::{Client, Reply};
 
 pub const THERE: &str = "that folder is already there";
 const LOOK: &[&str] = &["search", "recent", "list", "info", "read", "watch", "trashed"];
@@ -251,9 +251,9 @@ mod tests {
     #[test]
     fn an_undo_tells_what_was_left_and_what_was_not_hers() {
         assert_eq!(outcome("undid", &json!({"done":2,"left":1,"failed":0})), "undid 2 changes, stopped with 1 left");
-        assert_eq!(foreign(anyhow::anyhow!("yudaemond refused: NotFromLupa")).to_string(), "the last file change was not made by Lupa, so it was left alone");
-        assert!(crowd(anyhow::anyhow!("yudaemond refused: TooManyItems")).to_string().contains("2000") && crowd(anyhow::anyhow!("yudaemond refused: Locked")).to_string().ends_with("Locked"));
-        assert_eq!(foreign(anyhow::anyhow!("yudaemond refused: Locked")).to_string(), "yudaemond refused: Locked");
+        assert_eq!(foreign(anyhow::anyhow!("dome refused: NotFromLupa")).to_string(), "the last file change was not made by Lupa, so it was left alone");
+        assert!(crowd(anyhow::anyhow!("dome refused: TooManyItems")).to_string().contains("2000") && crowd(anyhow::anyhow!("dome refused: Locked")).to_string().ends_with("Locked"));
+        assert_eq!(foreign(anyhow::anyhow!("dome refused: Locked")).to_string(), "dome refused: Locked");
     }
 
     #[tokio::test]
@@ -261,7 +261,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let sock = d.path().join("s");
         let seen = daemon(&sock);
-        assert!(crate::daemon::changeable(&yudae_client::Client::new(sock.clone())).await.unwrap_err().to_string().contains("Locked"));
+        assert!(crate::daemon::changeable(&dome_client::Client::new(sock.clone())).await.unwrap_err().to_string().contains("Locked"));
         let t = Files::new(sock);
         let applied = || seen.lock().unwrap().iter().filter(|c| c["method"] == "apply").count();
         let go = |cx: Ctx, v: Value| { let r = t.prepare(v, &cx).unwrap().2; async move { r.await.unwrap().text } };

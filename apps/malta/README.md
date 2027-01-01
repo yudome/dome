@@ -86,9 +86,9 @@ in the user scope need `NIXPKGS_ALLOW_UNFREE=1`.
 ## Features and preview
 
 `mt preview` builds the desired system as a disposable guest image with software
-graphics and starts it with `yudae vm create <name> --from <image>`. It checks
+graphics and starts it with `dome vm create <name> --from <image>`. It checks
 the candidate configuration, not real hardware or your user packages, and
-leaves the guest running until `yudae vm destroy <name>`.
+leaves the guest running until `dome vm destroy <name>`.
 
 `mt feature list --json` gives `key`, `title`, `description`, `type`, `values`,
 `default`, `value` (active), `wanted` (desired), `pending`, `requires`,
@@ -111,7 +111,7 @@ off) and at the next boot.
 
 This is **not a sandbox**. It only puts programs on `PATH`; they run as you and
 can read and change all your files. Run code you don't trust in a Dome VM
-(`yudae vm create`).
+(`dome vm create`).
 
 ## Search
 

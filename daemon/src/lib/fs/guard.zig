@@ -174,11 +174,11 @@ pub fn unescape(allocator: Allocator, raw: []const u8) ![]u8 {
 }
 
 pub fn fsdSocket() []const u8 {
-	if (std.c.getenv("YUDAE_FSD_SOCKET")) |value| {
+	if (std.c.getenv("DOME_FSD_SOCKET")) |value| {
 		const text = std.mem.span(value);
 		if (text.len > 0) return text;
 	}
-	return "/run/yudae/fsd.sock";
+	return "/run/dome/fsd.sock";
 }
 
 pub fn openRoot(path: []const u8) !i32 {

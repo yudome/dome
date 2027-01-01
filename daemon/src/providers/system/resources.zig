@@ -440,7 +440,7 @@ test "failed services are read by name" {
 }
 
 /// The sign, the lock and the remote connection run in these.
-const ours = [_][]const u8{ "dome-shell", "yudaemond", "dome-remote", "dome-seat", "Hyprland" };
+const ours = [_][]const u8{ "dome-shell", "dome", "dome-remote", "dome-seat", "Hyprland" };
 
 pub fn end(allocator: Allocator, pid: i32, started: i64, force: bool) ![]u8 {
 	if (pid <= 1) return error.NoSuchProcess;

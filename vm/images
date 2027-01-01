@@ -12,7 +12,7 @@ if [ -n "${DOTFILES_VM_RUNS:-}" ]; then
 elif [ -w "$ROOT" ]; then
 	RUNS=$ROOT/vm/runs
 else
-	RUNS=${XDG_STATE_HOME:-$HOME/.local/state}/yudae/vms
+	RUNS=${XDG_STATE_HOME:-$HOME/.local/state}/dome/vms
 fi
 
 usage() {

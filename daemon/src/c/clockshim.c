@@ -18,7 +18,7 @@ static const volatile unsigned char *page;
 static pthread_once_t once = PTHREAD_ONCE_INIT;
 
 static void open_page(void) {
-	const char *path = getenv("YUDAE_CLOCK");
+	const char *path = getenv("DOME_CLOCK");
 	if (!path) return;
 	int fd = open(path, O_RDONLY | O_CLOEXEC);
 	if (fd < 0) return;

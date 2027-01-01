@@ -51,7 +51,7 @@ const PHOTO_PIXELS: u32 = 192;
 
 impl Dome {
     fn new(remote: Remote<Dome>) -> Self {
-        let from = Source::pick(Source::<Data>::runtime_socket("yudaemond.sock"), data::fake);
+        let from = Source::pick(Source::<Data>::runtime_socket("dome.sock"), data::fake);
         remote.change(lock::start);
         let link = run::follow(remote.clone(), from, |s: &mut Dome| &mut s.live, Dome::changed);
         Self::with(remote, link)

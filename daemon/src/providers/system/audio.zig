@@ -758,7 +758,7 @@ pub const Audio = struct {
 
 			if (node.is_stream and running and input) recording = true;
 
-			if (visible and !std.mem.startsWith(u8, node.name, "yudae-")) {
+			if (visible and !std.mem.startsWith(u8, node.name, "dome-")) {
 				try streams.append(arena, node.id);
 				try order.append(arena, node.id);
 			}
@@ -871,7 +871,7 @@ fn deviceList(arena: Allocator, nodes: []const Node, sink: bool, active: i64) ![
 	for (nodes) |node| {
 		if (node.is_stream or node.is_sink != sink) continue;
 		if (std.mem.startsWith(u8, node.class, "Midi/")) continue;
-		if (std.mem.startsWith(u8, node.name, "yudae-")) continue;
+		if (std.mem.startsWith(u8, node.name, "dome-")) continue;
 
 		try list.append(arena, .{
 			.id = node.id,
@@ -889,7 +889,7 @@ const Sound = struct { id: i64, name: []const u8, volume: f64, muted: bool, play
 fn soundList(arena: Allocator, nodes: []const Node, kind: enum { output, input, app }, active: i64) ![]Sound {
 	var list: std.ArrayListUnmanaged(Sound) = .empty;
 	for (nodes) |node| {
-		if (std.mem.startsWith(u8, node.class, "Midi/") or std.mem.startsWith(u8, node.name, "yudae-")) continue;
+		if (std.mem.startsWith(u8, node.class, "Midi/") or std.mem.startsWith(u8, node.name, "dome-")) continue;
 		if (node.is_stream != (kind == .app) or (kind != .app and node.is_sink != (kind == .output))) continue;
 		try list.append(arena, .{
 			.id = node.id,

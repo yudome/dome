@@ -85,7 +85,7 @@ _LIBS = [
     "avformat", "avcodec", "avutil", "swscale", "swresample", "pipewire-0.3",
     "ghostty-vt", "freetype", "xkbcommon",
 ]
-_LINK = ["-Wl,-no-as-needed"] + ["-L" + path for path in _LIBDIRS] + ["-Wl,-rpath," + path for path in _LIBDIRS] + ["-l" + lib for lib in _LIBS]
+_LINK = ["-Wl,--gc-sections", "-Wl,-no-as-needed"] + ["-L" + path for path in _LIBDIRS] + ["-Wl,-rpath," + path for path in _LIBDIRS] + ["-l" + lib for lib in _LIBS]
 _ZIG = glob(["src/**/*.zig"]) + ["src/core/fixtures/catalog.json"]
 _ZIG_LIB = glob(["src/lib/**/*.zig"])
 _MODE = select({
@@ -96,7 +96,7 @@ _MODE = select({
 cxx_library(
     name = "daemon_c",
     srcs = glob(["src/c/*.c"], exclude = ["src/c/clockshim.c"]) + [":{}-protocol.c".format(name) for name in _WAYLAND],
-    compiler_flags = ["-std=gnu11"] + ["-isystem" + path for path in _INCLUDES],
+    compiler_flags = ["-std=gnu11", "-ffunction-sections", "-fdata-sections", "-fno-asynchronous-unwind-tables", "-fno-unwind-tables"] + ["-isystem" + path for path in _INCLUDES],
     header_namespace = "",
     headers = {file.removeprefix("src/c/"): file for file in glob(["src/c/*.h"])} |
               {name + "-client-protocol.h": ":{}-client-protocol.h".format(name) for name in _WAYLAND},
@@ -112,7 +112,7 @@ zig_version(
 )
 
 zig_binary(
-    name = "yudaemond",
+    name = "dome",
     srcs = _ZIG,
     modules = [":version"],
     deps = [":daemon_c"],
@@ -122,7 +122,7 @@ zig_binary(
 )
 
 zig_binary(
-    name = "yudaemond-headless",
+    name = "dome-headless",
     srcs = _ZIG,
     modules = [":version"],
     flags = _MODE,
@@ -149,11 +149,11 @@ zig_test(
     deps = [":daemon_c"],
     env = {
         "DOTFILES_REPO": ".",
-        "YUDAE_LAUNCHER_INDEX": "assets/launcher-index.bin.gz",
+        "DOME_LAUNCHER_INDEX": "assets/launcher-index.bin.gz",
     },
     files = {
         "assets/launcher-index.bin.gz": "//assets:launcher-index",
-        "tools/yudae-clock.so": "//tools:yudae-clock.so",
+        "tools/dome-clock.so": "//tools:dome-clock.so",
         "templates": "//:templates",
     },
     flags = ["-fno-llvm"],

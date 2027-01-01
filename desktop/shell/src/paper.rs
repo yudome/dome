@@ -2,7 +2,7 @@ use crate::{Dome, data, motion};
 use kit::{Act, Box, Clip, Enter, Image, Layer, Node, Overlay, Part, Picture, Still, Ui, Video};
 use std::{collections::BTreeMap, path::Path, time::Duration};
 
-pub const PAPER: Overlay<Dome> = Overlay::new("paper", draw).full().quiet().layer(Layer::Background).on_every_screen().known_as("yudae-wallpaper").draws_when(|s| s.paper.turn);
+pub const PAPER: Overlay<Dome> = Overlay::new("paper", draw).full().quiet().layer(Layer::Background).on_every_screen().known_as("dome-wallpaper").draws_when(|s| s.paper.turn);
 
 pub const WIDEST: u32 = 3840;
 

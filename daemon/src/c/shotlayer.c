@@ -686,7 +686,7 @@ static int map_view(struct ov *o, int index) {
 	if (glw_surface_create(&o->gl, &v->gs, v) != 0) return -1;
 	if (glw_surface_size(&o->gl, &v->gs, v->lw, v->lh, v->img.w, v->img.h) != 0) return -1;
 
-	v->layer = zwlr_layer_shell_v1_get_layer_surface(o->shell, v->gs.wl, out->wl, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "yudae-shot");
+	v->layer = zwlr_layer_shell_v1_get_layer_surface(o->shell, v->gs.wl, out->wl, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "dome-shot");
 	if (!v->layer) return -1;
 	zwlr_layer_surface_v1_set_anchor(v->layer,
 		ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |

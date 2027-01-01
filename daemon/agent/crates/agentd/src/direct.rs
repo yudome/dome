@@ -71,7 +71,7 @@ fn look(t: &str) -> Option<Direct> {
 }
 
 pub fn worded(e: &str) -> String {
-    let e = e.strip_prefix("yudaemond refused: ").unwrap_or(e);
+    let e = e.strip_prefix("dome refused: ").unwrap_or(e);
     if e == "NoDefaultSink" { return "there is no sound output".into() }
     if e.contains(' ') || !e.chars().skip(1).any(char::is_uppercase) { return e.into() }
     let mut out = String::new();
@@ -84,7 +84,7 @@ mod tests {
     use super::*;
     #[test]
     fn an_error_is_told_in_words() {
-        for (e, told) in [("yudaemond refused: NoDefaultSink", "there is no sound output"), ("yudaemond refused: TargetChanged", "target changed"), ("no window 4", "no window 4")] { assert_eq!(worded(e), told) }
+        for (e, told) in [("dome refused: NoDefaultSink", "there is no sound output"), ("dome refused: TargetChanged", "target changed"), ("no window 4", "no window 4")] { assert_eq!(worded(e), told) }
     }
 
     #[test]

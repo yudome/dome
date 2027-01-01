@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-state=/run/yudae-state
+state=/run/dome-state
 mkdir -p "$state"
-mountpoint -q "$state" || mount -t virtiofs -o ro yudae-state "$state" 2>/dev/null || true
+mountpoint -q "$state" || mount -t virtiofs -o ro dome-state "$state" 2>/dev/null || true
 for word in $(< /proc/cmdline); do
-	case "$word" in yudae.shares=*)
-		IFS=, read -ra entries <<< "${word#yudae.shares=}"
+	case "$word" in dome.shares=*)
+		IFS=, read -ra entries <<< "${word#dome.shares=}"
 		i=0
 		for entry in "${entries[@]}"; do
 			mode=${entry%%:*}

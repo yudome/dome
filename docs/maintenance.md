@@ -16,7 +16,7 @@ options and the pinned `nh` 4.5.2 helper.
 | `boot.loader.{systemd-boot,grub}.configurationLimit` | 10 | systemd-boot or GRUB boot menu limit when that loader is enabled; it only trims menu entries, it does not delete generations |
 | `services.journald.settings.Journal.SystemMaxUse` / `systemd.coredump.settings.Coredump.MaxUse` | 1G / 1G | native journald `SystemMaxUse` and systemd-coredump `MaxUse` |
 | `dome.maintenance.buildCacheGb` | 40 | `DOME_BUILD_DISK_GB`, the existing Buck2/NativeLink local cache budget |
-| `dome.maintenance.vmIdleHours` | 24 | `YUDAE_VM_IDLE_DESTROY_MS`, fresh disposable VMs expire after this idle time; persistent VMs are not touched |
+| `dome.maintenance.vmIdleHours` | 24 | `DOME_VM_IDLE_DESTROY_MS`, fresh disposable VMs expire after this idle time; persistent VMs are not touched |
 | `dome.maintenance.installTools` | `true` | installs `nvd` (generation diffs) and `ncdu` (disk inspection) |
 
 A preset only changes the defaults; any single option set in the machine
@@ -75,7 +75,7 @@ confirms and runs `sudo nix-store --optimise`.
 - NativeLink/Buck2 cache: the existing build cache under
   `~/.cache/dome/buck2` is bounded by `DOME_BUILD_DISK_GB` (default 40 GB), and
   `nix run .#cache -- gc` and `nix run .#cache -- clean` keep active work.
-- VM images and snapshots: `yudae vm list` and the daemon's own lifecycle own
+- VM images and snapshots: `dome vm list` and the daemon's own lifecycle own
   disk overlays, GC roots (`base` beside each disk) and idle expiry; the
   maintenance module only sets the idle policy for disposable VMs.
 - Flatpak: when `dome.features.flatpak.enable` is on, a scheduled native

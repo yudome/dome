@@ -129,7 +129,7 @@ test "repo prefers a non-empty DOTFILES_REPO and falls back to home dotfiles" {
 }
 
 pub fn selfExe(io: Io, buffer: *[std.Io.Dir.max_path_bytes]u8) []const u8 {
-	const len = std.Io.Dir.readLinkAbsolute(io, "/proc/self/exe", buffer) catch return "yudae";
+	const len = std.Io.Dir.readLinkAbsolute(io, "/proc/self/exe", buffer) catch return "dome";
 	return buffer[0..len];
 }
 
@@ -142,9 +142,9 @@ pub fn beside(io: Io, allocator: Allocator, name: []const u8) ![]u8 {
 }
 
 test "a program that is not beside this one is left to the search path" {
-	const name = try beside(std.testing.io, std.testing.allocator, "yudae-no-such-binary");
+	const name = try beside(std.testing.io, std.testing.allocator, "dome-no-such-binary");
 	defer std.testing.allocator.free(name);
-	try std.testing.expectEqualStrings("yudae-no-such-binary", name);
+	try std.testing.expectEqualStrings("dome-no-such-binary", name);
 }
 
 test "the running binary path is resolved, not left as /proc/self/exe" {
@@ -161,7 +161,7 @@ pub fn runtimeDir(io: Io, allocator: Allocator) []const u8 {
 }
 
 pub fn socketPath(io: Io, allocator: Allocator) ![]u8 {
-	return std.fmt.allocPrint(allocator, "{s}/yudaemond.sock", .{runtimeDir(io, allocator)});
+	return std.fmt.allocPrint(allocator, "{s}/dome.sock", .{runtimeDir(io, allocator)});
 }
 
 pub fn stateHome(io: Io, allocator: Allocator) []const u8 {

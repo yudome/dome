@@ -63,7 +63,7 @@ in
       hjem.users.${cfg.user}.xdg = {
         config.files = lib.genAttrs linked (name: link "config/${name}");
         data.files = {
-          "yudae/lupa-cursors".source = pkgs.runCommand "lupa-cursors" { } ''
+          "dome/lupa-cursors".source = pkgs.runCommand "lupa-cursors" { } ''
             ${pkgs.python3}/bin/python3 ${../../tools/lupa_cursors.py} $out ${pkgs.bibata-cursors}/share/icons
           '';
           "applications/hyprland-mimeapps.list" = link "config/hyprland-mimeapps.list";

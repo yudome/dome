@@ -7,7 +7,7 @@ hl.window_rule({
 
 hl.layer_rule({
     name  = "static-shell-layers",
-    match = { namespace = "^(tooltip|launcher|yudae-wallpaper-plugin)$" },
+    match = { namespace = "^(tooltip|launcher|dome-wallpaper-plugin)$" },
 
     no_anim = true,
 })

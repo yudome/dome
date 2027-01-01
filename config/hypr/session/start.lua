@@ -7,9 +7,9 @@ end
 
 hl.on("hyprland.start", function ()
   if env.sandbox then
-    hl.exec_cmd("yudaemond run")
+    hl.exec_cmd("dome run")
   else
-    hl.exec_cmd("sh -c 'systemctl --user import-environment DISPLAY WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE XDG_CURRENT_DESKTOP __EGL_VENDOR_LIBRARY_FILENAMES && systemctl --user restart yudaemond'")
+    hl.exec_cmd("sh -c 'systemctl --user import-environment DISPLAY WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE XDG_CURRENT_DESKTOP __EGL_VENDOR_LIBRARY_FILENAMES && systemctl --user restart dome'")
   end
 
   for _, app in ipairs(autostart) do

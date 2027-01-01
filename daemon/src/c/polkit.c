@@ -2,7 +2,7 @@
 #include <stdio.h>
 #include <string.h>
 
-int yudae_polkit_check(int pidfd, int uid, int gid, const char *action, const char *detail, char *error_out, unsigned long error_len) {
+int dome_polkit_check(int pidfd, int uid, int gid, const char *action, const char *detail, char *error_out, unsigned long error_len) {
 	GError *error = NULL;
 	PolkitAuthority *authority = polkit_authority_get_sync(NULL, &error);
 	if (authority == NULL) {

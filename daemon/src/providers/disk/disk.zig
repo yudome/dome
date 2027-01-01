@@ -177,7 +177,7 @@ pub const Disk = struct {
 
 		if (!helperAvailable(self.io)) {
 			self.state = .failed;
-			self.setError("root required: yudae-fsd is not installed");
+			self.setError("root required: dome-fsd is not installed");
 			self.mutex.unlock(self.io);
 			self.hub.publish();
 			return error.RootRequired;
@@ -817,10 +817,10 @@ fn deleteAbsolute(allocator: Allocator, path: []const u8) void {
 
 fn errorText(err: anyerror) []const u8 {
 	return switch (err) {
-		error.AccessDenied, error.PermissionDenied, error.OpenFailed, error.Denied => "permission denied: scan a readable path or install yudae-fsd",
+		error.AccessDenied, error.PermissionDenied, error.OpenFailed, error.Denied => "permission denied: scan a readable path or install dome-fsd",
 		error.HelperDenied => "polkit denied the scan or no agent is available",
-		error.NoReply, error.ConnectFailed => "yudae-fsd did not answer",
-		error.RootRequired => "root required: yudae-fsd is not installed",
+		error.NoReply, error.ConnectFailed => "dome-fsd did not answer",
+		error.RootRequired => "root required: dome-fsd is not installed",
 		error.RingInit, error.SubmitFailed => "io_uring is not available for the scan",
 		else => @errorName(err),
 	};

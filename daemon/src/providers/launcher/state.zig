@@ -156,7 +156,7 @@ test "usage parses, prunes gone files, and keeps the newest ten sorted by id" {
 	const allocator = std.testing.allocator;
 	const io = std.testing.io;
 
-	var usage = parseUsage(allocator, "app:a\t2\t5\nfile:/nope/yudae-gone\t1\t1\n\nbad\n");
+	var usage = parseUsage(allocator, "app:a\t2\t5\nfile:/nope/dome-gone\t1\t1\n\nbad\n");
 	defer {
 		var it = usage.keyIterator();
 		while (it.next()) |key| allocator.free(key.*);

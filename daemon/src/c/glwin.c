@@ -30,8 +30,8 @@ static FILE *gl_log_file(void) {
 		tried = 1;
 		const char *dir = getenv("XDG_RUNTIME_DIR");
 		char path[512];
-		if (dir && dir[0]) snprintf(path, sizeof path, "%s/yudae-gl.log", dir);
-		else snprintf(path, sizeof path, "/tmp/yudae-gl.log");
+		if (dir && dir[0]) snprintf(path, sizeof path, "%s/dome-gl.log", dir);
+		else snprintf(path, sizeof path, "/tmp/dome-gl.log");
 		file = fopen(path, "a");
 		if (file) setvbuf(file, NULL, _IOLBF, 0);
 	}
@@ -41,7 +41,7 @@ static FILE *gl_log_file(void) {
 void glw_log(const char *fmt, ...) {
 	va_list args;
 	va_start(args, fmt);
-	fputs("yudaemond: gl ", stderr);
+	fputs("dome: gl ", stderr);
 	vfprintf(stderr, fmt, args);
 	fputc('\n', stderr);
 	va_end(args);
@@ -49,7 +49,7 @@ void glw_log(const char *fmt, ...) {
 	FILE *file = gl_log_file();
 	if (!file) return;
 	va_start(args, fmt);
-	fputs("yudaemond: gl ", file);
+	fputs("dome: gl ", file);
 	vfprintf(file, fmt, args);
 	fputc('\n', file);
 	va_end(args);

@@ -24,7 +24,7 @@ let
     boot.loader.grub.enable = false;
   };
   stubPackages = lib.genAttrs [ "dome" "oculus" "nativelink" ] (
-    _: pkgs.writeShellScriptBin "yudaemond" "exec sleep infinity"
+    _: pkgs.writeShellScriptBin "dome" "exec sleep infinity"
   ) // {
     source = pkgs.runCommand "dome-source" { passthru.runtime = [ ]; } ''
       mkdir -p $out/share/dome
@@ -150,9 +150,9 @@ lib.mapAttrs' (n: v: lib.nameValuePair "eval-${n}-guest" (evaluates "${n}-guest"
       policy = builtins.fromJSON overridden.environment.etc."dome/maintenance.json".text;
       facts = {
         native-maintenance-overrides = policy.minFree == 1073741824 && policy.schedule == "daily" && policy.bootEntries == 8;
-        agent-has-no-desktop-unit = lib.all (m: !(m.config.systemd.user.units ? "yudaemond.service")) [ installed.agent guests.agent ];
+        agent-has-no-desktop-unit = lib.all (m: !(m.config.systemd.user.units ? "dome.service")) [ installed.agent guests.agent ];
         agent-package-is-headless = installed.agent.config.dome.packages.dome == self.packages.x86_64-linux.headless;
-        desktop-uses-packaged-daemon = installed.dome.config.systemd.user.services.yudaemond.serviceConfig.ExecStart == "${installed.dome.config.dome.packages.dome}/bin/yudaemond run";
+        desktop-uses-packaged-daemon = installed.dome.config.systemd.user.services.dome.serviceConfig.ExecStart == "${installed.dome.config.dome.packages.dome}/bin/dome run";
         agent-has-no-greeter = !(has installed.agent "greetd");
         agent-has-no-desktop = !installed.agent.config.programs.hyprland.enable;
         agent-links-nothing = installed.agent.config.hjem.users.user.xdg.config.files == { };

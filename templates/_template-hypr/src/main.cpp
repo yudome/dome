@@ -20,7 +20,7 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
 
     HyprlandAPI::addNotification(PHANDLE, "[template-hypr] loaded", CHyprColor{0.4F, 0.6F, 1.0F, 1.0F}, 3000);
 
-    return {"template-hypr", "Minimal Hyprland plugin template", "yudae", "0.1.0"};
+    return {"template-hypr", "Minimal Hyprland plugin template", "dome", "0.1.0"};
 }
 
 APICALL EXPORT void PLUGIN_EXIT() {

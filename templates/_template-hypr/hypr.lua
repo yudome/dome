@@ -1,4 +1,4 @@
-local options = YUDAE_PLUGIN.options
+local options = DOME_PLUGIN.options
 
 hl.config({
     plugin = {

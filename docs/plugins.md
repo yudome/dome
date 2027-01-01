@@ -38,17 +38,17 @@ hyprland = ">=0.50"
 | `build` | optional command run in the folder with `OUT` in the environment; `make` sees `OUT=<dir>`. Without it each `provides` file is copied from the folder as it is |
 | `provides` | relative paths the build must write under `OUT` (or that exist in the folder when there is no `build`); no `..`, no absolute paths |
 
-Unknown keys are rejected so a typo never turns into a silently ignored field. `yudae plugin manifest <dir>` prints a manifest as the loader reads it, or the reason it is rejected; `nix run .#test -- //tools:plugin_check` uses it, so the loader and the checker never disagree.
+Unknown keys are rejected so a typo never turns into a silently ignored field. `dome plugin manifest <dir>` prints a manifest as the loader reads it, or the reason it is rejected; `nix run .#test -- //tools:plugin_check` uses it, so the loader and the checker never disagree.
 
 ### Source only
 
-No `.so`, `.bin`, `.o`, `.a`, `.dylib`, `.dll`, `.exe` and no ELF file may exist inside a plugin folder. The conformance suite and the loader reject them, so every Hyprland update can rebuild from source. Local builds live in `$XDG_STATE_HOME/yudae/build/<id>/`. NixOS keeps bundled Hyprland binaries in the Nix store.
+No `.so`, `.bin`, `.o`, `.a`, `.dylib`, `.dll`, `.exe` and no ELF file may exist inside a plugin folder. The conformance suite and the loader reject them, so every Hyprland update can rebuild from source. Local builds live in `$XDG_STATE_HOME/dome/build/<id>/`. NixOS keeps bundled Hyprland binaries in the Nix store.
 
 Lua, scripts and assets are allowed. Security is the user's call. A `wallpaper` plugin is a program that runs continuously as the user while it is the wallpaper (never at the greeter), the same trust as a build step.
 
 ## Load list
 
-`$XDG_STATE_HOME/yudae/plugins.toml`, never shipped. `YUDAE_PLUGINS` overrides the path for tests and VMs. A missing file means no plugins and the built-in defaults.
+`$XDG_STATE_HOME/dome/plugins.toml`, never shipped. `DOME_PLUGINS` overrides the path for tests and VMs. A missing file means no plugins and the built-in defaults.
 
 ```toml
 load = ["tokyo", "borders-plus-plus", "drop-preview"]
@@ -58,21 +58,21 @@ accent = "#7aa2f7"
 ```
 
 - Order matters; later plugins override earlier ones (theme colors in particular).
-- A `[id]` table becomes `YUDAE_PLUGIN.options` in `hypr.lua`.
+- A `[id]` table becomes `DOME_PLUGIN.options` in `hypr.lua`.
 - Only plugins in `load` are activated. NixOS prebuilds the bundled Hyprland plugins regardless of the load list.
 
-Source folders are found in the repo `plugins/` first, then `$XDG_DATA_HOME/yudae/plugins/` for `plugin add`.
+Source folders are found in the repo `plugins/` first, then `$XDG_DATA_HOME/dome/plugins/` for `plugin add`.
 
 ## Kinds
 
-One adapter per kind in yudaemond. Plugins never touch the loader.
+One adapter per kind in dome. Plugins never touch the loader.
 
 ### hypr
 
 - `provides` has the `.so` or `.bin`. `hypr.lua` is optional and contains config only.
-- yudaemond writes `$XDG_STATE_HOME/yudae/hypr/plugins.lua`; `config/hypr/hyprland.lua` requires `generated.lua` last, which `dofile`s it. The generated file loads each current binary, sets `YUDAE_PLUGIN` (`id`, `dir`, `out`, `options`) and inlines the plugin's `hypr.lua`.
+- dome writes `$XDG_STATE_HOME/dome/hypr/plugins.lua`; `config/hypr/hyprland.lua` requires `generated.lua` last, which `dofile`s it. The generated file loads each current binary, sets `DOME_PLUGIN` (`id`, `dir`, `out`, `options`) and inlines the plugin's `hypr.lua`.
 - The NixOS desktop builds `agent-cursor`, `borders-plus-plus`, `drop-preview`, `lupa-hands` and `shadow` with the compiler and headers from `config.programs.hyprland.package`. The daemon receives their store directory in `DOME_HYPR_PLUGINS`. Each output includes a link to the exact source used for the build.
-- On reload, a current local build wins, including one forced by `yudae plugin build <id>`. Otherwise the daemon uses the bundled output only for a repository plugin whose source hash matches and whose declared files exist. Edited sources and plugins installed with `plugin add` build locally. The generated Lua and the live loader use the same output path.
+- On reload, a current local build wins, including one forced by `dome plugin build <id>`. Otherwise the daemon uses the bundled output only for a repository plugin whose source hash matches and whose declared files exist. Edited sources and plugins installed with `plugin add` build locally. The generated Lua and the live loader use the same output path.
 - The local stamp records the source hash, the version from `pkg-config --modversion hyprland` and the configured Hyprland store path (`DOME_HYPRLAND`). A new package invalidates local builds even when its version stays the same. Outside the service, the stamp falls back to the versions of aquamarine, hyprutils, hyprgraphics, hyprcursor and hyprlang.
 - The generated file opens with `if hl.version() ~= "<built for>" then return end`. The daemon only live-loads when `hyprctl version` matches the headers. The NixOS user unit tracks changes to Hyprland and the bundled outputs.
 - After a live load the daemon reloads the Hyprland config once so the plugin's `hypr.lua` options apply.
@@ -82,7 +82,7 @@ One adapter per kind in yudaemond. Plugins never touch the loader.
 
 - `provides` has `theme.toml`. It may use the same sections as the files under `settings/` (`[colors]`, `[weather]`, `[calendar]`, ...), so a key replaces the base value in its own section. Color keys must be color settings from `settings/*.toml`; values are `#rrggbb` or `#aarrggbb`. Boolean switches are allowed too. Set `surfaceRaised`, `surfaceHover` and `rule` in `[colors]`: every app, card, row and menu draws from them.
 - A theme may carry `wallpaper.jpg|png` (the full-res image applied with the look) and `cover.jpg` (that wallpaper cropped to 16:9 with the top bar drawn in the theme's palette). The picker's look row shows the cover, and the strip previews the wallpaper full screen before applying. `nix run .#build -- //daemon:theme-cover` then `target/bin/daemon/theme-cover [id...] [--force]` generates `cover.png` from the theme palette when a theme has no cover yet.
-- yudaemond merges themes in load order into `$XDG_STATE_HOME/yudae/theme.toml`.
+- dome merges themes in load order into `$XDG_STATE_HOME/dome/theme.toml`.
 - `providers/settings/config.zig` reads that file after the base files in `settings/`, so the shell retints live without a shell restart.
 
 ### shell
@@ -91,26 +91,26 @@ A shell plugin puts one line of text in a corner of every screen. It has no code
 
 - `text` is the line, up to 200 letters. `{agent}` becomes the name of the agent.
 - `at` is `top-left`, `top-right`, `bottom-left` (default) or `bottom-right`.
-- yudaemond publishes the loaded ones in `plugins.shell`; `desktop/shell/src/corner.rs` draws them. No `build`, `provides` or `requires`.
+- dome publishes the loaded ones in `plugins.shell`; `desktop/shell/src/corner.rs` draws them. No `build`, `provides` or `requires`.
 
 ### app
 
-- `build` renders the template into `$XDG_STATE_HOME/yudae/build/<id>/`; every `provides` path must exist afterwards.
+- `build` renders the template into `$XDG_STATE_HOME/dome/build/<id>/`; every `provides` path must exist afterwards.
 - Nothing is installed into `~/.config`; the app reads the rendered file from the state dir.
 
-Example: `plugins/foot/theme.ini` renders to `~/.local/state/yudae/build/foot/theme.ini`.
+Example: `plugins/foot/theme.ini` renders to `~/.local/state/dome/build/foot/theme.ini`.
 
 ### zsh
 
 - `provides` includes the `.zsh` entry. The first `.zsh` in `provides` is sourced.
-- yudaemond writes `$XDG_STATE_HOME/yudae/plugins.zsh` after every reload with one `source` line per loaded zsh plugin, in load order.
+- dome writes `$XDG_STATE_HOME/dome/plugins.zsh` after every reload with one `source` line per loaded zsh plugin, in load order.
 - `config/zsh/.zshrc` sources that generated file after oh-my-zsh when it exists, so a plugin change applies to the next interactive shell.
 - `plugins/minimal/prompt.zsh` is the full prompt: status, vi keymap, ssh, virtualenv, cwd, git branch, an info line and magic enter. `plugins/plain/prompt.zsh` is a compact single-line alternative; later zsh plugins in the load list win.
 - `plugins/complete/complete.zsh` binds Tab to accept the autosuggestion, then `fzf-completion`, then normal completion.
 
 ### daemon
 
-A compile-time provider. The loader still validates and builds its manifest, but the provider list in yudaemond decides what runs.
+A compile-time provider. The loader still validates and builds its manifest, but the provider list in dome decides what runs.
 
 ### wallpaper
 
@@ -142,31 +142,31 @@ curve = 3                           # optional 1..8, how gently it stops (rate 1
 - Wrap each frame in a synchronized update, `\x1b[?2026h` ... `\x1b[?2026l`: the daemon cuts a frame exactly there, so a frame is never shown half drawn. Without it frames are cut after 4 ms of silence.
 - Exit cleanly on `SIGTERM`. A crash restarts after 1 s; `exit(0)` freezes the last grid until `wallpaper.play`.
 - The program is stopped (`SIGSTOP`) whenever nothing shows it: no presenter, settled, paused, a pause rule, or system sleep.
-- Time is the daemon's: the program's clock (`clock_gettime`, `gettimeofday`, `time`) runs through yudaemond's scene clock, so settling slows the animation to a stop like a video and the lock resumes on the same frame. Animate from the clock, not from a frame counter, and sleep normally; sleeps stay real. Pace frames with `CLOCK_MONOTONIC_RAW` (`clock_gettime(4, ts)` through the FFI), which stays real, or the frame rate drops while the scene slows. A program that reads the clock without libc does not slow, it only stops.
+- Time is the daemon's: the program's clock (`clock_gettime`, `gettimeofday`, `time`) runs through dome's scene clock, so settling slows the animation to a stop like a video and the lock resumes on the same frame. Animate from the clock, not from a frame counter, and sleep normally; sleeps stay real. Pace frames with `CLOCK_MONOTONIC_RAW` (`clock_gettime(4, ts)` through the FFI), which stays real, or the frame rate drops while the scene slows. A program that reads the clock without libc does not slow, it only stops.
 - `ascii8` holds the 256 CP437 glyphs; `mono` adds Latin-1, arrows, box drawing, blocks, shapes and braille. A codepoint outside the set draws as a box. The atlases are `desktop/shell/assets/glyphs/*.png`, regenerated by hand with `atlas.py`.
-- Develop it in a terminal (`foot luajit scene.lua` shows what the wallpaper will), then `yudae plugin load <id>` and pick it in the wallpaper picker; `yudae wallpaper grid [frames]` prints the grid the daemon holds.
+- Develop it in a terminal (`foot luajit scene.lua` shows what the wallpaper will), then `dome plugin load <id>` and pick it in the wallpaper picker; `dome wallpaper grid [frames]` prints the grid the daemon holds.
 - The load list enables it; the picker lists only enabled wallpaper plugins.
 
 ## Commands
 
 ```
-yudae plugin list
-yudae plugin build <id>
-yudae plugin load <id>
-yudae plugin unload <id>
-yudae plugin theme <id>
-yudae plugin add <git-url>
-yudae plugin update <id>
-yudae plugin reload
+dome plugin list
+dome plugin build <id>
+dome plugin load <id>
+dome plugin unload <id>
+dome plugin theme <id>
+dome plugin add <git-url>
+dome plugin update <id>
+dome plugin reload
 ```
 
 - `load` and `unload` edit the TOML and reload immediately.
 - `theme <id>` loads one theme and unloads every other theme in one step; the wallpaper picker's theme row calls it. The `plugins` snapshot lists every installed theme under `themes` with its `active` flag and preview colors.
 - `build` forces one build, then reloads the generated Lua and live-loads Hyprland plugins.
-- `add` clones into `$XDG_DATA_HOME/yudae/plugins/<manifest id>`, records the commit in `$XDG_STATE_HOME/yudae/commits/<id>`, adds it to `load` and reloads. It prints kind, version, commit and path.
+- `add` clones into `$XDG_DATA_HOME/dome/plugins/<manifest id>`, records the commit in `$XDG_STATE_HOME/dome/commits/<id>`, adds it to `load` and reloads. It prints kind, version, commit and path.
 - `update` pulls an installed plugin, records the commit and reloads. Repository plugins are not pulled.
 - `reload` re-reads the list, rebuilds stale plugins, rewrites `hypr/plugins.lua`, `plugins.zsh`, merges themes and applies shell/app plugins.
-- `nix run .#run -- plugin` rebuilds every repository plugin through `yudaemond plugin build <id>` (make, or a copy of `provides`) into `$XDG_STATE_HOME/yudae/build/<id>`; it does not touch the load list.
+- `nix run .#run -- plugin` rebuilds every repository plugin through `dome plugin build <id>` (make, or a copy of `provides`) into `$XDG_STATE_HOME/dome/build/<id>`; it does not touch the load list.
 
 ## Tests
 

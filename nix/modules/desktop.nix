@@ -7,7 +7,7 @@
 let
   cfg = config.dome;
   desktop = cfg.desktop;
-  daemon = if cfg.guest.enable then "${cfg.checkout}/target/bin/daemon/yudaemond" else "${cfg.packages.dome}/bin/yudaemond";
+  daemon = if cfg.guest.enable then "${cfg.checkout}/target/bin/daemon/dome" else "${cfg.packages.dome}/bin/dome";
   tools = "/run/wrappers/bin:/etc/profiles/per-user/%u/bin:/run/current-system/sw/bin";
   hyprland = config.programs.hyprland.package;
   headers = lib.closePropagation ([ hyprland ] ++ hyprland.buildInputs);
@@ -41,8 +41,8 @@ let
     lib.concatMap bundledPlugin (lib.attrNames (builtins.readDir ../../plugins))
   );
   policy = pkgs.runCommand "dome-polkit-actions" { } ''
-    install -Dm644 ${../../system/systemd/system/org.yudae.policy} $out/share/polkit-1/actions/org.yudae.policy
-    substituteInPlace $out/share/polkit-1/actions/org.yudae.policy --replace-fail @daemon@ ${cfg.packages.dome}/bin/yudaemond
+    install -Dm644 ${../../system/systemd/system/org.dome.policy} $out/share/polkit-1/actions/org.dome.policy
+    substituteInPlace $out/share/polkit-1/actions/org.dome.policy --replace-fail @daemon@ ${cfg.packages.dome}/bin/dome
   '';
   greeter = pkgs.writeShellScript "dome-greeter" ''
     printf '\033[2J\033[H\033[?25l'
@@ -52,7 +52,7 @@ let
   '';
   session = pkgs.writeShellScript "dome-session" ''
     export DOTFILES_REPO=${cfg.checkout}
-    ${lib.optionalString desktop.lockAtStart "export YUDAE_LOCK_AT_START=1"}
+    ${lib.optionalString desktop.lockAtStart "export DOME_LOCK_AT_START=1"}
     exec ${cfg.checkout}/system/lockscreen/session "$HOME/.local/state/session.log" start-hyprland
   '';
 in
@@ -168,8 +168,8 @@ in
       '';
 
       systemd.user.services = {
-        yudaemond = {
-          description = "yudaemond shell backend";
+        dome = {
+          description = "dome shell backend";
           after = [ "default.target" ];
           wantedBy = [ "default.target" ];
           unitConfig.ConditionUser = cfg.user;
@@ -178,7 +178,7 @@ in
             PKG_CONFIG_PATH = headerPath;
             DOME_HYPRLAND = "${hyprland}";
             DOME_HYPR_PLUGINS = "${bundledPlugins}";
-            YUDAE_LAUNCHER_INDEX = lib.mkIf (!cfg.guest.enable) "${cfg.packages.dome}/share/yudae/launcher-index.bin.gz";
+            DOME_LAUNCHER_INDEX = lib.mkIf (!cfg.guest.enable) "${cfg.packages.dome}/share/dome/launcher-index.bin.gz";
             MALLOC_ARENA_MAX = "2";
             MALLOC_TRIM_THRESHOLD_ = "65536";
             XDG_SESSION_TYPE = "wayland";
@@ -195,11 +195,11 @@ in
             KillMode = "process";
           };
         };
-        yudae-plugins = {
+        dome-plugins = {
           description = "Reload plugins for the configured Hyprland";
           after = [
             "default.target"
-            "yudaemond.service"
+            "dome.service"
           ];
           wantedBy = [ "default.target" ];
           unitConfig.ConditionUser = cfg.user;
@@ -212,17 +212,17 @@ in
       };
 
       systemd.services = {
-        yudae-fsd = {
-          description = "yudae filesystem helper";
-          requires = [ "yudae-fsd.socket" ];
-          after = [ "yudae-fsd.socket" ];
-          environment.YUDAE_FSD_SOCKET = "/run/yudae/fsd.sock";
+        dome-fsd = {
+          description = "dome filesystem helper";
+          requires = [ "dome-fsd.socket" ];
+          after = [ "dome-fsd.socket" ];
+          environment.DOME_FSD_SOCKET = "/run/dome/fsd.sock";
           path = [
             config.nix.package
             pkgs.flatpak
           ];
           serviceConfig = {
-            ExecStart = "${cfg.packages.dome}/bin/yudaemond fsd";
+            ExecStart = "${cfg.packages.dome}/bin/dome fsd";
             Restart = "on-failure";
             RestartSec = 1;
             NoNewPrivileges = true;
@@ -237,7 +237,7 @@ in
           after = [ "dome-seat.socket" ];
           path = [ pkgs.util-linux ];
           serviceConfig = {
-            ExecStart = "${cfg.packages.dome}/bin/yudaemond seat";
+            ExecStart = "${cfg.packages.dome}/bin/dome seat";
             Restart = "on-failure";
             RestartSec = 1;
             NoNewPrivileges = true;
@@ -254,10 +254,10 @@ in
         };
       };
       systemd.sockets = {
-        yudae-fsd = {
-          description = "yudae filesystem helper socket";
+        dome-fsd = {
+          description = "dome filesystem helper socket";
           wantedBy = [ "sockets.target" ];
-          listenStreams = [ "/run/yudae/fsd.sock" ];
+          listenStreams = [ "/run/dome/fsd.sock" ];
           socketConfig = {
             SocketMode = "0666";
             DirectoryMode = "0755";

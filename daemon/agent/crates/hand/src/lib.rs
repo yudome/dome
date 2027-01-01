@@ -6,7 +6,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{collections::HashMap, path::PathBuf, sync::{Arc, Mutex, MutexGuard}, time::{Duration, Instant}};
 use tokio::io::AsyncBufReadExt;
-use yudae_client::Client;
+use dome_client::Client;
 
 mod tree;
 

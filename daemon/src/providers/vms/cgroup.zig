@@ -146,7 +146,7 @@ pub const Cgroup = struct {
 
 fn pathOf(allocator: Allocator, name: []const u8) ![]u8 {
 	const uid = std.os.linux.getuid();
-	return std.fmt.allocPrint(allocator, "/sys/fs/cgroup/user.slice/user-{d}.slice/user@{d}.service/yudae-vm-{s}", .{ uid, uid, name });
+	return std.fmt.allocPrint(allocator, "/sys/fs/cgroup/user.slice/user-{d}.slice/user@{d}.service/dome-vm-{s}", .{ uid, uid, name });
 }
 
 fn reclaimBytes(io: Io, allocator: Allocator, path: []const u8, bytes: u64) void {

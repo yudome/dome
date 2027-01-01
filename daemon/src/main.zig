@@ -421,7 +421,7 @@ const verbs = [_]Verb{
 	.{ .name = "sound", .run = soundVerb },
 	.{ .name = "clip", .run = clipVerb },
 	.{ .name = "fsd", .run = fsdVerb },
-	.{ .name = "yudae-fsd", .run = fsdVerb },
+	.{ .name = "dome-fsd", .run = fsdVerb },
 	.{ .name = "seat", .run = seatVerb },
 	.{ .name = "files-index", .run = files.command },
 };
@@ -511,7 +511,7 @@ pub fn main() !void {
 	if (std.mem.eql(u8, command, "--version")) {
 		var out: [128]u8 = undefined;
 		var writer = std.Io.File.stdout().writer(io, &out);
-		try writer.interface.print("yudaemond {s}\n", .{version.value});
+		try writer.interface.print("dome {s}\n", .{version.value});
 		try writer.interface.flush();
 		return;
 	}
@@ -521,7 +521,7 @@ pub fn main() !void {
 	}
 
 	if (!std.mem.eql(u8, command, "run")) {
-		std.debug.print("usage: yudae [--json] [run{s}]\n", .{usage});
+		std.debug.print("usage: dome [--json] [run{s}]\n", .{usage});
 		return;
 	}
 
@@ -550,7 +550,7 @@ fn agent(io: std.Io, gpa: std.mem.Allocator) !void {
 	self.* = .{ .io = io, .session = try proc.socketPath(io, gpa) };
 	const server = try ipc.Ipc.initAgent(gpa, io, .{ .ctx = self, .snapshot = Agent.snapshot }, try vmKey(io, gpa));
 	try server.startVsock(vsock.port);
-	std.debug.print("yudaemond agent on vsock {d}, session {s}\n", .{ vsock.port, self.session });
+	std.debug.print("dome agent on vsock {d}, session {s}\n", .{ vsock.port, self.session });
 	sleep.forever();
 }
 
@@ -580,7 +580,7 @@ fn run(io: std.Io) !void {
 	const lock_path = try std.fmt.allocPrint(allocator, "{s}.lock", .{socket_path});
 
 	var guard = (try sock.Lock.take(lock_path)) orelse {
-		std.debug.print("yudaemond already serves {s}\n", .{socket_path});
+		std.debug.print("dome already serves {s}\n", .{socket_path});
 		return;
 	};
 	defer guard.release();
@@ -763,7 +763,7 @@ fn run(io: std.Io) !void {
 	} else |err| std.debug.print("lupa: the planned jobs could not be read: {s}\n", .{@errorName(err)});
 	lockscreen_provider.on_lock = .{ .ctx = lupa_provider, .run = lupa.Lupa.interrupt };
 
-	std.debug.print("yudaemond listening on {s}\n", .{socket_path});
+	std.debug.print("dome listening on {s}\n", .{socket_path});
 
 	hub.ipc = try ipc.Ipc.init(allocator, io, socket_path, .{
 		.ctx = context,

@@ -12,7 +12,7 @@
     },
     {
       "do": "wait",
-      "until": "exec:pgrep -x yudaemond >/dev/null && sleep 4 && /home/user/dotfiles/target/bin/daemon/yudaemond state >/dev/null",
+      "until": "exec:pgrep -x dome >/dev/null && sleep 4 && /home/user/dotfiles/target/bin/daemon/dome state >/dev/null",
       "timeout": 60000
     },
     {
@@ -22,53 +22,53 @@
     },
     {
       "do": "wait",
-      "until": "exec:sleep 3 && /home/user/dotfiles/target/bin/daemon/yudaemond state >/dev/null",
+      "until": "exec:sleep 3 && /home/user/dotfiles/target/bin/daemon/dome state >/dev/null",
       "timeout": 60000
     },
     {
       "do": "exec",
-      "cmd": "mkdir -p /home/user/.local/share/yudae/plugins && cp -r /home/user/dotfiles/templates/_template-hypr /home/user/.local/share/yudae/plugins/ && mkdir -p /home/user/.local/state/yudae && printf 'load = [\"_template-hypr\"]\\n' > /home/user/.local/state/yudae/plugins.toml",
+      "cmd": "mkdir -p /home/user/.local/share/dome/plugins && cp -r /home/user/dotfiles/templates/_template-hypr /home/user/.local/share/dome/plugins/ && mkdir -p /home/user/.local/state/dome && printf 'load = [\"_template-hypr\"]\\n' > /home/user/.local/state/dome/plugins.toml",
       "code": 0
     },
     {
       "do": "exec",
-      "cmd": "/home/user/dotfiles/target/bin/daemon/yudaemond plugin reload",
+      "cmd": "/home/user/dotfiles/target/bin/daemon/dome plugin reload",
       "code": 0
     },
     {
       "do": "wait",
-      "until": "exec:test -f /home/user/.local/state/yudae/build/_template-hypr/stamp",
+      "until": "exec:test -f /home/user/.local/state/dome/build/_template-hypr/stamp",
       "timeout": 30000
     },
     {
       "do": "exec",
-      "cmd": "head -1 /home/user/.local/state/yudae/build/_template-hypr/stamp > /tmp/version-old",
+      "cmd": "head -1 /home/user/.local/state/dome/build/_template-hypr/stamp > /tmp/version-old",
       "code": 0
     },
     {
       "do": "exec",
-      "cmd": "export XDG_RUNTIME_DIR=/run/user/1000; mkdir -p /tmp/older /run/user/1000/systemd/user/yudaemond.service.d && tr '\\0' '\\n' < /proc/$(systemctl --user show -p MainPID --value yudaemond)/environ | sed -n 's/^PKG_CONFIG_PATH=//p' > /tmp/pkg-path && export PKG_CONFIG_PATH=$(cat /tmp/pkg-path) && sed 's/^Version:.*/Version: 0.56.2/' \"$(pkg-config --variable=pcfiledir hyprland)/hyprland.pc\" > /tmp/older/hyprland.pc && printf '[Service]\\nEnvironment=\"PKG_CONFIG_PATH=/tmp/older:%s\"\\n' \"$PKG_CONFIG_PATH\" > /run/user/1000/systemd/user/yudaemond.service.d/older.conf && systemctl --user daemon-reload && systemctl --user restart yudaemond && timeout 30 sh -c 'until /home/user/dotfiles/target/bin/daemon/yudaemond state >/dev/null 2>&1; do sleep 0.2; done'",
+      "cmd": "export XDG_RUNTIME_DIR=/run/user/1000; mkdir -p /tmp/older /run/user/1000/systemd/user/dome.service.d && tr '\\0' '\\n' < /proc/$(systemctl --user show -p MainPID --value dome)/environ | sed -n 's/^PKG_CONFIG_PATH=//p' > /tmp/pkg-path && export PKG_CONFIG_PATH=$(cat /tmp/pkg-path) && sed 's/^Version:.*/Version: 0.56.2/' \"$(pkg-config --variable=pcfiledir hyprland)/hyprland.pc\" > /tmp/older/hyprland.pc && printf '[Service]\\nEnvironment=\"PKG_CONFIG_PATH=/tmp/older:%s\"\\n' \"$PKG_CONFIG_PATH\" > /run/user/1000/systemd/user/dome.service.d/older.conf && systemctl --user daemon-reload && systemctl --user restart dome && timeout 30 sh -c 'until /home/user/dotfiles/target/bin/daemon/dome state >/dev/null 2>&1; do sleep 0.2; done'",
       "code": 0,
       "timeout": 60000
     },
     {
       "do": "exec",
-      "cmd": "/home/user/dotfiles/target/bin/daemon/yudaemond plugin reload",
+      "cmd": "/home/user/dotfiles/target/bin/daemon/dome plugin reload",
       "code": 0
     },
     {
       "do": "wait",
-      "until": "exec:test \"$(head -1 /home/user/.local/state/yudae/build/_template-hypr/stamp)\" = 0.56.2 && test \"$(cat /tmp/version-old)\" != 0.56.2",
+      "until": "exec:test \"$(head -1 /home/user/.local/state/dome/build/_template-hypr/stamp)\" = 0.56.2 && test \"$(cat /tmp/version-old)\" != 0.56.2",
       "timeout": 30000
     },
     {
       "do": "exec",
-      "cmd": "head -1 /home/user/.local/state/yudae/build/_template-hypr/stamp | grep -qx 0.56.2",
+      "cmd": "head -1 /home/user/.local/state/dome/build/_template-hypr/stamp | grep -qx 0.56.2",
       "code": 0
     },
     {
       "do": "exec",
-      "cmd": "export XDG_RUNTIME_DIR=/run/user/1000; rm /run/user/1000/systemd/user/yudaemond.service.d/older.conf && systemctl --user daemon-reload && systemctl --user restart yudaemond && timeout 30 sh -c 'until /home/user/dotfiles/target/bin/daemon/yudaemond state >/dev/null 2>&1; do sleep 0.2; done'",
+      "cmd": "export XDG_RUNTIME_DIR=/run/user/1000; rm /run/user/1000/systemd/user/dome.service.d/older.conf && systemctl --user daemon-reload && systemctl --user restart dome && timeout 30 sh -c 'until /home/user/dotfiles/target/bin/daemon/dome state >/dev/null 2>&1; do sleep 0.2; done'",
       "code": 0,
       "timeout": 60000
     }

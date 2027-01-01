@@ -7,12 +7,12 @@
 let
   cfg = config.dome;
   runtime = {
-    YUDAE_QEMU = "${pkgs.qemu_kvm}/bin/qemu-system-x86_64";
-    YUDAE_VIRTIOFSD = "${pkgs.virtiofsd}/bin/virtiofsd";
-    YUDAE_PASST = "${pkgs.passt}/bin/passt";
-    YUDAE_DNSMASQ = "${pkgs.dnsmasq}/bin/dnsmasq";
-    YUDAE_VIRGL = "${pkgs.virglrenderer}/libexec/virgl_render_server";
-    YUDAE_KWIN = "${pkgs.kdePackages.kwin}/bin/kwin_wayland";
+    DOME_QEMU = "${pkgs.qemu_kvm}/bin/qemu-system-x86_64";
+    DOME_VIRTIOFSD = "${pkgs.virtiofsd}/bin/virtiofsd";
+    DOME_PASST = "${pkgs.passt}/bin/passt";
+    DOME_DNSMASQ = "${pkgs.dnsmasq}/bin/dnsmasq";
+    DOME_VIRGL = "${pkgs.virglrenderer}/libexec/virgl_render_server";
+    DOME_KWIN = "${pkgs.kdePackages.kwin}/bin/kwin_wayland";
   };
 in
 {
@@ -33,7 +33,7 @@ in
       ];
       boot.extraModprobeConfig = "options kvm_intel nested=1";
       users.users.${cfg.user}.extraGroups = [ "kvm" ];
-      systemd.user.services = lib.mkIf cfg.desktop.enable { yudaemond.environment = runtime; };
+      systemd.user.services = lib.mkIf cfg.desktop.enable { dome.environment = runtime; };
       environment.systemPackages = [
         pkgs.qemu_kvm
         pkgs.virtiofsd

@@ -23,7 +23,7 @@ const Io = std.Io;
 const Writer = std.Io.Writer;
 const Hub = hubmod.Hub;
 
-const guest_state = "/run/yudae-state";
+const guest_state = "/run/dome-state";
 const black_ink = "#000000";
 const white_ink = "#ffffff";
 const State = struct {
@@ -497,7 +497,7 @@ pub const Ink = struct {
 	fn shareState(self: *Ink, a: Allocator, generation: u64) !void {
 		const source = self.wallpaper orelse return;
 		const path = source.active(source.ctx, a) orelse return;
-		const dir = try std.fmt.allocPrint(a, "{s}/yudae-state", .{proc.runtimeDir(self.io, a)});
+		const dir = try std.fmt.allocPrint(a, "{s}/dome-state", .{proc.runtimeDir(self.io, a)});
 		try std.Io.Dir.cwd().createDirPath(self.io, dir);
 
 		var image: []const u8 = path;
@@ -599,7 +599,7 @@ pub const Ink = struct {
 
 		if (!changed) return;
 
-		std.debug.print("yudaemond: ink {s} {s}\n", .{ output, colour });
+		std.debug.print("dome: ink {s} {s}\n", .{ output, colour });
 		self.persist();
 		self.hub.publish();
 	}

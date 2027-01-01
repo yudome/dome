@@ -10,15 +10,15 @@ const Io = std.Io;
 const Allocator = std.mem.Allocator;
 
 const usage =
-	\\usage: yudae mem [--json] [--seconds N] [--maps N] [name...]
-	\\       yudae mem measure [--seconds 45] [--json] [name...]
-	\\       yudae mem check [--profile host|vm] [--budget file] [--seconds N]
-	\\       yudae mem leak [--profile host|vm] [--budget file]
-	\\       yudae mem (blame|cpu) [surface] [--json] [--budget file]
+	\\usage: dome mem [--json] [--seconds N] [--maps N] [name...]
+	\\       dome mem measure [--seconds 45] [--json] [name...]
+	\\       dome mem check [--profile host|vm] [--budget file] [--seconds N]
+	\\       dome mem leak [--profile host|vm] [--budget file]
+	\\       dome mem (blame|cpu) [surface] [--json] [--budget file]
 	\\
 ;
 
-const default_names = [_][]const u8{ "dome-shell", "Hyprland", "yudaemond" };
+const default_names = [_][]const u8{ "dome-shell", "Hyprland", "dome" };
 
 pub const Kind = enum { heap, js, gpu, driver, shm, files, code };
 
@@ -170,7 +170,7 @@ fn serviceGroup(io: Io, allocator: Allocator, pid: i32) []const u8 {
 
 fn mainDaemon(io: Io, allocator: Allocator, pid: i32) bool {
 	const group = serviceGroup(io, allocator, pid);
-	if (!std.mem.endsWith(u8, group, "/yudaemond.service")) return false;
+	if (!std.mem.endsWith(u8, group, "/dome.service")) return false;
 	const path = std.fmt.allocPrint(allocator, "/proc/{d}/cmdline", .{pid}) catch return false;
 	const body = proc.readFileLimit(io, allocator, path, 4096) catch return false;
 	var args = std.mem.splitScalar(u8, body, 0);
@@ -190,7 +190,7 @@ fn readService(io: Io, allocator: Allocator, pid: i32) !?Sample {
 
 fn tracked(io: Io, allocator: Allocator, info: proc.ProcessInfo, names: []const []const u8, self_pid: i32) bool {
 	if (info.pid == self_pid or !wanted(info.name(), names)) return false;
-	return !std.mem.eql(u8, info.name(), "yudaemond") or mainDaemon(io, allocator, info.pid);
+	return !std.mem.eql(u8, info.name(), "dome") or mainDaemon(io, allocator, info.pid);
 }
 
 fn collect(io: Io, allocator: Allocator, names: []const []const u8, seconds: u64) ![]Sample {
@@ -225,7 +225,7 @@ fn collect(io: Io, allocator: Allocator, names: []const []const u8, seconds: u64
 				if (b.pid == info.pid and a.pid == info.pid) sample.spawns = @max(0, a.value - b.value);
 			};
 		}
-		if (std.mem.eql(u8, info.name(), "yudaemond")) {
+		if (std.mem.eql(u8, info.name(), "dome")) {
 			if (try readService(io, allocator, info.pid)) |service| {
 				sample.cgroup = service.cgroup;
 				sample.events = service.events;
@@ -556,7 +556,7 @@ fn probe(io: Io, pid: i32, detailed: bool) !Probe {
 			}
 		}
 		if (std.mem.eql(u8, info.name(), "Hyprland")) out.hypr = (out.hypr orelse 0) + info.ticks;
-		if (std.mem.eql(u8, info.name(), "yudaemond")) out.daemon = (out.daemon orelse 0) + info.ticks;
+		if (std.mem.eql(u8, info.name(), "dome")) out.daemon = (out.daemon orelse 0) + info.ticks;
 	}
 	return out;
 }
@@ -756,7 +756,7 @@ test "kindOf sorts mappings into buckets" {
 	try std.testing.expectEqual(Kind.gpu, kindOf("/dev/nvidiactl"));
 	try std.testing.expectEqual(Kind.driver, kindOf("/usr/lib/libnvidia-eglcore.so.620.73.04"));
 	try std.testing.expectEqual(Kind.driver, kindOf("/usr/lib/libLLVM.so.21.1"));
-	try std.testing.expectEqual(Kind.shm, kindOf("/memfd:yudae-wallpaper (deleted)"));
+	try std.testing.expectEqual(Kind.shm, kindOf("/memfd:dome-wallpaper (deleted)"));
 	try std.testing.expectEqual(Kind.code, kindOf("/usr/lib/libQt6Quick.so.6.12.1"));
 	try std.testing.expectEqual(Kind.files, kindOf("/usr/share/fonts/TTF/Font.ttf"));
 }
@@ -801,7 +801,7 @@ test "shell memory separates shared buffers from anonymous allocations" {
 	try std.testing.expectError(error.MissingMemoryCounters, parseMemory("VmRSS: 1000 kB\n"));
 }
 
-test "only the service daemon is reported as yudaemond" {
+test "only the service daemon is reported as dome" {
 	const io = std.testing.io;
 	var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
 	defer arena_state.deinit();

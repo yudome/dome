@@ -28,7 +28,7 @@ impl Tool for Observe {
     async fn run(self, cx: Ctx) -> Result<Out> {
         let mut extra = String::new();
         if self.sound {
-            let client = yudae_client::Client::new(crate::daemon::socket());
+            let client = dome_client::Client::new(crate::daemon::socket());
             match client.internal("lupa", "hear", &serde_json::json!({"on": true})).await {
                 Ok(_) => if let Ok(v) = client.internal("lupa", "heard", &serde_json::json!({})).await { extra = heard_lines(&v) },
                 Err(e) => extra = format!("\n(could not hear the computer: {e})"),

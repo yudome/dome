@@ -19,7 +19,7 @@ const usage =
     \\  mt temp rm NAME...               remove environments
     \\  An environment is removed after 24 hours without use or at the next boot (MALTA_TEMP_TTL_HOURS, 0 = keep until reboot).
     \\  This is NOT a sandbox: programs run as you and can read and change all your files.
-    \\  For code you don't trust use a Dome VM: yudae vm create
+    \\  For code you don't trust use a Dome VM: dome vm create
 ;
 
 const Meta = struct { created_ms: i64, last_used_ms: i64, boot_id: []const u8 };

@@ -13,13 +13,13 @@ Measured, not guessed.
 | idle RSS | under 8MB |
 | subprocess spawns at steady state | zero |
 
-The gates are measured on the headless daemon, `nix run .#build -- --release //daemon:yudaemond-headless`, binary `target/bin/daemon/yudaemond-headless`. That is the control-plane build used by CI and by tests that do not need the desktop providers. The full desktop daemon is measured separately and reported by `nix run .#bench` as information, because it carries the launcher index, icon cache and every UI provider.
+The gates are measured on the headless daemon, `nix run .#build -- --release //daemon:dome-headless`, binary `target/bin/daemon/dome-headless`. That is the control-plane build used by CI and by tests that do not need the desktop providers. The full desktop daemon is measured separately and reported by `nix run .#bench` as information, because it carries the launcher index, icon cache and every UI provider.
 
 ## Tools
 
 - `nix run .#build --` produces refreshable outputs under `target/` and keeps the shared results in `~/.cache/dome/buck2`, capped at 40 GB; see `docs/build.md`.
-- `nix run .#bench -- files` runs `yudaemond bench files`: it builds the synthetic file index, rebuilds it with the unchanged-folder reuse path, runs the folder stat scan, mmaps the index, and times name queries. `home` adds the real disk index build. It appends `bench/files.jsonl` and gates the synthetic throughput against `bench/baseline.json` (`files`).
-- `yudaemond bench` records binary size, start time, idle RSS, idle CPU over 60s, shell total RSS, and the top RAM/CPU hoggers with deltas against `bench/baseline.json`.
+- `nix run .#bench -- files` runs `dome bench files`: it builds the synthetic file index, rebuilds it with the unchanged-folder reuse path, runs the folder stat scan, mmaps the index, and times name queries. `home` adds the real disk index build. It appends `bench/files.jsonl` and gates the synthetic throughput against `bench/baseline.json` (`files`).
+- `dome bench` records binary size, start time, idle RSS, idle CPU over 60s, shell total RSS, and the top RAM/CPU hoggers with deltas against `bench/baseline.json`.
 - `nix run .#build` and `nix run .#bench` call the same tools and report the same numbers. Compilation is Buck2's, not a script.
 - `nix run .#bench` builds the headless daemon in release, starts it on a temporary runtime dir, measures it, and exits nonzero if a gate fails.
 
@@ -51,7 +51,7 @@ The home build is `2.94M` entries/s. Reuse rewrites the index from unchanged fol
 
 ## Wallpaper, measured 2026-11-25
 
-`yudae bench wallpaper <files>` times decoding; nothing is drawn. Budget:
+`dome bench wallpaper <files>` times decoding; nothing is drawn. Budget:
 
 | gate | budget |
 | --- | --- |
@@ -161,7 +161,7 @@ Superseded by a one-line Hyprland quirk. The guest compositor filtered ARGB out 
 
 ### VM image build
 
-`nix run .#run -- vm -- bench [tag]` runs `vm/images build --force` in `~/.cache/yudae-vm-bench` (`DOTFILES_VM_BENCH` moves it, `DOTFILES_VM_BENCH_CACHE` the cache) and appends one JSON line to `.bench/images.jsonl` (gitignored).
+`nix run .#run -- vm -- bench [tag]` runs `vm/images build --force` in `~/.cache/dome-vm-bench` (`DOTFILES_VM_BENCH` moves it, `DOTFILES_VM_BENCH_CACHE` the cache) and appends one JSON line to `.bench/images.jsonl` (gitignored).
 
 Old `vm/images` script (cloud image plus a provisioning VM) against the mkosi pipeline, with the NVIDIA bits (`conduit-guest`, headers, dkms), on this host:
 
@@ -202,7 +202,7 @@ The headless daemon still passes 3.6MB idle RSS and 9.1s cold build against 8MB/
 
 ## Disk scanner, measured 2026-11-11
 
-`nix run .#bench -- disk` builds a seeded synthetic tree, runs V0 sequential, V1 threaded and V2 io_uring batched statx at 1/2/4/8/16/nproc, plus V3 btrfs `TREE_SEARCH_V2`, keeps only exact versions, and writes every measured variant to `.bench/disk.jsonl`. The first accurate run seeds the `disk` block in `daemon/bench/baseline.json`; later runs fail when the winner drops under 80% of that baseline or the cache grows past twice its baseline. `--files=N` changes the tiny-file count, `--real` adds `$HOME`, and `--cold` drops the page cache through `yudae-fsd` (`org.yudae.fs.bench`) or directly when the benchmark itself runs as root.
+`nix run .#bench -- disk` builds a seeded synthetic tree, runs V0 sequential, V1 threaded and V2 io_uring batched statx at 1/2/4/8/16/nproc, plus V3 btrfs `TREE_SEARCH_V2`, keeps only exact versions, and writes every measured variant to `.bench/disk.jsonl`. The first accurate run seeds the `disk` block in `daemon/bench/baseline.json`; later runs fail when the winner drops under 80% of that baseline or the cache grows past twice its baseline. `--files=N` changes the tiny-file count, `--real` adds `$HOME`, and `--cold` drops the page cache through `dome-fsd` (`org.dome.fs.bench`) or directly when the benchmark itself runs as root.
 
 Measured in the VM, kernel 7.2.11, Zig 0.17.1, 20k tiny files:
 
@@ -220,14 +220,14 @@ Reference scanners ncdu, gdu, dua and hyperfine are reported when present. Insta
 
 ## Desktop memory, measured 2026-11-27
 
-`yudae mem` reads `/proc/<pid>/status` and `smaps` of dome-shell, Hyprland and yudaemond and splits private memory (PSS plus SwapPss) into heap, gpu (`/dev/nvidia*`, `/dev/dri`), driver (NVIDIA, LLVM, Mesa libraries), shm (memfd), files and code. It also reports swap (`VmSwap`), wakeups per second (voluntary context switches across the process tasks), child processes started from the daemon snapshot, and for yudaemond the service cgroup's `memory.events` and `memory.stat`. `--maps N` lists the N biggest mappings per process, `--json` for scripts. smaps of another user's process (guest Hyprland) is denied; the row then says `rss only`.
+`dome mem` reads `/proc/<pid>/status` and `smaps` of dome-shell, Hyprland and dome and splits private memory (PSS plus SwapPss) into heap, gpu (`/dev/nvidia*`, `/dev/dri`), driver (NVIDIA, LLVM, Mesa libraries), shm (memfd), files and code. It also reports swap (`VmSwap`), wakeups per second (voluntary context switches across the process tasks), child processes started from the daemon snapshot, and for dome the service cgroup's `memory.events` and `memory.stat`. `--maps N` lists the N biggest mappings per process, `--json` for scripts. smaps of another user's process (guest Hyprland) is denied; the row then says `rss only`.
 
-- `yudae mem measure [--seconds 45] [--json] [name...]` samples the default names over 45 s unless asked otherwise and prints the same rows with the service memory counters. `yudae mem --seconds 45 --json yudaemond` is the scriptable form.
+- `dome mem measure [--seconds 45] [--json] [name...]` samples the default names over 45 s unless asked otherwise and prints the same rows with the service memory counters. `dome mem --seconds 45 --json dome` is the scriptable form.
 
-- `yudae mem check [--profile host|vm]` gates RSS and CPU per process and the total against `daemon/mem.json`; exit 1 over budget or when one of the three is not running.
-- `yudae mem leak [--profile vm]` cycles the surfaces in `daemon/mem.json` through `dome-shell call`. After warmup it compares the lowest readings in the first and second halves of the measured rounds. Both anonymous and shared resident memory must stay within the `growthMb` increase independently. A failed IPC command or a missing process sample stops the test. The normal process budgets still apply after settling.
+- `dome mem check [--profile host|vm]` gates RSS and CPU per process and the total against `daemon/mem.json`; exit 1 over budget or when one of the three is not running.
+- `dome mem leak [--profile vm]` cycles the surfaces in `daemon/mem.json` through `dome-shell call`. After warmup it compares the lowest readings in the first and second halves of the measured rounds. Both anonymous and shared resident memory must stay within the `growthMb` increase independently. A failed IPC command or a missing process sample stops the test. The normal process budgets still apply after settling.
 - `nix run .#bench -- mem` runs `check --profile host` and the `mem-budget` VM scenario (`leak --profile vm` in a fresh guest); `nix run .#bench -- mem host` only the host check.
-- The vm profile allows yudaemond 6% CPU because a scenario's `wait until exec:` polls through the guest daemon while `check` measures; alone it idles at 0.7%.
+- The vm profile allows dome 6% CPU because a scenario's `wait until exec:` polls through the guest daemon while `check` measures; alone it idles at 0.7%.
 
 ### Find expensive surfaces
 
@@ -239,29 +239,29 @@ Run these in a test session with the Dome shell running. They close popups and o
 | `nix run .#run -- blame -- mem launcher` | Recheck the launcher to separate first-use cache costs from repeated growth. |
 | `nix run .#run -- blame -- cpu` | Sort by the total CPU increase above each surface's preceding idle interval. |
 | `nix run .#run -- blame -- cpu powerMenu` | Isolate the power menu and compare the shell, Hyprland and daemon CPU changes. |
-| `yudae mem --maps 10 dome-shell` | Inspect the largest current mappings by proportional memory size. |
+| `dome mem --maps 10 dome-shell` | Inspect the largest current mappings by proportional memory size. |
 
 
 Memory changes are relative to the sample before opening. RSS counts resident pages. The anonymous and shared columns show parts of RSS. The PSS column identifies the category with the largest positive change, weighting shared pages by the number of processes using them. For `shm` check window buffers. For `heap` inspect decoded assets and native allocations. Missing smaps data shows as unavailable. Background work and garbage collection can move these process-wide estimates in either direction. Use the leak test to confirm repeated growth.
 
 CPU uses measured process tick rates. Each idle interval and open interval lasts at least three times `stepMs` with a 500 ms minimum. The open interval includes IPC, creation and animations. A 100 point rise costs one core. A dash indicates an unavailable process. Missing IPC replies stop the run. A successful call alone cannot prove that a data-dependent widget was visible.
 
-For scripts use `yudae mem blame [surface] --json` or `yudae mem cpu [surface] --json`. Absolute process RSS in KiB is available as `rssKbWhileOpen` and `rssKbAfterClose`. The anonymous deltas remain `openKb` and `keptKb`. RSS and shared changes are `openRssKb`, `keptRssKb` and `keptSharedKb` in KiB. The memory report adds `openPssGrowth` and `keptPssGrowth` with category and KiB. CPU mode skips smaps. Absolute CPU fields retain their previous names. `idleCpu` and `extraCpu` give per-process baselines and changes.
+For scripts use `dome mem blame [surface] --json` or `dome mem cpu [surface] --json`. Absolute process RSS in KiB is available as `rssKbWhileOpen` and `rssKbAfterClose`. The anonymous deltas remain `openKb` and `keptKb`. RSS and shared changes are `openRssKb`, `keptRssKb` and `keptSharedKb` in KiB. The memory report adds `openPssGrowth` and `keptPssGrowth` with category and KiB. CPU mode skips smaps. Absolute CPU fields retain their previous names. `idleCpu` and `extraCpu` give per-process baselines and changes.
 
 Found and fixed:
 
 | cause | before | after |
 | --- | --- | --- |
-| picker strip decoded the 9 theme wallpapers (up to 7680x4320) at full size, kept forever | quickshell 1138MB after opening the picker (VM) | tiles from `yudaemond-tiles.sock`, only while shown |
+| picker strip decoded the 9 theme wallpapers (up to 7680x4320) at full size, kept forever | quickshell 1138MB after opening the picker (VM) | tiles from `dome-tiles.sock`, only while shown |
 | picker covers and previews at 1024/1280 sourceSize times the display scale | +110MB while open | +11MB, freed on close |
 | clipboard image preview at full size | unbounded | sized to the preview box |
 | every client parsed the full ~150KB snapshot per publish (vms, network, system tick each second) | 47 full snapshots in 15s, 7.4MB | delta lines, 1-10KB |
-| Hyprland, quickshell and yudaemond loaded Mesa's EGL beside NVIDIA's on an NVIDIA-only host | +26-35MB mapped per process | `__EGL_VENDOR_LIBRARY_FILENAMES` set in `system/lockscreen/session` (Hyprland) and `config/hypr/config/envs.lua` (its children) |
-| yudaemond ran EGL for every wallpaper apply, and the driver (NVIDIA shader compiler, Mesa LLVM, `/dev/nvidiactl`) stayed mapped after `eglTerminate` | 196-227MB, 222MB after one fade (guest) | 75MB at login, 106MB after three fades (guest); 97MB host. Stills and `fade` on the CPU and the compositor, login apply 126ms instead of 309-977ms |
+| Hyprland, quickshell and dome loaded Mesa's EGL beside NVIDIA's on an NVIDIA-only host | +26-35MB mapped per process | `__EGL_VENDOR_LIBRARY_FILENAMES` set in `system/lockscreen/session` (Hyprland) and `config/hypr/config/envs.lua` (its children) |
+| dome ran EGL for every wallpaper apply, and the driver (NVIDIA shader compiler, Mesa LLVM, `/dev/nvidiactl`) stayed mapped after `eglTerminate` | 196-227MB, 222MB after one fade (guest) | 75MB at login, 106MB after three fades (guest); 97MB host. Stills and `fade` on the CPU and the compositor, login apply 126ms instead of 309-977ms |
 
-Guest (2 cores, 2560x1440, GL): quickshell 204MB idle, 256MB after `mem leak` (15 surfaces, 5 rounds, no growth), Hyprland 145MB, yudaemond 213MB. The same leak run with the old picker: quickshell 1011MB, `FAIL`.
+Guest (2 cores, 2560x1440, GL): quickshell 204MB idle, 256MB after `mem leak` (15 surfaces, 5 rounds, no growth), Hyprland 145MB, dome 213MB. The same leak run with the old picker: quickshell 1011MB, `FAIL`.
 
-`yudae mem blame` in the guest, open MB: cpu 17.8, wallpaper 10.7, weather 10.6, network 10.5, launcher 9.8, notifications 9.0, the rest under 8.
+`dome mem blame` in the guest, open MB: cpu 17.8, wallpaper 10.7, weather 10.6, network 10.5, launcher 9.8, notifications 9.0, the rest under 8.
 
 The two lines above and the table are from the Quickshell shell, which `dome-shell` replaced on 2026-12-25. Measured side by side on the host GPU (sandbox, 1536x864, warm shader cache, bar and popups closed): Quickshell 200-220MB RSS, `dome-shell` 174MB, 162MB with `--profile ship`. In a guest without a GPU the drawing library compiles shaders in the process and keeps the window buffers there, so `dome-shell` reads higher (213MB) than Quickshell (187MB), whose buffers belong to the driver.
 

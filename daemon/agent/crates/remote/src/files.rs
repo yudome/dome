@@ -141,9 +141,9 @@ impl Taking {
 
 const NO_FOLLOW: i32 = if cfg!(target_os = "macos") { 0x100 } else if cfg!(target_arch = "aarch64") { 0x8000 } else { 0x20000 };
 
-async fn place(daemon: &yudae_client::Client, args: &Value) -> Result<PathBuf> { Ok(daemon.internal("files", "place", args).await?["path"].as_str().context("no such place")?.into()) }
+async fn place(daemon: &dome_client::Client, args: &Value) -> Result<PathBuf> { Ok(daemon.internal("files", "place", args).await?["path"].as_str().context("no such place")?.into()) }
 
-pub async fn answer(r: impl AsyncRead + Unpin, w: &mut (impl AsyncWrite + Unpin), may: impl Fn(bool) -> Result<()>, daemon: &yudae_client::Client) -> Result<Option<String>> {
+pub async fn answer(r: impl AsyncRead + Unpin, w: &mut (impl AsyncWrite + Unpin), may: impl Fn(bool) -> Result<()>, daemon: &dome_client::Client) -> Result<Option<String>> {
     let mut inbox = Inbox::new(r, HEAD);
     let ask = timeout(STILL, inbox.next()).await.context("nothing was said")??.unwrap_or(Value::Null);
     if let Some(g) = ask.get("get") {

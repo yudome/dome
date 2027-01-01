@@ -6,7 +6,7 @@ const path: [*:0]const u8 = "/org/freedesktop/login1";
 const interface: [*:0]const u8 = "org.freedesktop.login1.Manager";
 const member: [*:0]const u8 = "Inhibit";
 const signature: [*:0]const u8 = "ssss";
-const who: [*:0]const u8 = "yudae";
+const who: [*:0]const u8 = "dome";
 const read_signature: [*:0]const u8 = "h";
 
 extern fn fcntl(fd: c_int, cmd: c_int, ...) c_int;

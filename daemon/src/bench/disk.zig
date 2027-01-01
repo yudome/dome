@@ -184,7 +184,7 @@ pub fn run(io: Io, args: []const []const u8) !void {
 				}
 			}
 		} else {
-			std.debug.print("bench disk: cold cache needs yudae-fsd and org.yudae.fs.bench\n", .{});
+			std.debug.print("bench disk: cold cache needs dome-fsd and org.dome.fs.bench\n", .{});
 		}
 	}
 

@@ -15,7 +15,7 @@ pub const environment =
 	"export HYPRLAND_INSTANCE_SIGNATURE=$(ls -t /run/user/1000/hypr | head -1); ";
 
 pub fn env(sandbox: bool) []const u8 {
-	return if (sandbox) environment else "/home/user/dotfiles/vm/guest/yudae-wl ";
+	return if (sandbox) environment else "/home/user/dotfiles/vm/guest/dome-wl ";
 }
 
 /// One guest exec reply holds at most 32 MiB of JSON, and one shell argument 128 KiB, so files
@@ -241,7 +241,7 @@ test "guest paths must be absolute and quote free and the env matches the backen
 	try std.testing.expect(!safePath("/tmp/it's.png"));
 	try std.testing.expect(!safePath(""));
 	try std.testing.expect(std.mem.startsWith(u8, env(true), "export XDG_RUNTIME_DIR="));
-	try std.testing.expect(std.mem.endsWith(u8, env(false), "yudae-wl "));
+	try std.testing.expect(std.mem.endsWith(u8, env(false), "dome-wl "));
 }
 
 test "wait for a sleep returns without touching the guest" {
@@ -281,7 +281,7 @@ test "a push keeps nothing from one piece to the next" {
 
 	const path = try std.fmt.allocPrint(std.testing.allocator, ".zig-cache/tmp/{s}/big", .{tmp.sub_path});
 	defer std.testing.allocator.free(path);
-	const address = try std.fmt.allocPrint(std.testing.allocator, "/tmp/yudae-push-{d}", .{std.os.linux.getpid()});
+	const address = try std.fmt.allocPrint(std.testing.allocator, "/tmp/dome-push-{d}", .{std.os.linux.getpid()});
 	defer std.testing.allocator.free(address);
 	defer std.Io.Dir.cwd().deleteFile(io, address) catch {};
 

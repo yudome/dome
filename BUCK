@@ -6,9 +6,9 @@
     )
     for name, actual in {
         "build-index": "//daemon:build-index",
-        "daemon": "//daemon:yudaemond",
+        "daemon": "//daemon:dome",
         "daemon-c": "//daemon:daemon_c",
-        "daemon-headless": "//daemon:yudaemond-headless",
+        "daemon-headless": "//daemon:dome-headless",
         "daemon-tests": "//daemon:daemon-tests",
         "dome-app": "//apps/dome:bundle" if host_info().os.is_macos else "//apps/dome:dome-app",
         "dome": "//desktop/shell:shell",

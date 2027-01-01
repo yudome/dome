@@ -23,7 +23,7 @@ EDITS = {
     "rust-agent": ("daemon/agent/crates/client/src/lib.rs", "const _PROBE_{}: u8 = 1;", "//daemon/agent/crates/client:client"),
     "c-file": ("daemon/src/c/loud.c", "static int probe_{} __attribute__((unused));", "//:daemon"),
     "c-header": ("daemon/src/c/loud.h", "struct probe_{};", "//:daemon"),
-    "generated": ("daemon/src/c/clockshim.c", "static int probe_{} __attribute__((unused));", "//tools:yudae-clock.so"),
+    "generated": ("daemon/src/c/clockshim.c", "static int probe_{} __attribute__((unused));", "//tools:dome-clock.so"),
 }
 INFRA = ("buck2d", "(buck2-forkserver)", "/usr/bin/nativelink", "/bin/sh")
 

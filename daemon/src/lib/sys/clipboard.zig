@@ -250,7 +250,7 @@ pub fn killStray(io: Io, allocator: Allocator) void {
 }
 
 fn watchPath(io: Io, allocator: Allocator) ![]u8 {
-	return std.fmt.allocPrint(allocator, "{s}/yudaemond-clipwatch.pid", .{proc.runtimeDir(io, allocator)});
+	return std.fmt.allocPrint(allocator, "{s}/dome-clipwatch.pid", .{proc.runtimeDir(io, allocator)});
 }
 
 fn send(io: Io, argv: []const []const u8, text: []const u8) void {

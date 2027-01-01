@@ -14,7 +14,7 @@ const DRIFT: f64 = 0.0002;
 const FIRST: f64 = 8_000_000.0;
 
 pub fn program() -> PathBuf {
-    std::env::current_exe().ok().map(|p| p.with_file_name("yudaemond")).filter(|p| p.exists()).unwrap_or_else(|| "yudaemond".into())
+    std::env::current_exe().ok().map(|p| p.with_file_name("dome")).filter(|p| p.exists()).unwrap_or_else(|| "dome".into())
 }
 
 pub struct Pace { pub rate: f64, top: f64, steady: Instant, full: f64, trip: Duration, path: u64 }

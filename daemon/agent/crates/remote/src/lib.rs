@@ -20,7 +20,7 @@ use rights::{Right, Rights};
 use serde_json::{Value, json};
 use std::{collections::HashSet, path::PathBuf, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}}, time::Duration};
 use tokio::{io::{AsyncRead, AsyncWrite}, net::{UnixStream, unix::{OwnedReadHalf, OwnedWriteHalf}}, sync::{Semaphore, mpsc::{UnboundedSender, unbounded_channel}, watch}, task::JoinSet, time::{Instant, interval, interval_at, sleep_until, timeout}};
-use yudae_client::Client;
+use dome_client::Client;
 
 const HELLO: usize = 4 << 10;
 const LINE: usize = 256 << 10;

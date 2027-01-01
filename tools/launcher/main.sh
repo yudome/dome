@@ -270,7 +270,7 @@ run() {
 		vm)
 			[ "${1:-}" != -- ] || shift
 			if [ $# = 0 ]; then
-				echo 'usage: nix run .#vm -- images|ensure|overlay|snapshot|restore|backup|list|bench [tag] (running VMs: yudae vm)'
+				echo 'usage: nix run .#vm -- images|ensure|overlay|snapshot|restore|backup|list|bench [tag] (running VMs: dome vm)'
 				echo 'missing vm verb' >&2
 				exit 1
 			fi

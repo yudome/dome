@@ -3,7 +3,7 @@
 speechModel = "/etc/dome/speech/parakeet-ultra-Q8_0.gguf"
 speechLanguage = "auto"  # auto | en | es
 speechLanguages = ["en", "es"]
-speechVocabulary = ["Lupa", "Yudae", "Hyprland", "Ghostty", "Nautilus"]
+speechVocabulary = ["Lupa", "Dome", "Hyprland", "Ghostty", "Nautilus"]
 speechDevice = ""
 speechSilenceMs = 900  # 300..3000
 speechReview = false

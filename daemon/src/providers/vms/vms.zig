@@ -842,7 +842,7 @@ pub const Vms = struct {
 		var arena = std.heap.ArenaAllocator.init(self.allocator);
 		defer arena.deinit();
 		const a = arena.allocator();
-		const dir = std.fmt.allocPrint(a, "{s}/yudae-state", .{proc.runtimeDir(self.io, a)}) catch return;
+		const dir = std.fmt.allocPrint(a, "{s}/dome-state", .{proc.runtimeDir(self.io, a)}) catch return;
 		std.Io.Dir.cwd().createDirPath(self.io, dir) catch return;
 
 		const settings = proc.readFile(self.io, a, xdg.stateFile(self.io, a, "settings.lua")) catch "";
@@ -913,7 +913,7 @@ pub const Vms = struct {
 	/// Shares the host's wallpaper state read-only, so the guest daemon shows the same still
 	/// image and ink without decoding video or measuring.
 	fn startState(self: *Vms, vm: *Vm) bool {
-		const dir = std.fmt.allocPrint(self.allocator, "{s}/yudae-state", .{proc.runtimeDir(self.io, self.allocator)}) catch return false;
+		const dir = std.fmt.allocPrint(self.allocator, "{s}/dome-state", .{proc.runtimeDir(self.io, self.allocator)}) catch return false;
 		defer self.allocator.free(dir);
 		std.Io.Dir.cwd().createDirPath(self.io, dir) catch return false;
 		self.startShare(vm, dir, "state", &vm.state, true) catch return false;
@@ -950,7 +950,7 @@ pub const Vms = struct {
 		const script = try std.fs.path.join(self.allocator, &.{ repo, "vm", "audio-bridge" });
 		const idx = try std.fmt.allocPrint(self.allocator, "{d}", .{index});
 		const child = exec.spawn(self.io, .{
-			.argv = &.{ "setsid", "sh", script, idx, "yudae-vm" },
+			.argv = &.{ "setsid", "sh", script, idx, "dome-vm" },
 			.stdin = .ignore,
 			.stdout = .ignore,
 			.stderr = .ignore,
@@ -1378,7 +1378,7 @@ pub const Vms = struct {
 	fn guestThumb(self: *Vms, vm: *Vm, path: []const u8, allocator: Allocator) !void {
 		const command =
 			guest.environment ++
-			"timeout 3 grim -t jpeg -q 80 /tmp/yudae-thumb.jpg >/dev/null 2>&1; [ $? = 124 ] && exit 124; base64 -w0 /tmp/yudae-thumb.jpg";
+			"timeout 3 grim -t jpeg -q 80 /tmp/dome-thumb.jpg >/dev/null 2>&1; [ $? = 124 ] && exit 124; base64 -w0 /tmp/dome-thumb.jpg";
 
 		var text: []const u8 = "";
 		var attempts: usize = 0;
@@ -1474,18 +1474,18 @@ pub const Vms = struct {
 	fn recordVm(self: *Vms, args: json.Value, allocator: Allocator) ![]u8 {
 		const name = json.textAt(args, "name");
 		const action = json.textAt(args, "action");
-		const guest_file = "/tmp/yudae-rec.mp4";
+		const guest_file = "/tmp/dome-rec.mp4";
 
 		if (std.mem.eql(u8, action, "start")) {
-			const command = guest.environment ++ "pkill -INT -f 'wf-recorder.*yudae-rec' ; rm -f " ++ guest_file ++ "; " ++
-				"setsid wf-recorder -y -r 60 -f " ++ guest_file ++ " >/tmp/yudae-rec.log 2>&1 </dev/null & sleep 0.6; " ++
-				"pgrep -f 'wf-recorder.*yudae-rec' >/dev/null || { tail -3 /tmp/yudae-rec.log; exit 1; }";
+			const command = guest.environment ++ "pkill -INT -f 'wf-recorder.*dome-rec' ; rm -f " ++ guest_file ++ "; " ++
+				"setsid wf-recorder -y -r 60 -f " ++ guest_file ++ " >/tmp/dome-rec.log 2>&1 </dev/null & sleep 0.6; " ++
+				"pgrep -f 'wf-recorder.*dome-rec' >/dev/null || { tail -3 /tmp/dome-rec.log; exit 1; }";
 			if (try self.commandCode(allocator, name, command) != 0) return error.RecordFailed;
 			return allocator.dupe(u8, "{\"recording\":true}");
 		}
 		if (!std.mem.eql(u8, action, "stop")) return error.MissingArgs;
 
-		const stop = "pkill -INT -f 'wf-recorder.*yudae-rec'; for i in $(seq 50); do pgrep -f 'wf-recorder.*yudae-rec' >/dev/null || break; sleep 0.1; done; test -s " ++ guest_file;
+		const stop = "pkill -INT -f 'wf-recorder.*dome-rec'; for i in $(seq 50); do pgrep -f 'wf-recorder.*dome-rec' >/dev/null || break; sleep 0.1; done; test -s " ++ guest_file;
 		if (try self.commandCode(allocator, name, stop) != 0) return error.NoRecording;
 
 		const to = if (json.textAt(args, "to").len > 0)
@@ -1972,7 +1972,7 @@ pub const Vms = struct {
 	fn sandboxSocket(self: *Vms, name: []const u8) ![]u8 {
 		const sandbox_dir = try sandbox.dir(self.allocator, proc.runtimeDir(self.io, self.allocator), name);
 		defer self.allocator.free(sandbox_dir);
-		return std.fs.path.join(self.allocator, &.{ sandbox_dir, "yudaemond.sock" });
+		return std.fs.path.join(self.allocator, &.{ sandbox_dir, "dome.sock" });
 	}
 
 	fn repoOf(self: *Vms, vm: *const Vm) []const u8 {
@@ -2091,14 +2091,14 @@ pub const Vms = struct {
 		self.writeMeta(vm);
 	}
 
-	/// `--dev`: `<run dir>/bin/yudaemond` and `yudae` point at the repo's `target/bin/daemon/yudaemond`, first
+	/// `--dev`: `<run dir>/bin/dome` and `dome` point at the repo's `target/bin/daemon/dome`, first
 	/// on the sandbox's PATH, so the sandbox runs the daemon as built, with its `target/bin/lib` shim.
 	fn devBin(self: *Vms, allocator: Allocator, run_dir: []const u8, repo: []const u8) ![]const u8 {
-		const built = try std.fs.path.join(allocator, &.{ repo, "target", "bin", "daemon", "yudaemond" });
+		const built = try std.fs.path.join(allocator, &.{ repo, "target", "bin", "daemon", "dome" });
 		if (!proc.exists(self.io, built)) return error.NoDaemonBuild;
 		const bin = try std.fs.path.join(allocator, &.{ run_dir, "bin" });
 		try std.Io.Dir.cwd().createDirPath(self.io, bin);
-		for ([_][]const u8{ "yudaemond", "yudae" }) |link| {
+		for ([_][]const u8{ "dome", "dome" }) |link| {
 			const at = try std.fs.path.join(allocator, &.{ bin, link });
 			std.Io.Dir.cwd().deleteFile(self.io, at) catch {};
 			try std.Io.Dir.cwd().symLink(self.io, built, at, .{});
@@ -2263,7 +2263,7 @@ pub const Vms = struct {
 	}
 
 	fn guestSteps(self: *Vms, cid: u32, steps: []const stepsmod.Step, allocator: Allocator) !void {
-		const result = self.guestExec(cid, &.{ "yudaemond", "input", try inputmod.encode(allocator, steps) }, allocator) catch return error.GuestUnreachable;
+		const result = self.guestExec(cid, &.{ "dome", "input", try inputmod.encode(allocator, steps) }, allocator) catch return error.GuestUnreachable;
 		if (result.code != 0) return error.InputFailed;
 	}
 
@@ -2284,7 +2284,7 @@ pub const Vms = struct {
 		const lua = if (show)
 			try std.fmt.allocPrint(allocator, "local ws = hl.get_active_workspace() for _, w in ipairs(hl.get_windows()) do if w.pid == {d} then hl.dispatch(hl.dsp.window.move({{ window = w, workspace = ws.id, follow = false }})) hl.dispatch(hl.dsp.focus({{ window = w }})) end end", .{window_pid})
 		else
-			try std.fmt.allocPrint(allocator, "for _, w in ipairs(hl.get_windows()) do if w.pid == {d} then hl.dispatch(hl.dsp.window.move({{ window = w, workspace = \"special:yudae-sandbox\", follow = false }})) end end", .{window_pid});
+			try std.fmt.allocPrint(allocator, "for _, w in ipairs(hl.get_windows()) do if w.pid == {d} then hl.dispatch(hl.dsp.window.move({{ window = w, workspace = \"special:dome-sandbox\", follow = false }})) end end", .{window_pid});
 
 		const moved = try hypr.ctl(self.io, allocator, &.{ "eval", lua });
 		if (moved.code != 0) return error.SandboxViewFailed;
@@ -2490,9 +2490,9 @@ fn execArgs(allocator: Allocator, name: []const u8, command: []const u8) !json.V
 /// so other nested Hyprland windows are never matched.
 fn hostRule(io: Io, allocator: Allocator, enabled: bool) void {
 	const lua = if (enabled)
-		"if not _G.yudae_sandbox_rule then _G.yudae_sandbox_rule = hl.window_rule({ name = \"yudae-sandbox\", match = { class = \"aquamarine\" }, workspace = \"special:yudae-sandbox silent\", float = true, size = \"1536 864\", no_initial_focus = true, render_unfocused = true }) end _G.yudae_sandbox_rule:set_enabled(true)"
+		"if not _G.dome_sandbox_rule then _G.dome_sandbox_rule = hl.window_rule({ name = \"dome-sandbox\", match = { class = \"aquamarine\" }, workspace = \"special:dome-sandbox silent\", float = true, size = \"1536 864\", no_initial_focus = true, render_unfocused = true }) end _G.dome_sandbox_rule:set_enabled(true)"
 	else
-		"if _G.yudae_sandbox_rule then _G.yudae_sandbox_rule:set_enabled(false) end";
+		"if _G.dome_sandbox_rule then _G.dome_sandbox_rule:set_enabled(false) end";
 	const result = hypr.ctl(io, allocator, &.{ "eval", lua }) catch return;
 	result.deinit(allocator);
 }
@@ -2524,7 +2524,7 @@ fn validName(name: []const u8) bool {
 const used_save_ms: i64 = 60000;
 
 fn idleDestroyDefault() i64 {
-	const raw = std.c.getenv("YUDAE_VM_IDLE_DESTROY_MS") orelse return 86400000;
+	const raw = std.c.getenv("DOME_VM_IDLE_DESTROY_MS") orelse return 86400000;
 	return @max(std.fmt.parseInt(i64, std.mem.span(raw), 10) catch 86400000, 0);
 }
 

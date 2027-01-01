@@ -21,7 +21,7 @@ fn wanted(now: Rights, words: &[&str]) -> Result<Rights> {
 fn gate(dir: &Path) -> Gate {
     let run = dome_core::runtime_dir();
     let name = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default().trim().to_string();
-    Gate { keys: Keys::new(dir.into()), agent: run.join("agent.sock"), daemon: yudae_client::Client::new(run.with_file_name("yudaemond.sock")), name, screen: dome_remote::screen::program(), sessions: watch::Sender::default(), shells: Default::default() }
+    Gate { keys: Keys::new(dir.into()), agent: run.join("agent.sock"), daemon: dome_client::Client::new(run.with_file_name("dome.sock")), name, screen: dome_remote::screen::program(), sessions: watch::Sender::default(), shells: Default::default() }
 }
 
 async fn run(dir: &Path, relay: &str) -> Result<()> {

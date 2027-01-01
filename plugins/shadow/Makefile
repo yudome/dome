@@ -1,4 +1,4 @@
-OUT ?= $(or $(XDG_STATE_HOME),$(HOME)/.local/state)/yudae/build/shadow
+OUT ?= $(or $(XDG_STATE_HOME),$(HOME)/.local/state)/dome/build/shadow
 
 ifeq ($(CXX),g++)
     EXTRA_FLAGS = --no-gnu-unique

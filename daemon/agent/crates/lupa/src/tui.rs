@@ -4,7 +4,7 @@ use ratatui::{Frame, Terminal, backend::CrosstermBackend, buffer::Buffer, crosst
     layout::{Constraint, Layout, Position, Rect}, style::{Color, Style, Stylize}, text::{Line, Span}, widgets::{Block, BorderType, Clear, Padding, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, StatefulWidget, Widget}};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use yudae_client::Client;
+use dome_client::Client;
 use std::{io::Write, path::Path, time::{Duration, Instant}};
 use tokio::{io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines}, net::unix::{OwnedReadHalf, OwnedWriteHalf}};
 
@@ -690,7 +690,7 @@ async fn drive(sock: &Path, link: Link, private: bool) -> anyhow::Result<()> {
     let (tx, mut keys) = tokio::sync::mpsc::unbounded_channel();
     std::thread::spawn(move || while let Ok(e) = event::read() { if tx.send(e).is_err() { break } });
     let (found, mut lists) = tokio::sync::mpsc::unbounded_channel();
-    let desk = Client::new(dome_core::runtime_dir().with_file_name("yudaemond.sock"));
+    let desk = Client::new(dome_core::runtime_dir().with_file_name("dome.sock"));
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     let mut frame = tokio::time::interval(FRAME);
     frame.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);

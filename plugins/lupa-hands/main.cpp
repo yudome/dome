@@ -772,7 +772,7 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     HyprlandAPI::registerHyprCtlCommand(handle_, IPC::Socket1::SCommand{
         .name = "lupa", .match = IPC::Socket1::COMMAND_MATCH_PREFIX,
         .handler = [](const IPC::Socket1::SRequest& r) { return IPC::Socket1::SResponse(run(r.command)); }});
-    return {"lupa-hands", "Pointer and keys for one window, without focus and beside the user's own", "yudae", "1.0.0"};
+    return {"lupa-hands", "Pointer and keys for one window, without focus and beside the user's own", "dome", "1.0.0"};
 }
 
 APICALL EXPORT void PLUGIN_EXIT() {

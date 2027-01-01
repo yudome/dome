@@ -135,10 +135,10 @@ pub const Stills = struct {
 		defer self.allocator.free(z);
 
 		const pick = wallmod.analyse(z) orelse {
-			std.debug.print("yudaemond: still pick failed for {s}\n", .{path});
+			std.debug.print("dome: still pick failed for {s}\n", .{path});
 			return;
 		};
-		std.debug.print("yudaemond: still pick {s} frame={d:.3}s settle={d}ms curve={d} over {d} frames\n", .{ path, pick.frame, pick.settle_ms, pick.curve, pick.frames });
+		std.debug.print("dome: still pick {s} frame={d:.3}s settle={d}ms curve={d} over {d} frames\n", .{ path, pick.frame, pick.settle_ms, pick.curve, pick.frames });
 
 		self.mutex.lockUncancelable(self.io);
 		const slot = self.entryFor(path);

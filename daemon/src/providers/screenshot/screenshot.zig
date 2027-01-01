@@ -287,7 +287,7 @@ pub const Screenshot = struct {
 			.wait_ms = @intFromFloat(std.math.clamp(json.numberAt(args, "wait"), 0, max_wait_ms)),
 		}, capture_timeout_ms);
 		if (hypr.locked(self.io, a)) return error.Locked;
-		const folder = try std.fmt.allocPrint(a, "{s}/yudae-frames", .{proc.runtimeDir(self.io, a)});
+		const folder = try std.fmt.allocPrint(a, "{s}/dome-frames", .{proc.runtimeDir(self.io, a)});
 		const cwd = std.Io.Dir.cwd();
 		cwd.createDir(self.io, folder, @enumFromInt(0o700)) catch |err| if (err != error.PathAlreadyExists) return err;
 		const frame = self.frames.fetchAdd(1, .monotonic) + 1;
@@ -521,7 +521,7 @@ pub const Screenshot = struct {
 		};
 		defer self.allocator.free(encoded);
 
-		const path = std.fmt.allocPrint(self.allocator, "{s}/yudae-ocr-{d}.png", .{ proc.runtimeDir(self.io, self.allocator), std.Io.Clock.real.now(self.io).toMilliseconds() }) catch return;
+		const path = std.fmt.allocPrint(self.allocator, "{s}/dome-ocr-{d}.png", .{ proc.runtimeDir(self.io, self.allocator), std.Io.Clock.real.now(self.io).toMilliseconds() }) catch return;
 		defer self.allocator.free(path);
 		defer std.Io.Dir.cwd().deleteFile(self.io, path) catch {};
 
@@ -648,7 +648,7 @@ fn savePath(io: Io, allocator: Allocator, dir: []const u8, pattern: []const u8) 
 }
 
 fn tempPath(io: Io, allocator: Allocator) ![]u8 {
-	return std.fmt.allocPrint(allocator, "{s}/yudae-shot-{d}.png", .{ proc.runtimeDir(io, allocator), std.Io.Clock.real.now(io).toMilliseconds() });
+	return std.fmt.allocPrint(allocator, "{s}/dome-shot-{d}.png", .{ proc.runtimeDir(io, allocator), std.Io.Clock.real.now(io).toMilliseconds() });
 }
 
 fn discardTemp(io: Io, latest: ?Latest) void {
@@ -754,7 +754,7 @@ fn focusedOutput(io: Io, allocator: Allocator) ![]u8 {
 
 test "the snapshot carries the documented screenshot keys" {
 	const out = Out{
-		.latest = .{ .path = "/run/user/1000/yudae-shot-1.png", .width = 1920, .height = 1080, .saved = false, .monitor = "eDP-1" },
+		.latest = .{ .path = "/run/user/1000/dome-shot-1.png", .width = 1920, .height = 1080, .saved = false, .monitor = "eDP-1" },
 		.after = "thumbnail",
 		.thumb = .{ .ms = 6000, .corner = "bottomRight", .size = 220 },
 		.ocr = .{ .busy = false, .text = "" },
@@ -765,7 +765,7 @@ test "the snapshot carries the documented screenshot keys" {
 	try writer.print("{f}", .{std.json.fmt(out, .{})});
 
 	try std.testing.expectEqualStrings(
-		"{\"latest\":{\"path\":\"/run/user/1000/yudae-shot-1.png\",\"width\":1920,\"height\":1080,\"saved\":false,\"monitor\":\"eDP-1\"},\"after\":\"thumbnail\",\"thumb\":{\"ms\":6000,\"corner\":\"bottomRight\",\"size\":220},\"ocr\":{\"busy\":false,\"text\":\"\"}}",
+		"{\"latest\":{\"path\":\"/run/user/1000/dome-shot-1.png\",\"width\":1920,\"height\":1080,\"saved\":false,\"monitor\":\"eDP-1\"},\"after\":\"thumbnail\",\"thumb\":{\"ms\":6000,\"corner\":\"bottomRight\",\"size\":220},\"ocr\":{\"busy\":false,\"text\":\"\"}}",
 		writer.buffered(),
 	);
 }

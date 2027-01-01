@@ -4,17 +4,17 @@ const proc = @import("proc.zig");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
-/// `$XDG_STATE_HOME/yudae`, for what survives a restart.
+/// `$XDG_STATE_HOME/dome`, for what survives a restart.
 pub fn stateDir(io: Io, allocator: Allocator) []const u8 {
-	return join(allocator, proc.stateHome(io, allocator), "yudae");
+	return join(allocator, proc.stateHome(io, allocator), "dome");
 }
 
-/// `$XDG_CACHE_HOME/yudae`, for what can be rebuilt.
+/// `$XDG_CACHE_HOME/dome`, for what can be rebuilt.
 pub fn cacheDir(io: Io, allocator: Allocator) []const u8 {
-	return join(allocator, proc.cacheHome(io, allocator), "yudae");
+	return join(allocator, proc.cacheHome(io, allocator), "dome");
 }
 
-/// `/var/tmp/yudae-lockscreen/<machine-id>`, the folder the greeter user can read.
+/// `/var/tmp/dome-lockscreen/<machine-id>`, the folder the greeter user can read.
 pub fn profileDir(io: Io, allocator: Allocator) []const u8 {
 	const raw = proc.readFile(io, allocator, "/etc/machine-id") catch return profile_fallback;
 	defer allocator.free(raw);
@@ -23,8 +23,8 @@ pub fn profileDir(io: Io, allocator: Allocator) []const u8 {
 	return std.fmt.allocPrint(allocator, "{s}/{s}", .{ profile_root, id }) catch profile_fallback;
 }
 
-const profile_root = "/var/tmp/yudae-lockscreen";
-const profile_fallback = "/var/tmp/yudae-lockscreen/local";
+const profile_root = "/var/tmp/dome-lockscreen";
+const profile_fallback = "/var/tmp/dome-lockscreen/local";
 
 /// A file under the state folder, `rel` being relative to it.
 pub fn stateFile(io: Io, allocator: Allocator, rel: []const u8) []const u8 {
@@ -38,9 +38,9 @@ pub fn cacheFile(io: Io, allocator: Allocator, rel: []const u8) []const u8 {
 	return join(allocator, cacheDir(io, allocator), rel);
 }
 
-/// A file under `$XDG_DATA_HOME/yudae`, for what the user would miss.
+/// A file under `$XDG_DATA_HOME/dome`, for what the user would miss.
 pub fn dataFile(io: Io, allocator: Allocator, rel: []const u8) []const u8 {
-	return std.fmt.allocPrint(allocator, "{s}/yudae/{s}", .{ proc.dataHome(io, allocator), rel }) catch "/nonexistent";
+	return std.fmt.allocPrint(allocator, "{s}/dome/{s}", .{ proc.dataHome(io, allocator), rel }) catch "/nonexistent";
 }
 
 pub fn settingsDir(io: Io, allocator: Allocator) []const u8 {
@@ -121,8 +121,8 @@ test "the profile folder carries the machine id" {
 	defer arena.deinit();
 
 	const dir = profileDir(io, arena.allocator());
-	try std.testing.expect(std.mem.startsWith(u8, dir, "/var/tmp/yudae-lockscreen/"));
-	try std.testing.expect(dir.len > "/var/tmp/yudae-lockscreen/".len);
+	try std.testing.expect(std.mem.startsWith(u8, dir, "/var/tmp/dome-lockscreen/"));
+	try std.testing.expect(dir.len > "/var/tmp/dome-lockscreen/".len);
 }
 
 test "state and cache files sit under their XDG home" {
@@ -136,7 +136,7 @@ test "state and cache files sit under their XDG home" {
 	const cache = cacheFile(io, allocator, "launcher/usage.txt");
 
 	try std.testing.expect(std.fs.path.isAbsolute(state));
-	try std.testing.expect(std.mem.find(u8, state, "/yudae/hypr/plugins.lua") != null);
+	try std.testing.expect(std.mem.find(u8, state, "/dome/hypr/plugins.lua") != null);
 	try std.testing.expect(std.fs.path.isAbsolute(cache));
-	try std.testing.expect(std.mem.find(u8, cache, "/yudae/launcher/usage.txt") != null);
+	try std.testing.expect(std.mem.find(u8, cache, "/dome/launcher/usage.txt") != null);
 }

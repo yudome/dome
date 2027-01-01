@@ -493,7 +493,7 @@ const Fake = struct {
 test "a player on the bus is read and controlled over one connection" {
 	const allocator = std.testing.allocator;
 	const io = std.testing.io;
-	const socket = "/tmp/yudae-media-test-bus";
+	const socket = "/tmp/dome-media-test-bus";
 	std.Io.Dir.cwd().deleteFile(io, socket) catch {};
 	defer std.Io.Dir.cwd().deleteFile(io, socket) catch {};
 

@@ -58,7 +58,7 @@ fn optionalInt(cfg: configmod.Config, key: []const u8, min: i64, max: i64) !?i64
 	return number;
 }
 
-/// `yudaemond plugin manifest <dir>`: the manifest as the loader reads it, `theme` holding a theme's
+/// `dome plugin manifest <dir>`: the manifest as the loader reads it, `theme` holding a theme's
 /// `theme.toml`, or `{ok:false,error}` with the reason the loader would give.
 pub fn manifestJson(io: Io, arena: Allocator, dir: []const u8) ![]u8 {
 	const body = proc.readFile(io, arena, try std.fs.path.join(arena, &.{ dir, "plugin.toml" })) catch

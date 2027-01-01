@@ -838,6 +838,7 @@ dependencies = [
  "anyhow",
  "base64 0.23.1",
  "cc",
+ "dome-client",
  "dome-core",
  "dome-remote",
  "iroh",
@@ -849,7 +850,6 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
- "yudae-client",
 ]
 
 [[package]]
@@ -863,6 +863,16 @@ dependencies = [
  "serde_json",
  "tokio",
  "toml",
+]
+
+[[package]]
+name = "dome-client"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]
@@ -896,6 +906,7 @@ name = "dome-hand"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "dome-client",
  "dome-core",
  "dome-eyes",
  "futures",
@@ -904,7 +915,6 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
- "yudae-client",
  "zbus",
 ]
 
@@ -939,11 +949,11 @@ name = "dome-memory"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "dome-client",
  "futures",
  "serde",
  "serde_json",
  "tokio",
- "yudae-client",
 ]
 
 [[package]]
@@ -952,6 +962,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
+ "dome-client",
  "dome-core",
  "iroh",
  "ring",
@@ -959,7 +970,6 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
- "yudae-client",
 ]
 
 [[package]]
@@ -979,6 +989,7 @@ name = "dome-tools"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "dome-client",
  "dome-core",
  "dome-memory",
  "futures",
@@ -988,7 +999,6 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
- "yudae-client",
 ]
 
 [[package]]
@@ -2446,12 +2456,12 @@ name = "lupa"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "dome-client",
  "dome-core",
  "ratatui",
  "serde",
  "serde_json",
  "tokio",
- "yudae-client",
 ]
 
 [[package]]
@@ -6554,16 +6564,6 @@ dependencies = [
  "quote",
  "syn 3.0.15",
  "synstructure",
-]
-
-[[package]]
-name = "yudae-client"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
 ]
 
 [[package]]

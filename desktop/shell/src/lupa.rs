@@ -404,7 +404,7 @@ fn guide(s: &Dome, ui: &mut Ui<Dome>) -> Node<Dome> {
 fn cursor(s: &Dome, shape: &str, pixels: u32) -> Option<Picture> {
     s.lupa.hands.borrow_mut().entry((shape.into(), pixels)).or_insert_with(|| {
         let data = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".local/share")))?;
-        Picture::file(&data.join("yudae/lupa-cursors").join(&s.live.data.settings.lupa_cursor_variant).join(format!("{shape}.png")), pixels).map_err(|why| eprintln!("{why}")).ok()
+        Picture::file(&data.join("dome/lupa-cursors").join(&s.live.data.settings.lupa_cursor_variant).join(format!("{shape}.png")), pixels).map_err(|why| eprintln!("{why}")).ok()
     }).clone()
 }
 

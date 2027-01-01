@@ -129,7 +129,7 @@ static void send_mods(struct state *s, xkb_mod_mask_t also) {
 
 static int use_map(struct state *s, struct xkb_keymap *map) {
 	char *text = xkb_keymap_get_as_string(map, XKB_KEYMAP_FORMAT_TEXT_V1);
-	int fd = text ? memfd_create("yudae-keymap", MFD_CLOEXEC) : -1;
+	int fd = text ? memfd_create("dome-keymap", MFD_CLOEXEC) : -1;
 	size_t size = text ? strlen(text) + 1 : 0;
 	int ok = fd >= 0 && write(fd, text, size) == (ssize_t)size;
 	if (ok) {

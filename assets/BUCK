@@ -51,10 +51,10 @@ launcher_index(
     out = "launcher-index.bin.gz",
     shell = _SHELL,
     srcs = {
-        "yudae/launcher-index-src/cldr/release-49/{}.xml".format(lang): ":{}.xml".format(lang)
+        "dome/launcher-index-src/cldr/release-49/{}.xml".format(lang): ":{}.xml".format(lang)
         for lang in _WORDS
     } | {
-        "yudae/launcher-index-src/" + name: ":" + name
+        "dome/launcher-index-src/" + name: ":" + name
         for name in ["emoji-test-16.0.txt", "kaomoji-dataset-1.0.6.tgz"]
     },
     tool = "//daemon:build-index",

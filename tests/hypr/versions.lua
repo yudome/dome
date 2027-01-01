@@ -5,10 +5,10 @@ local tmp = os.tmpname()
 package.path = root .. "/config/hypr/?.lua;" .. package.path
 
 os.remove(tmp)
-os.execute("mkdir -p '" .. tmp .. "/yudae/hypr'")
+os.execute("mkdir -p '" .. tmp .. "/dome/hypr'")
 
 package.preload["lib.env"] = function ()
-    return { repo = root, guest = false, sandbox = false, state = tmp .. "/yudae" }
+    return { repo = root, guest = false, sandbox = false, state = tmp .. "/dome" }
 end
 
 local env = dofile(root .. "/config/hypr/lib/env.lua")
@@ -55,7 +55,7 @@ assert(loadfile(root .. "/config/hypr/hyprland.lua"), "hyprland.lua parses")
 assert(modules > 0, "hyprland.lua requires modules")
 
 local function persisted()
-    local handle = assert(io.open(tmp .. "/yudae/hypr/versions.json", "r"))
+    local handle = assert(io.open(tmp .. "/dome/hypr/versions.json", "r"))
     local body = handle:read("*a")
     handle:close()
     return body

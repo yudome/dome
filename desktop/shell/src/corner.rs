@@ -7,7 +7,7 @@ pub fn changed(s: &Dome, act: &mut Act) { if s.live.data.plugins.shell.is_empty(
 
 fn draw(s: &Dome, _: &mut Ui<Dome>) -> Node<Dome> {
     let d = &s.live.data;
-    let agent = if d.agent_name.is_empty() { "yudae" } else { &d.agent_name };
+    let agent = if d.agent_name.is_empty() { "dome" } else { &d.agent_name };
     let stack = |at: &'static str, side: Place| Box::column().across(side).gap(space::OUT).children(d.plugins.shell.iter().filter(move |c| c.at == at).map(move |c| {
         Box::row().pad_x(space::OUT).pad_y(space::CORNER).color(color::GLASS).border(line::HAIR, color::DIM).child(Text::new(c.text.replace("{agent}", agent)).style(text::LABEL).color(color::MUTED)).key(format!("corner {}", c.id))
     }));

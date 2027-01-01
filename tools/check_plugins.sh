@@ -2,9 +2,9 @@
 . "${BASH_SOURCE[0]%/*}/lib.sh"
 
 repo=${TEST_SRCDIR:-$ROOT}
-daemon=${DOME_DAEMON:-${TEST_SRCDIR:+$TEST_SRCDIR/daemon/yudaemond}}
-daemon=${daemon:-$BIN/daemon/yudaemond}
-[ -f "$daemon" ] || die 'build yudaemond first: it validates the manifest'
+daemon=${DOME_DAEMON:-${TEST_SRCDIR:+$TEST_SRCDIR/daemon/dome}}
+daemon=${daemon:-$BIN/daemon/dome}
+[ -f "$daemon" ] || die 'build dome first: it validates the manifest'
 work=$(mktemp -d)
 trap 'rm -rf "${work:?}"' EXIT
 hyprland=$(pkg-config --modversion hyprland 2>/dev/null || true)
@@ -106,7 +106,7 @@ for group in plugins templates; do
 		[ -d "$plugin" ] || continue
 		plugin=${plugin%/} name=$(basename "$plugin") count=$((count + 1))
 		manifest=$("$daemon" plugin manifest "$plugin" || true)
-		jq -e .ok <<<"$manifest" >/dev/null 2>&1 || fail "$(field '.error // "yudaemond rejected plugin.toml"' 2>/dev/null)"
+		jq -e .ok <<<"$manifest" >/dev/null 2>&1 || fail "$(field '.error // "dome rejected plugin.toml"' 2>/dev/null)"
 		mapfile -t provides < <(field '.provides[]?')
 		wanted=$(field '.hyprland // ""')
 		[ -z "$wanted" ] || check_version "$wanted"

@@ -15,11 +15,11 @@ const files = @import("../../lib/fs/build.zig");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 
-const scan_action = "org.yudae.fs.scan";
-const remove_action = "org.yudae.fs.remove";
-const bench_action = "org.yudae.fs.bench";
-const packages_action = "org.yudae.packages.manage";
-const follow_action = "org.yudae.fs.follow";
+const scan_action = "org.dome.fs.scan";
+const remove_action = "org.dome.fs.remove";
+const bench_action = "org.dome.fs.bench";
+const packages_action = "org.dome.packages.manage";
+const follow_action = "org.dome.fs.follow";
 
 const Peer = extern struct {
 	pid: i32,
@@ -27,16 +27,16 @@ const Peer = extern struct {
 	gid: u32,
 };
 
-extern fn yudae_polkit_check(pidfd: c_int, uid: c_int, gid: c_int, action: [*:0]const u8, detail: [*:0]const u8, error_out: [*]u8, error_len: c_ulong) c_int;
+extern fn dome_polkit_check(pidfd: c_int, uid: c_int, gid: c_int, action: [*:0]const u8, detail: [*:0]const u8, error_out: [*]u8, error_len: c_ulong) c_int;
 
 pub fn run(io: Io) !void {
 	if (linux.geteuid() != 0) return error.RootRequired;
 	const allocator = std.heap.smp_allocator;
 	const socket_path = guardmod.fsdSocket();
-	const socket_dir = std.fs.path.dirname(socket_path) orelse "/run/yudae";
+	const socket_dir = std.fs.path.dirname(socket_path) orelse "/run/dome";
 
 	std.Io.Dir.cwd().createDirPath(io, socket_dir) catch {};
-	if (std.mem.eql(u8, socket_dir, "/run/yudae")) {
+	if (std.mem.eql(u8, socket_dir, "/run/dome")) {
 		chmodPath(socket_dir, 0o755);
 		cleanupScans(io, socket_dir);
 	}
@@ -49,7 +49,7 @@ pub fn run(io: Io) !void {
 	}
 	defer server.close();
 
-	std.debug.print("yudae-fsd listening on {s}\n", .{socket_path});
+	std.debug.print("dome-fsd listening on {s}\n", .{socket_path});
 
 	while (true) {
 		const fd = server.accept() catch continue;
@@ -387,7 +387,7 @@ fn authorize(pidfd: i32, uid: u32, gid: u32, action: []const u8, detail_text: []
 	detail_z[detail_text.len] = 0;
 
 	var error_buffer: [512]u8 = @splat(0);
-	const verdict = yudae_polkit_check(
+	const verdict = dome_polkit_check(
 		pidfd,
 		@intCast(uid),
 		@intCast(gid),

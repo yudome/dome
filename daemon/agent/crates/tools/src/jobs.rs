@@ -33,7 +33,7 @@ impl Tool for Jobs {
     fn reads(&self) -> bool { matches!(self.what, Do::List) }
     fn say(&self) -> String { if self.reads() { "Looking at the planned jobs".into() } else { "Planning".into() } }
     async fn run(self, cx: Ctx) -> Result<Out> {
-        let desk = yudae_client::Client::new(crate::daemon::socket());
+        let desk = dome_client::Client::new(crate::daemon::socket());
         match self.what {
             Do::List => {
                 let v = desk.internal("lupa", "shelf", &json!({"tab": "jobs"})).await.map_err(worded)?;
@@ -71,7 +71,7 @@ register!(Jobs);
 mod tests {
     #[test]
     fn a_refused_time_says_what_to_give() {
-        assert_eq!(super::worded("yudaemond refused: BadTime").to_string(), "at is a 24 hour time like 09:00");
-        assert_eq!(super::worded("yudaemond refused: Busy").to_string(), "yudaemond refused: Busy");
+        assert_eq!(super::worded("dome refused: BadTime").to_string(), "at is a 24 hour time like 09:00");
+        assert_eq!(super::worded("dome refused: Busy").to_string(), "dome refused: Busy");
     }
 }

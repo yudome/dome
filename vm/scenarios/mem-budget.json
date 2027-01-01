@@ -5,11 +5,11 @@
     { "do": "wait", "until": "exec:pgrep -x dome-shell", "timeout": 60000 },
     { "do": "wait", "until": "exec:export XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1 HYPRLAND_INSTANCE_SIGNATURE=$(ls /run/user/1000/hypr | head -1); hyprctl layers | grep -q 'namespace: bar,'", "timeout": 30000 },
     { "do": "sleep", "ms": 15000 },
-    { "do": "exec", "cmd": "export XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1; rm -f /tmp/mem-leak.txt; setsid sh -c '~/dotfiles/target/bin/daemon/yudaemond mem leak --profile vm >/tmp/mem-leak.txt 2>&1; echo exit=$? >>/tmp/mem-leak.txt' </dev/null >/dev/null 2>&1 &", "code": 0 },
+    { "do": "exec", "cmd": "export XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1; rm -f /tmp/mem-leak.txt; setsid sh -c '~/dotfiles/target/bin/daemon/dome mem leak --profile vm >/tmp/mem-leak.txt 2>&1; echo exit=$? >>/tmp/mem-leak.txt' </dev/null >/dev/null 2>&1 &", "code": 0 },
     { "do": "wait", "until": "exec:grep -q '^exit=' /tmp/mem-leak.txt", "timeout": 400000 },
     { "do": "exec", "cmd": "cat /tmp/mem-leak.txt; grep -q '^exit=0' /tmp/mem-leak.txt", "code": 0 },
     { "do": "exec", "cmd": "export XDG_RUNTIME_DIR=/run/user/1000 HYPRLAND_INSTANCE_SIGNATURE=$(ls /run/user/1000/hypr | head -1); layers=$(hyprctl layers) || exit 1; echo \"$layers\" | grep -q 'namespace: bar,' && ! echo \"$layers\" | grep -Eq 'namespace: (launcher|powermenu)(,| |$)'", "code": 0 },
     { "do": "screenshot" }
   ],
-  "proof": "after cycling every shell surface, dome-shell stops growing and dome-shell, Hyprland and yudaemond stay inside the vm profile of daemon/mem.json"
+  "proof": "after cycling every shell surface, dome-shell stops growing and dome-shell, Hyprland and dome stay inside the vm profile of daemon/mem.json"
 }

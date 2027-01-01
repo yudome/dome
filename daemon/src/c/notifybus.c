@@ -225,7 +225,7 @@ static int method_info(sd_bus_message *m, void *userdata, sd_bus_error *error)
 	(void)userdata;
 	(void)error;
 
-	return sd_bus_reply_method_return(m, "ssss", "yudaemond", "yudae", "1.0", "1.2");
+	return sd_bus_reply_method_return(m, "ssss", "dome", "dome", "1.0", "1.2");
 }
 
 static const sd_bus_vtable vtable[] = {

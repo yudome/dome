@@ -42,7 +42,7 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
     const desired = try system.desired(ctx);
     const name = try ctx.path("preview-{d}", .{Io.Timestamp.now(ctx.io, .real).toMilliseconds()});
     ui.info("preview builds the system in {s} into a disposable guest; it says nothing about this machine's hardware", .{flake});
-    if (ctx.dry_run) return ui.info("dry run: would build the image, then run yudae vm create {s} --from <image>", .{name});
+    if (ctx.dry_run) return ui.info("dry run: would build the image, then run dome vm create {s} --from <image>", .{name});
     const cwd = Io.Dir.cwd();
     cwd.access(ctx.io, "/dev/kvm", .{ .read = true, .write = true }) catch {
         ui.err("/dev/kvm is not usable; VM preview needs KVM", .{});
@@ -63,8 +63,8 @@ pub fn run(ctx: *const Ctx, args: []const []const u8) !void {
     ui.info("building the image; this can take a few minutes", .{});
     try ctx.must(try ctx.nix(&.{ "build", "--impure", "--expr", expr, "--out-link", link }), .{});
     const image = files.real(ctx, link) orelse return error.Failed;
-    try ctx.must(&.{ "yudae", "vm", "create", name, "--from", image }, .{});
+    try ctx.must(&.{ "dome", "vm", "create", name, "--from", image }, .{});
     ui.success("preview guest {s} is running", .{name});
-    ui.plain("  screenshot: yudae vm screenshot {s} /tmp/{s}.png", .{ name, name });
-    ui.plain("  remove:     yudae vm destroy {s}", .{name});
+    ui.plain("  screenshot: dome vm screenshot {s} /tmp/{s}.png", .{ name, name });
+    ui.plain("  remove:     dome vm destroy {s}", .{name});
 }

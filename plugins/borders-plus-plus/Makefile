@@ -1,4 +1,4 @@
-OUT ?= $(or $(XDG_STATE_HOME),$(HOME)/.local/state)/yudae/build/borders-plus-plus
+OUT ?= $(or $(XDG_STATE_HOME),$(HOME)/.local/state)/dome/build/borders-plus-plus
 
 ifeq ($(CXX),g++)
     EXTRA_FLAGS = --no-gnu-unique

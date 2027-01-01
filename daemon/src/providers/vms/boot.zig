@@ -26,7 +26,7 @@ pub fn qemuEnv(allocator: Allocator, argv: []const []const u8, env: Env) ![]cons
 	if (!env.pulse_sink and env.alsa_config.len == 0 and env.virgl.len == 0) return argv;
 	var out: std.ArrayList([]const u8) = .empty;
 	try out.append(allocator, "env");
-	if (env.pulse_sink) try out.append(allocator, "PULSE_SINK=yudae-vm");
+	if (env.pulse_sink) try out.append(allocator, "PULSE_SINK=dome-vm");
 	if (env.virgl.len > 0) try out.append(allocator, try std.fmt.allocPrint(allocator, "RENDER_SERVER_EXEC_PATH={s}", .{env.virgl}));
 	if (env.alsa_config.len > 0) try out.append(allocator, try std.fmt.allocPrint(allocator, "ALSA_CONFIG_PATH={s}", .{env.alsa_config}));
 	try out.appendSlice(allocator, argv);
@@ -153,7 +153,7 @@ test "qemu runs bare without audio and behind env with a sink, alsa config or re
 	const pulse = try qemuEnv(a, argv, .{ .pulse_sink = true });
 	try std.testing.expectEqual(@as(usize, 5), pulse.len);
 	try std.testing.expectEqualStrings("env", pulse[0]);
-	try std.testing.expectEqualStrings("PULSE_SINK=yudae-vm", pulse[1]);
+	try std.testing.expectEqualStrings("PULSE_SINK=dome-vm", pulse[1]);
 	try std.testing.expectEqualStrings("qemu", pulse[2]);
 
 	const alsa = try qemuEnv(a, argv, .{ .alsa_config = "/r/vm/asound.conf" });
@@ -171,7 +171,7 @@ test "a launch that never makes its socket leaves no child behind" {
 	var slot: Sidecar = .{};
 	try std.testing.expectError(error.SocketTimeout, launch(io, &slot, .{
 		.argv = &.{ "sleep", "30" },
-		.socket = "/tmp/yudae-boot-test-missing.sock",
+		.socket = "/tmp/dome-boot-test-missing.sock",
 		.timeout_ms = 60,
 		.spawn_error = error.SpawnFailed,
 		.socket_error = error.SocketTimeout,
@@ -184,8 +184,8 @@ test "a launch whose binary is missing reports the spawn error and keeps no pid"
 	const io = std.testing.io;
 	var slot: Sidecar = .{};
 	try std.testing.expectError(error.SpawnFailed, launch(io, &slot, .{
-		.argv = &.{"/nonexistent/yudae-binary"},
-		.socket = "/tmp/yudae-boot-test-none.sock",
+		.argv = &.{"/nonexistent/dome-binary"},
+		.socket = "/tmp/dome-boot-test-none.sock",
 		.timeout_ms = 10,
 		.spawn_error = error.SpawnFailed,
 		.socket_error = error.SocketTimeout,
@@ -195,7 +195,7 @@ test "a launch whose binary is missing reports the spawn error and keeps no pid"
 
 test "a launch that makes its socket stays adopted until stopped" {
 	const io = std.testing.io;
-	const path = "/tmp/yudae-boot-test-ready.sock";
+	const path = "/tmp/dome-boot-test-ready.sock";
 	std.Io.Dir.cwd().deleteFile(io, path) catch {};
 	defer std.Io.Dir.cwd().deleteFile(io, path) catch {};
 	var slot: Sidecar = .{};
@@ -215,7 +215,7 @@ test "a launch that makes its socket stays adopted until stopped" {
 
 test "a qemu that never opens its qmp socket is killed and reaped" {
 	const io = std.testing.io;
-	const dir = "/tmp/yudae-boot-test-qemu";
+	const dir = "/tmp/dome-boot-test-qemu";
 	try Io.Dir.cwd().createDirPath(io, dir);
 	defer Io.Dir.cwd().deleteTree(io, dir) catch {};
 
@@ -244,7 +244,7 @@ test "a qemu that cannot spawn reports the spawn error" {
 	var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
 	defer arena.deinit();
 	try std.testing.expectError(error.QemuSpawnFailed, runQemu(io, arena.allocator(), .{
-		.argv = &.{"/nonexistent/yudae-qemu"},
+		.argv = &.{"/nonexistent/dome-qemu"},
 		.dir = "/tmp",
 		.name = "boot-test",
 		.mem_mb = 64,

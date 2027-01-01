@@ -20,9 +20,9 @@ const filesmod = @import("../files/files.zig");
 
 const settle_ms = 400;
 
-extern "c" fn yudae_xdg_type(path: [*:0]const u8, out: [*]u8, len: usize) c_int;
-extern "c" fn yudae_xdg_handlers(mime: [*:0]const u8, out: [*]u8, len: usize) c_int;
-extern "c" fn yudae_xdg_set_default(mime: [*:0]const u8, id: [*:0]const u8) c_int;
+extern "c" fn dome_xdg_type(path: [*:0]const u8, out: [*]u8, len: usize) c_int;
+extern "c" fn dome_xdg_handlers(mime: [*:0]const u8, out: [*]u8, len: usize) c_int;
+extern "c" fn dome_xdg_set_default(mime: [*:0]const u8, id: [*:0]const u8) c_int;
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -99,7 +99,7 @@ pub const Apps = struct {
 		const path = Io.Dir.cwd().realPathFileAlloc(self.io, try files.resolve(arena, wanted), arena) catch return error.NotFound;
 		if (files.hidden(path)) return error.Protected;
 		var buffer: [256]u8 = undefined;
-		const len = yudae_xdg_type(path.ptr, &buffer, buffer.len);
+		const len = dome_xdg_type(path.ptr, &buffer, buffer.len);
 		return .{ .path = path, .uri = try entrymod.fileUri(arena, path), .mime = if (len > 0) try arena.dupe(u8, buffer[0..@intCast(len)]) else "application/octet-stream" };
 	}
 
@@ -107,7 +107,7 @@ pub const Apps = struct {
 
 	fn handlers(arena: Allocator, mime: []const u8) !struct { default: []const u8, apps: []const Handler } {
 		const buffer = try arena.alloc(u8, 16 * 1024);
-		const len = yudae_xdg_handlers(try arena.dupeSentinel(u8, mime, 0), buffer.ptr, buffer.len);
+		const len = dome_xdg_handlers(try arena.dupeSentinel(u8, mime, 0), buffer.ptr, buffer.len);
 		var out: std.ArrayList(Handler) = .empty;
 		var lines = std.mem.splitScalar(u8, buffer[0..@intCast(@max(0, len))], '\n');
 		const first = lines.next() orelse "";
@@ -226,7 +226,7 @@ pub const Apps = struct {
 		const mime = json.textAt(args, "type");
 		if (std.mem.indexOfScalar(u8, mime, '/') == null) return error.BadType;
 		const id = try std.fmt.allocPrintSentinel(a, "{s}.desktop", .{try self.idOf(a, json.textAt(args, "app"))}, 0);
-		if (yudae_xdg_set_default(try a.dupeSentinel(u8, mime, 0), id) != 0) return error.NotSaved;
+		if (dome_xdg_set_default(try a.dupeSentinel(u8, mime, 0), id) != 0) return error.NotSaved;
 		const now = (try handlers(a, mime)).default;
 		if (!std.mem.eql(u8, now, id)) return error.Overridden;
 		if (programs.roleOf(mime)) |role| {

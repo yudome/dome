@@ -20,7 +20,7 @@ pub fn parse(line: []const u8) ?Request {
 }
 
 pub fn path(io: std.Io, allocator: std.mem.Allocator) ![]u8 {
-	return std.fmt.allocPrint(allocator, "{s}/yudaemond-tiles.sock", .{proc.runtimeDir(io, allocator)});
+	return std.fmt.allocPrint(allocator, "{s}/dome-tiles.sock", .{proc.runtimeDir(io, allocator)});
 }
 
 pub fn start(io: std.Io, allocator: std.mem.Allocator) !void {

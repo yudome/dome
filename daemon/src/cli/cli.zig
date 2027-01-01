@@ -26,7 +26,7 @@ pub fn state(io: Io, args: []const []const u8) !void {
 
 pub fn fetch(io: Io) ![]u8 {
 	return sock.state(io, std.heap.smp_allocator) catch |err| {
-		std.debug.print("{s}\n", .{if (err == error.NoReply) "yudaemond sent no state" else "yudaemond is not running"});
+		std.debug.print("{s}\n", .{if (err == error.NoReply) "dome sent no state" else "dome is not running"});
 		std.process.exit(2);
 	};
 }
@@ -36,11 +36,11 @@ fn callMessage(allocator: Allocator, target: []const u8, method: []const u8, arg
 	return std.fmt.allocPrint(allocator, "{f}", .{std.json.fmt(.{ .call = .{ .target = target, .method = method, .args = args } }, .{})});
 }
 
-/// `yudae wallpaper grid [frames]` reads frames from the grid socket, like a presenter, and prints
+/// `dome wallpaper grid [frames]` reads frames from the grid socket, like a presenter, and prints
 /// the last one as text. Connecting resumes a playing program, so later frames show it moving.
 pub fn wallpaper(io: Io, args: []const []const u8) !void {
 	if (args.len < 3 or !std.mem.eql(u8, args[2], "grid")) {
-		std.debug.print("usage: yudae wallpaper grid [frames]\n", .{});
+		std.debug.print("usage: dome wallpaper grid [frames]\n", .{});
 		std.process.exit(2);
 	}
 	const allocator = std.heap.smp_allocator;
@@ -48,7 +48,7 @@ pub fn wallpaper(io: Io, args: []const []const u8) !void {
 	const path = try grid.socketPath(io, allocator);
 	var buffer: [16]u8 = undefined;
 	var connection = sock.Connection.connect(path, &buffer) catch {
-		std.debug.print("no grid at {s}: yudaemond is not running a terminal wallpaper\n", .{path});
+		std.debug.print("no grid at {s}: dome is not running a terminal wallpaper\n", .{path});
 		std.process.exit(1);
 	};
 	defer connection.close();
@@ -77,7 +77,7 @@ pub fn wallpaper(io: Io, args: []const []const u8) !void {
 
 pub fn files(io: Io, args: []const []const u8) !void {
 	if (args.len < 3 or !std.mem.eql(u8, args[2], "rebuild")) {
-		std.debug.print("usage: yudae files rebuild\n", .{});
+		std.debug.print("usage: dome files rebuild\n", .{});
 		std.process.exit(2);
 	}
 	try send(io, "{\"cmd\":{\"launcher\":{\"rebuildFiles\":true}}}");
@@ -98,7 +98,7 @@ pub fn caffeine(io: Io, args: []const []const u8) !void {
 		!std.ascii.eqlIgnoreCase(text, "toggle") and
 		span.parse(text) == null)
 	{
-		std.debug.print("usage: yudae caff [on|off|<seconds|minutes|hours>]\n", .{});
+		std.debug.print("usage: dome caff [on|off|<seconds|minutes|hours>]\n", .{});
 		std.process.exit(2);
 	}
 
@@ -110,7 +110,7 @@ pub fn caffeine(io: Io, args: []const []const u8) !void {
 pub fn still(io: Io, args: []const []const u8) !void {
 	const script = try std.fmt.allocPrint(std.heap.smp_allocator, "{s}/daemon/still.py", .{proc.repo(io, std.heap.smp_allocator)});
 	const err = std.process.replace(io, .{ .argv = if (args.len > 2) &.{ "python3", script, args[2] } else &.{ "python3", script } });
-	std.debug.print("yudae still: {t}\n", .{err});
+	std.debug.print("dome still: {t}\n", .{err});
 	std.process.exit(1);
 }
 
@@ -121,7 +121,7 @@ pub fn lock(io: Io, _: []const []const u8) !void {
 pub fn shot(io: Io, args: []const []const u8) !void {
 	const kind = if (args.len > 2) args[2] else "";
 	if (!oneOf(kind, &.{ "full", "region", "ocr" })) {
-		std.debug.print("usage: yudae shot full|region|ocr\n", .{});
+		std.debug.print("usage: dome shot full|region|ocr\n", .{});
 		std.process.exit(2);
 	}
 
@@ -134,7 +134,7 @@ pub fn shot(io: Io, args: []const []const u8) !void {
 fn send(io: Io, line: []const u8) !void {
 	var read_buffer: [4096]u8 = undefined;
 	var connection = sock.daemon(io, &read_buffer) catch {
-		std.debug.print("yudaemond is not running\n", .{});
+		std.debug.print("dome is not running\n", .{});
 		std.process.exit(2);
 	};
 	defer connection.close();
@@ -190,16 +190,16 @@ pub fn doctor(io: Io, _: []const []const u8) !void {
 
 pub fn restart(io: Io, _: []const []const u8) !void {
 	const allocator = std.heap.smp_allocator;
-	const user = exec.run(io, allocator, &.{ "systemctl", "--user", "restart", "yudaemond" }) catch {
-		std.debug.print("yudae: systemctl is not available\n", .{});
+	const user = exec.run(io, allocator, &.{ "systemctl", "--user", "restart", "dome" }) catch {
+		std.debug.print("dome: systemctl is not available\n", .{});
 		std.process.exit(1);
 	};
 	defer user.deinit(allocator);
 	if (user.code != 0) {
-		const system = exec.run(io, allocator, &.{ "systemctl", "restart", "yudaemond" }) catch std.process.exit(1);
+		const system = exec.run(io, allocator, &.{ "systemctl", "restart", "dome" }) catch std.process.exit(1);
 		defer system.deinit(allocator);
 		if (system.code != 0) {
-			std.debug.print("yudae: restart failed: {s}", .{if (std.mem.find(u8, user.err, "not found") != null) system.err else user.err});
+			std.debug.print("dome: restart failed: {s}", .{if (std.mem.find(u8, user.err, "not found") != null) system.err else user.err});
 			std.process.exit(1);
 		}
 	}
@@ -210,13 +210,13 @@ pub fn restart(io: Io, _: []const []const u8) !void {
 			var buffer: [256]u8 = undefined;
 			const body = std.fmt.bufPrint(&buffer, "{{\"restarted\":true,\"pid\":{d}}}", .{pid}) catch return;
 			if (json_out) return printResult(io, body);
-			const line = std.fmt.bufPrint(&buffer, "yudaemond restarted, pid {d}", .{pid}) catch return;
+			const line = std.fmt.bufPrint(&buffer, "dome restarted, pid {d}", .{pid}) catch return;
 			return printResult(io, line);
 		}
 		sleep.ms(100);
 	}
 
-	std.debug.print("yudaemond did not come back within 10s\n", .{});
+	std.debug.print("dome did not come back within 10s\n", .{});
 	std.process.exit(1);
 }
 
@@ -255,7 +255,7 @@ pub fn bench(io: Io, args: []const []const u8) !void {
 
 pub fn plugin(io: Io, args: []const []const u8) !void {
 	if (args.len < 3) {
-		std.debug.print("usage: yudae plugin <list|build|load|unload|theme|add|update|reload|manifest> [id|url|dir]\n", .{});
+		std.debug.print("usage: dome plugin <list|build|load|unload|theme|add|update|reload|manifest> [id|url|dir]\n", .{});
 		std.process.exit(2);
 	}
 
@@ -263,7 +263,7 @@ pub fn plugin(io: Io, args: []const []const u8) !void {
 	const rest = args[3..];
 	if (std.mem.eql(u8, method, "manifest")) {
 		if (rest.len == 0) {
-			std.debug.print("usage: yudae plugin manifest <dir>\n", .{});
+			std.debug.print("usage: dome plugin manifest <dir>\n", .{});
 			std.process.exit(2);
 		}
 		var arena = std.heap.ArenaAllocator.init(std.heap.smp_allocator);
@@ -276,12 +276,12 @@ pub fn plugin(io: Io, args: []const []const u8) !void {
 	const needs_id = oneOf(method, &.{ "build", "load", "unload", "update", "theme" });
 
 	if (needs_id and rest.len == 0) {
-		std.debug.print("usage: yudae plugin {s} <id>\n", .{method});
+		std.debug.print("usage: dome plugin {s} <id>\n", .{method});
 		std.process.exit(2);
 	}
 
 	if (std.mem.eql(u8, method, "add") and rest.len == 0) {
-		std.debug.print("usage: yudae plugin add <git-url>\n", .{});
+		std.debug.print("usage: dome plugin add <git-url>\n", .{});
 		std.process.exit(2);
 	}
 
@@ -310,7 +310,7 @@ pub fn call(io: Io, args: []const []const u8) !void {
 	}
 
 	if (index + 1 >= args.len) {
-		std.debug.print("usage: yudae call [-q] <target> <method> [args...]\n", .{});
+		std.debug.print("usage: dome call [-q] <target> <method> [args...]\n", .{});
 		std.process.exit(2);
 	}
 
@@ -342,7 +342,7 @@ pub fn call(io: Io, args: []const []const u8) !void {
 
 pub fn ui(io: Io, args: []const []const u8) !void {
 	if (args.len < 3 or !std.mem.eql(u8, args[2], "tree")) {
-		std.debug.print("usage: yudae ui tree\n", .{});
+		std.debug.print("usage: dome ui tree\n", .{});
 		std.process.exit(2);
 	}
 
@@ -391,14 +391,14 @@ fn stampVm(io: Io, allocator: Allocator, name: []const u8) void {
 
 pub fn open(io: Io, args: []const []const u8) !void {
 	if (args.len < 3) {
-		std.debug.print("usage: yudae open <vm> [app]\n", .{});
+		std.debug.print("usage: dome open <vm> [app]\n", .{});
 		std.process.exit(2);
 	}
 
 	const name = args[2];
 
 	if (args.len < 4) {
-		var view_args = [_][]const u8{ "yudae", "vm", "view", name };
+		var view_args = [_][]const u8{ "dome", "vm", "view", name };
 		return virtualMachines(io, &view_args);
 	}
 
@@ -436,7 +436,7 @@ const vm_plain_flags = [_]struct { arg: []const u8, key: []const u8, value: []co
 
 pub fn virtualMachines(io: Io, args: []const []const u8) !void {
 	if (args.len < 3) {
-		std.debug.print("usage: yudae vm <create|list|start|stop|exec|push|pull|screenshot|record|key|type|click|move|drag|wait|sleep|wake|destroy|snapshot|restore|fork|state|view|scenario|doctor> [args...] [--sandbox [--dev]]\n", .{});
+		std.debug.print("usage: dome vm <create|list|start|stop|exec|push|pull|screenshot|record|key|type|click|move|drag|wait|sleep|wake|destroy|snapshot|restore|fork|state|view|scenario|doctor> [args...] [--sandbox [--dev]]\n", .{});
 		std.process.exit(2);
 	}
 
@@ -463,7 +463,7 @@ pub fn virtualMachines(io: Io, args: []const []const u8) !void {
 
 	if (std.mem.eql(u8, method, "view")) {
 		if (rest.len == 0) {
-			std.debug.print("usage: yudae vm view <name>\n", .{});
+			std.debug.print("usage: dome vm view <name>\n", .{});
 			std.process.exit(2);
 		}
 
@@ -624,7 +624,7 @@ fn roundTrip(io: Io, allocator: Allocator, message: []const u8, quiet: bool) ![]
 	var read_buffer: [1024 * 1024]u8 = undefined;
 	var connection = sock.daemon(io, &read_buffer) catch {
 		if (quiet) return "";
-		std.debug.print("yudaemond is not running\n", .{});
+		std.debug.print("dome is not running\n", .{});
 		return error.NotRunning;
 	};
 	defer connection.close();
@@ -634,7 +634,7 @@ fn roundTrip(io: Io, allocator: Allocator, message: []const u8, quiet: bool) ![]
 	var attempts: usize = 0;
 	while (attempts < 8192) : (attempts += 1) {
 		const line = try connection.readLine() orelse {
-			std.debug.print("yudaemond sent no reply\n", .{});
+			std.debug.print("dome sent no reply\n", .{});
 			return error.NoReply;
 		};
 
@@ -643,7 +643,7 @@ fn roundTrip(io: Io, allocator: Allocator, message: []const u8, quiet: bool) ![]
 		if (json.field(parsed.value, "ok") == null) continue;
 
 		if (!json.flag(parsed.value, "ok")) {
-			std.debug.print("yudae: {s}\n", .{json.textAt(parsed.value, "error")});
+			std.debug.print("dome: {s}\n", .{json.textAt(parsed.value, "error")});
 			return if (std.mem.eql(u8, json.textAt(parsed.value, "error"), "BudgetFull")) error.BudgetFull else error.CallFailed;
 		}
 
@@ -692,7 +692,7 @@ fn argValue(allocator: Allocator, arg: []const u8) json.Value {
 
 pub fn disk(io: Io, args: []const []const u8) !void {
 	if (args.len < 3) {
-		std.debug.print("usage: yudae disk scan|view|search|stat|mark|unmark|trash|remove|move|copy|rename|packages|uninstall|caches|clean [args...]\n", .{});
+		std.debug.print("usage: dome disk scan|view|search|stat|mark|unmark|trash|remove|move|copy|rename|packages|uninstall|caches|clean [args...]\n", .{});
 		std.process.exit(2);
 	}
 
@@ -810,7 +810,7 @@ pub fn settings(io: Io, args: []const []const u8) !void {
 	const allocator = arena.allocator();
 
 	const message = settingsMessage(io, allocator, args) catch {
-		std.debug.print("usage: yudae settings get <key> | set <key> <value> | yudae bar layout <file>\n", .{});
+		std.debug.print("usage: dome settings get <key> | set <key> <value> | dome bar layout <file>\n", .{});
 		std.process.exit(2);
 	};
 
@@ -824,7 +824,7 @@ pub fn remote(io: Io, args: []const []const u8) !void {
 	const allocator = arena.allocator();
 
 	const message = remoteMessage(allocator, args) catch {
-		std.debug.print("usage: yudae remote on | off | status | link | devices | log | rights <id> <stats|view|terminal|full|+right|-right>... | remove <id>\n", .{});
+		std.debug.print("usage: dome remote on | off | status | link | devices | log | rights <id> <stats|view|terminal|full|+right|-right>... | remove <id>\n", .{});
 		std.process.exit(2);
 	};
 
@@ -862,9 +862,9 @@ test "remote verbs build their calls and the link is shown" {
 	defer arena.deinit();
 	const a = arena.allocator();
 
-	try std.testing.expectEqualStrings("{\"call\":{\"target\":\"remote\",\"method\":\"set\",\"args\":{\"on\":true}}}", try remoteMessage(a, &.{ "yudae", "remote", "on" }));
-	try std.testing.expectEqualStrings("{\"call\":{\"target\":\"remote\",\"method\":\"rights\",\"args\":{\"id\":\"ab\",\"rights\":[\"view\",\"+input\"]}}}", try remoteMessage(a, &.{ "yudae", "remote", "rights", "ab", "view", "+input" }));
-	for ([_][]const []const u8{ &.{ "yudae", "remote" }, &.{ "yudae", "remote", "maybe" }, &.{ "yudae", "remote", "remove" }, &.{ "yudae", "remote", "rights", "ab" }, &.{ "yudae", "remote", "on", "now" } }) |bad| try std.testing.expectError(error.Usage, remoteMessage(a, bad));
+	try std.testing.expectEqualStrings("{\"call\":{\"target\":\"remote\",\"method\":\"set\",\"args\":{\"on\":true}}}", try remoteMessage(a, &.{ "dome", "remote", "on" }));
+	try std.testing.expectEqualStrings("{\"call\":{\"target\":\"remote\",\"method\":\"rights\",\"args\":{\"id\":\"ab\",\"rights\":[\"view\",\"+input\"]}}}", try remoteMessage(a, &.{ "dome", "remote", "rights", "ab", "view", "+input" }));
+	for ([_][]const []const u8{ &.{ "dome", "remote" }, &.{ "dome", "remote", "maybe" }, &.{ "dome", "remote", "remove" }, &.{ "dome", "remote", "rights", "ab" }, &.{ "dome", "remote", "on", "now" } }) |bad| try std.testing.expectError(error.Usage, remoteMessage(a, bad));
 
 	var out: std.Io.Writer.Allocating = .init(a);
 	try writeLink(&out.writer, (try json.parse(a, "{\"link\":\"dome://x/y\",\"seconds\":300}")).value);
@@ -898,18 +898,18 @@ test "settings and bar verbs build their calls" {
 
 	try std.testing.expectEqualStrings(
 		"{\"call\":{\"target\":\"settings\",\"method\":\"set\",\"args\":{\"key\":\"barStatSpacing\",\"value\":16}}}",
-		try settingsMessage(io, a, &.{ "yudae", "settings", "set", "barStatSpacing", "16" }),
+		try settingsMessage(io, a, &.{ "dome", "settings", "set", "barStatSpacing", "16" }),
 	);
 	try std.testing.expectEqualStrings(
 		"{\"call\":{\"target\":\"settings\",\"method\":\"set\",\"args\":{\"key\":\"popupPos\",\"value\":\"top-left\"}}}",
-		try settingsMessage(io, a, &.{ "yudae", "settings", "set", "popupPos", "top-left" }),
+		try settingsMessage(io, a, &.{ "dome", "settings", "set", "popupPos", "top-left" }),
 	);
-	try std.testing.expectError(error.Usage, settingsMessage(io, a, &.{ "yudae", "settings", "set", "barStatSpacing" }));
+	try std.testing.expectError(error.Usage, settingsMessage(io, a, &.{ "dome", "settings", "set", "barStatSpacing" }));
 	try std.testing.expectEqualStrings(
 		"{\"call\":{\"target\":\"settings\",\"method\":\"get\",\"args\":{\"key\":\"barStatSpacing\"}}}",
-		try settingsMessage(io, a, &.{ "yudae", "settings", "get", "barStatSpacing" }),
+		try settingsMessage(io, a, &.{ "dome", "settings", "get", "barStatSpacing" }),
 	);
-	try std.testing.expectError(error.Usage, settingsMessage(io, a, &.{ "yudae", "bar", "nope" }));
+	try std.testing.expectError(error.Usage, settingsMessage(io, a, &.{ "dome", "bar", "nope" }));
 }
 
 test "vm calls escape the name" {

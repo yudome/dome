@@ -53,7 +53,7 @@ pub fn run(io: Io, args: []const []const u8) !void {
 	const allocator = arena.allocator();
 
 	const state = fetch(io, allocator) orelse {
-		std.debug.print("yudaemond is not running\n", .{});
+		std.debug.print("dome is not running\n", .{});
 		std.process.exit(2);
 	};
 

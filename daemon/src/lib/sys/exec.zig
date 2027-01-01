@@ -57,7 +57,7 @@ fn executable(buffer: *[std.fs.max_path_bytes]u8, path: []const u8) bool {
 test "runnable finds binaries on the search path and rejects missing ones" {
 	try std.testing.expect(runnable("sh", "/nonexistent:/usr/bin:/bin"));
 	try std.testing.expect(runnable("/bin/sh", ""));
-	try std.testing.expect(!runnable("yudae-no-such-binary", "/usr/bin:/bin"));
+	try std.testing.expect(!runnable("dome-no-such-binary", "/usr/bin:/bin"));
 	try std.testing.expect(!runnable("/nonexistent/sh", "/usr/bin"));
 }
 

@@ -97,7 +97,7 @@ same pin and cached per nixpkgs.
 `vm/images build dome|agent|shell|coding|project|testdesk` builds a NixOS guest
 image from the same flake (`dome-image`, `agent-image`, template images); the
 installer ISO is `.#installer-image`. `vm/images overlay <vm> <folder>` and
-`yudae vm create <vm> --from <folder>` boot a candidate image folder. See
+`dome vm create <vm> --from <folder>` boot a candidate image folder. See
 `docs/vm.md` for VM and sandbox boundaries, and `docs/maintenance.md` for
 retention, cleanup and storage.
 
@@ -152,5 +152,5 @@ through `as-agent` are limited; one started in your own account is you.
 
 `mt preview` builds the desired system into a qcow2 guest image (stock kernel,
 software graphics, candidate `malta.json`) and starts it with
-`yudae vm create <name> --from <folder>`. It does not prove hardware support or
+`dome vm create <name> --from <folder>`. It does not prove hardware support or
 performance; user-manifest packages are left out.

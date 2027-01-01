@@ -123,7 +123,7 @@ pub fn sceneTime(mode: Clock.Mode, w: f64, t: f64, dur: f64, k: f64, now: f64) f
 	};
 }
 
-/// The scene clock the program's time calls read through `yudae-clock.so` (`src/c/clockshim.c`):
+/// The scene clock the program's time calls read through `dome-clock.so` (`src/c/clockshim.c`):
 /// 48 bytes, little-endian, `seq u32` (odd while written), `mode u32` (0 still, 1 playing,
 /// 2 easing), then `w`, `t`, `dur`, `k`, `base` as f64, `w` and `base` on CLOCK_MONOTONIC in
 /// seconds. The program sees `base + t`. A halted program sees a still clock, so it resumes on the
@@ -333,13 +333,13 @@ pub const Terminal = struct {
 		self.wake_fd = @intCast(efd);
 		self.socket = try socketPath(self.io, self.allocator);
 		self.server = try sock.Server.init(self.socket);
-		self.openClock(proc.runtimeDir(self.io, self.allocator)) catch |err| std.debug.print("yudaemond: scene clock: {s}\n", .{@errorName(err)});
+		self.openClock(proc.runtimeDir(self.io, self.allocator)) catch |err| std.debug.print("dome: scene clock: {s}\n", .{@errorName(err)});
 		const thread = try std.Thread.spawn(.{}, loop, .{self});
 		thread.detach();
 	}
 
 	fn openClock(self: *Terminal, dir: []const u8) !void {
-		self.clock_path = try std.fmt.allocPrint(self.allocator, "{s}/yudaemond-clock", .{dir});
+		self.clock_path = try std.fmt.allocPrint(self.allocator, "{s}/dome-clock", .{dir});
 		const path = try self.allocator.dupeSentinel(u8, self.clock_path, 0);
 		defer self.allocator.free(path);
 		const opened = linux.open(path, .{ .ACCMODE = .RDWR, .CREAT = true, .CLOEXEC = true }, 0o644);
@@ -352,7 +352,7 @@ pub const Terminal = struct {
 		self.clock.page = @ptrFromInt(mapped);
 		self.clock.reset(nowSec());
 		if (self.shim.len == 0) self.shim = shimPath(self.allocator) catch "";
-		if (self.shim.len == 0) std.debug.print("yudaemond: no yudae-clock.so next to the daemon; terminal wallpapers stop without easing\n", .{});
+		if (self.shim.len == 0) std.debug.print("dome: no dome-clock.so next to the daemon; terminal wallpapers stop without easing\n", .{});
 	}
 
 	pub fn onInk(self: *Terminal, hook: InkHook) void {
@@ -818,7 +818,7 @@ pub const Terminal = struct {
 
 		const arena = self.plugin_arena.allocator();
 		const found = self.find(self.io, arena, id) orelse {
-			std.debug.print("yudaemond: wallpaper plugin {s} not found\n", .{id});
+			std.debug.print("dome: wallpaper plugin {s} not found\n", .{id});
 			return;
 		};
 		self.plugin = found;
@@ -856,13 +856,13 @@ pub const Terminal = struct {
 		try added.appendSlice(arena, &.{ "TERM=xterm-256color", "COLORTERM=truecolor" });
 		try added.append(arena, try std.fmt.allocPrint(arena, "COLUMNS={d}", .{self.cols}));
 		try added.append(arena, try std.fmt.allocPrint(arena, "LINES={d}", .{self.rows}));
-		try added.append(arena, try std.fmt.allocPrint(arena, "YUDAE_WALLPAPER={s}", .{plugin.id}));
+		try added.append(arena, try std.fmt.allocPrint(arena, "DOME_WALLPAPER={s}", .{plugin.id}));
 		if (self.clock.page != null and self.shim.len > 0) {
-			try added.append(arena, try std.fmt.allocPrint(arena, "YUDAE_CLOCK={s}", .{self.clock_path}));
+			try added.append(arena, try std.fmt.allocPrint(arena, "DOME_CLOCK={s}", .{self.clock_path}));
 			const preload = proc.env(self.io, arena, "LD_PRELOAD") orelse "";
 			try added.append(arena, try std.fmt.allocPrint(arena, "LD_PRELOAD={s}{s}{s}", .{ self.shim, if (preload.len > 0) ":" else "", preload }));
 		}
-		const envp = try proc.childEnviron(self.io, arena, &.{ "TERM", "COLORTERM", "COLUMNS", "LINES", "YUDAE_WALLPAPER", "YUDAE_CLOCK", "LD_PRELOAD" }, added.items);
+		const envp = try proc.childEnviron(self.io, arena, &.{ "TERM", "COLORTERM", "COLUMNS", "LINES", "DOME_WALLPAPER", "DOME_CLOCK", "LD_PRELOAD" }, added.items);
 
 		const cwd = try arena.dupeSentinel(u8, plugin.dir, 0);
 
@@ -894,7 +894,7 @@ pub const Terminal = struct {
 			self.frozen = true;
 			self.crashes = 0;
 		} else {
-			if (self.crashes == 0) std.debug.print("yudaemond: wallpaper program {s} exited; restarting\n", .{if (self.plugin) |p| p.id else "?"});
+			if (self.crashes == 0) std.debug.print("dome: wallpaper program {s} exited; restarting\n", .{if (self.plugin) |p| p.id else "?"});
 			self.crashes +|= 1;
 			self.restart_at = nowMs() + restart_ms;
 		}
@@ -954,13 +954,13 @@ pub const Terminal = struct {
 	}
 };
 
-/// `yudae-clock.so` lives in `../lib/yudae/` when installed and `../tools/` in the build.
+/// `dome-clock.so` lives in `../lib/dome/` when installed and `../tools/` in the build.
 fn shimPath(allocator: Allocator) ![]u8 {
 	var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
 	const got = linux.readlink("/proc/self/exe", &buffer, buffer.len);
 	if (sock.failed(got)) return error.NoExe;
 	const bin = std.fs.path.dirname(buffer[0..got]) orelse return error.NoExe;
-	for ([_][]const u8{ "../lib/yudae/yudae-clock.so", "../tools/yudae-clock.so" }) |relative| {
+	for ([_][]const u8{ "../lib/dome/dome-clock.so", "../tools/dome-clock.so" }) |relative| {
 		const path = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ bin, relative });
 		const z = try allocator.dupeSentinel(u8, path, 0);
 		const missing = sock.failed(linux.access(z, linux.R_OK));
@@ -1377,7 +1377,7 @@ test "a settled scene eases to a stop and the lock resumes it from the same mome
 	const io = std.testing.io;
 	const allocator = std.testing.allocator;
 	var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
-	const shim_len = std.Io.Dir.cwd().realPathFile(io, "tools/yudae-clock.so", &buffer) catch return error.SkipZigTest;
+	const shim_len = std.Io.Dir.cwd().realPathFile(io, "tools/dome-clock.so", &buffer) catch return error.SkipZigTest;
 	const shim = try allocator.dupe(u8, buffer[0..shim_len]);
 	defer allocator.free(shim);
 
