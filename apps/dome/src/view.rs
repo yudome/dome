@@ -199,7 +199,6 @@ pub fn line(title: &str, note: &str, k: &Look, end: Option<El>) -> El {
 }
 
 fn sheet(s: &Lupa, k: &Look, tab: Tab, tall: f32, home: bool) -> El {
-    let offline = s.down;
     let (title, tip) = match tab {
         Tab::Model => ("Model", if s.local() { "Local models run on your PC. Nothing is sent away, and Lupa doesn't remember what was said." } else { "Used from your next message on." }),
         Tab::Logins => ("Logins", "Your keys are kept on the PC that runs Lupa, for your account only."), Tab::Chats => ("Earlier chats", ""), Tab::Jobs => ("Planned jobs", "To add one, tell Lupa what to do and when."), Tab::Computer => ("Computer", ""),
@@ -259,7 +258,7 @@ fn sheet(s: &Lupa, k: &Look, tab: Tab, tall: f32, home: bool) -> El {
             if !s.jobs.iter().any(|j| hit(&j)) { c = c.child(faint("Nothing here yet.", k)) }
         }
         Tab::Computer => if let Some(pc) = &s.pc {
-            c = c.child(line(&pc.name, if offline { "Can't be reached" } else { "Connected" }, k, Some(quiet("leave", "Disconnect", k.on, k).on_press(|s: &mut Dome| s.leave()))));
+            c = c.child(line(&pc.name, if s.down { "Can't be reached" } else { "Connected" }, k, Some(quiet("leave", "Disconnect", k.on, k).on_press(|s: &mut Dome| s.leave()))));
         },
         Tab::Commands => {
             let found = s.matches();
@@ -305,16 +304,14 @@ fn dock(s: &Lupa, k: &Look, home: bool, room: f32, tall: f32) -> El {
     let d = col().key("dock").w((if home { NARROW } else { COLUMN }).min(room)).drop_shadow(0.0, 6.0, 10.0, k.shade);
     if s.step != Step::Ready { return d.child(bx) }
     let mut left = row().grow(1.0).min_w(0.0).flex_wrap();
-    let m = &s.chat.model;
-    left = left.child(if m.id.is_empty() { tab(s, k, Tab::Logins, brand("", "+", k.on), "Log in to a provider", false) } else { tab(s, k, Tab::Model, mark(&m.name, k.on), &m.name, false) });
+    left = left.child(if s.chat.model.id.is_empty() { tab(s, k, Tab::Logins, brand("", "+", k.on), "Log in to a provider", false) } else { tab(s, k, Tab::Model, mark(&s.chat.model.name, k.on), &s.chat.model.name, false) });
     if !s.jobs.is_empty() { left = left.child(tab(s, k, Tab::Jobs, icon(JOBS, k.on), "Planned jobs", false)) }
     let mut bar = row().key("status").role("toolbar").label("Status").w_full().gap(GAP).child(left);
     if let Some(pc) = &s.pc { bar = bar.child(tab(s, k, Tab::Computer, icon(COMPUTER, k.on), &if s.down { format!("{} offline", pc.name) } else { pc.name.clone() }, s.down)) }
     let list = s.shown().map(|t| sheet(s, k, t, tall, home));
     let r = 20.0;
     let tray = col().key("tray").mx(SPACE).padding(GAP).fill(k.tray).corners(if home { [0.0, 0.0, r, r] } else { [r, r, 0.0, 0.0] });
-    let parts: Vec<El> = if home { [Some(bar), list].into_iter().flatten().collect() } else { [list, Some(bar)].into_iter().flatten().collect() };
-    let tray = parts.into_iter().fold(tray, El::child);
+    let tray = (if home { [Some(bar), list] } else { [list, Some(bar)] }).into_iter().flatten().fold(tray, El::child);
     if home { d.child(bx).child(tray) } else { d.child(tray).child(bx) }
 }
 
@@ -330,7 +327,7 @@ pub fn view(s: &Dome, cx: &mut Cx<Dome>) -> El {
     let (w, h) = cx.window_size();
     if cx.is_full_screen() && s.step == Step::Ready && let Some(all) = screen::whole(s, &k) { return all }
     let side = pages::side(s, w);
-    let page = if s.step != Step::Ready || s.page() == Page::Lupa { chat(s, &k, cx, w - side, h) } else if s.page() == Page::Home { home::home(s, &k) } else if s.page() == Page::Files { crate::files::files(s, &k) } else if s.page() == Page::Screen { screen::screen(s, &k) } else if s.page() == Page::Terminal { crate::term::term(s, &k) } else { pages::settings(s, &k) };
+    let page = match s.page() { Page::Lupa => chat(s, &k, cx, w - side, h), Page::Home => home::home(s, &k), Page::Files => crate::files::files(s, &k), Page::Screen => screen::screen(s, &k), Page::Terminal => crate::term::term(s, &k), Page::Settings => pages::settings(s, &k) };
     let main = col().key("main").grow(1.0).min_w(0.0).h_full().child(page).child(pages::bar(s, &k, side > 0.0, w - side));
     let root = row().w_full().h_full().fill(k.bg);
     if side > 0.0 { root.child(pages::sidebar(s, &k, side)).child(main) } else { root.child(main) }

@@ -193,12 +193,12 @@ impl Dome {
         if self.live && page == Page::Files && self.step == Step::Ready && !self.own && self.files.fresh() { self.look_files() }
         let at = self.at;
         for (i, pc) in self.pcs.iter_mut().enumerate() {
-            let want = i == at && page == Page::Screen && pc.live && pc.step == Step::Ready && !pc.own && !pc.down && !pc.seeking && !pc.slow;
-            let shell = i == at && page == Page::Terminal && pc.live && pc.step == Step::Ready && !pc.own && !pc.down && !pc.seeking;
+            let here = i == at && pc.live && pc.step == Step::Ready && !pc.own && !pc.down && !pc.seeking;
+            let (want, shell) = (here && page == Page::Screen && !pc.slow, here && page == Page::Terminal);
             if shell && !pc.term.on { pc.show_term() } else if !shell && pc.live { pc.hide_term() }
             if want && !pc.screen.on { pc.show_screen() } else if !want { pc.hide_screen() }
             pc.want_sound(want);
-            pc.want_clip(i == at && pc.live && pc.step == Step::Ready && !pc.own && !pc.down && !pc.seeking);
+            pc.want_clip(here);
             pc.take_clip(tx);
             if let Some(text) = pc.term.copied.take() { tx.copy(text) }
             if want { changed |= pc.look_screen(time); tx.wake_after(std::time::Duration::from_secs(1)) }
@@ -575,8 +575,7 @@ impl Lupa {
         if self.live && self.step == Step::Ready && self.rights.has(Right::Lupa) && !self.down && !self.seeking && self.awake && self.warmed.is_none_or(|t| time - t > WARM) { self.warmed = Some(time); self.say(json!({"mic": "warm"})) }
         if !self.chat.cheer { self.cheered = None }
         else if time - *self.cheered.get_or_insert(time) > CHEER && self.live { (self.chat.cheer, self.cheered) = (false, None); changed = true }
-        let mood = self.mood();
-        self.face.feel(mood);
+        self.face.feel(self.mood());
         self.face.hear(self.mic.as_ref().map_or(0.0, mic::Mic::level));
         self.face.tick(time);
         changed

@@ -45,10 +45,7 @@ pub const Cache = struct {
     pub fn serialize(self: *const Cache, gpa: std.mem.Allocator) ![]u8 {
         var out: std.ArrayList(u8) = .empty;
         errdefer out.deinit(gpa);
-        for (self.entries.items) |e| {
-            var buf: [64]u8 = undefined;
-            try out.appendSlice(gpa, try std.mem.print(&buf, "{x:0>16} {d:.3}\n", .{ e.key, e.pos }));
-        }
+        for (self.entries.items) |e| try out.print(gpa, "{x:0>16} {d:.3}\n", .{ e.key, e.pos });
         return out.toOwnedSlice(gpa);
     }
 

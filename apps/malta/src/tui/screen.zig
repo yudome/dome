@@ -1,8 +1,7 @@
 const std = @import("std");
 const Io = std.Io;
 const vaxis = @import("vaxis");
-const ctxmod = @import("../ctx.zig");
-const Ctx = ctxmod.Ctx;
+const Ctx = @import("../ctx.zig").Ctx;
 const ui = @import("../ui/mod.zig");
 
 const Event = union(enum) {
@@ -11,11 +10,7 @@ const Event = union(enum) {
 };
 
 pub fn available(ctx: *const Ctx) bool {
-    return !ctx.yes and screenAvailable(ctx);
-}
-
-pub fn screenAvailable(ctx: *const Ctx) bool {
-    if (ctx.dry_run or ctx.env.get("MALTA_NO_TUI") != null) return false;
+    if (ctx.yes or ctx.dry_run or ctx.env.get("MALTA_NO_TUI") != null) return false;
     if (std.mem.eql(u8, ctx.env.get("TERM") orelse "dumb", "dumb")) return false;
     return ui.stdinIsInteractive() and ui.stdoutIsInteractive();
 }
@@ -88,10 +83,6 @@ pub const Session = struct {
         if (!self.live) return;
         self.live = false;
         self.s.close();
-    }
-
-    pub fn paint(self: *Session, b: *Browser) !void {
-        try b.draw(&self.s);
     }
 
     pub fn browse(self: *Session, b: *Browser) !Action {

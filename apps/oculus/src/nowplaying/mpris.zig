@@ -22,7 +22,6 @@ const object = "/org/mpris/MediaPlayer2";
 const player_iface = "org.mpris.MediaPlayer2.Player";
 const track_id = "/app/oculus/track";
 
-const Getter = *const fn (?*c.sd_bus, [*c]const u8, [*c]const u8, [*c]const u8, ?*c.sd_bus_message, ?*anyopaque, [*c]c.sd_bus_error) callconv(.c) c_int;
 const Method = *const fn (?*c.sd_bus_message, ?*anyopaque, [*c]c.sd_bus_error) callconv(.c) c_int;
 
 fn start() Entry {

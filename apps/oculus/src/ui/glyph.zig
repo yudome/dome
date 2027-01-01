@@ -12,9 +12,6 @@ pub const check: u21 = 0xF012C;
 pub const drop: u21 = 0xF0120;
 pub const folder: u21 = 0xF0770;
 pub const repeat: u21 = 0xF0456;
-pub const speed: u21 = 0xF04C5;
-
-pub const all = [_]u21{ volume_high, volume_medium, volume_low, volume_off, rewind, fast_forward, play, pause, subtitles, more, check, drop, folder, repeat, speed };
 
 pub fn volume(level: f64, muted: bool) u21 {
     if (muted or level <= 0) return volume_off;

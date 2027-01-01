@@ -25,7 +25,7 @@ pub const Changes = packed struct {
     failed: bool = false,
 };
 
-const Prop = enum(u64) { time = 1, duration, pause, eof, volume, mute, speed, loop, sid, dwidth, dheight, tracks, title, idle };
+const Prop = enum(u64) { time = 1, duration, pause, eof, volume, mute, speed, loop, sid, dwidth, dheight, tracks, title };
 
 pub var ev_wakeup: u32 = 0;
 pub var ev_render: u32 = 0;
@@ -61,7 +61,6 @@ pub const Player = struct {
     sid: i64 = 0,
     vw: i64 = 0,
     vh: i64 = 0,
-    idle: bool = true,
     kind: Kind = .none,
     found: Kind = .none,
     found_w: i64 = 0,
@@ -125,7 +124,6 @@ pub const Player = struct {
             .{ .dheight, "dheight", c.MPV_FORMAT_INT64 },
             .{ .tracks, "track-list", c.MPV_FORMAT_NODE },
             .{ .title, "media-title", c.MPV_FORMAT_STRING },
-            .{ .idle, "idle-active", c.MPV_FORMAT_FLAG },
         };
         for (watch) |w| _ = c.mpv_observe_property(h, @backingInt(w[0]), w[1], w[2]);
         ev_wakeup = c.SDL_RegisterEvents(2);
@@ -399,7 +397,6 @@ pub const Player = struct {
                 @memcpy(self.title_buf[0..n], str[0..n]);
                 self.title_len = n;
             },
-            .idle => self.idle = flag,
         }
     }
 };

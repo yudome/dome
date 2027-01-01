@@ -45,9 +45,7 @@ fn countRuns(ctx: *const Ctx, runs: []const u8) !usize {
     var dir = Io.Dir.cwd().openDir(ctx.io, runs, .{ .iterate = true }) catch return 0;
     defer dir.close(ctx.io);
     var it = dir.iterate();
-    while (try it.next(ctx.io)) |entry| if (entry.kind == .directory) {
-        count += 1;
-    };
+    while (try it.next(ctx.io)) |entry| count += @intFromBool(entry.kind == .directory);
     return count;
 }
 

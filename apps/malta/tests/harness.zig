@@ -275,7 +275,7 @@ fn searching() !void {
 
 fn featuresAndStage() !void {
     const l = m(&.{ "feature", "list", "--json" });
-    check(l.code == 0 and hasJson(l.out, "features.gaming") and find(u8, l.out, "\"title\": \"Gaming\"") != null, "feature list --json: {s}{s}", .{ l.out, l.err });
+    check(l.code == 0 and find(u8, l.out, "features.gaming") != null and find(u8, l.out, "\"title\": \"Gaming\"") != null, "feature list --json: {s}{s}", .{ l.out, l.err });
     const f1 = m(&.{ "-y", "feature", "on", "gaming" });
     check(f1.code == 0 and has(sys, "\"features.gaming\": true"), "feature on adds the switch: {d} {s} {s} [{s}]", .{ f1.code, f1.out, f1.err, get(sys) });
     const f2 = m(&.{ "-y", "feature", "on", "features.gaming.steam" });
@@ -344,10 +344,6 @@ fn planning() !void {
     _ = m(&.{ "-y", "--system", "install", "ripgrep" });
     const landed = readLink("sys/system");
     check(m(&.{ "-y", "apply", old }).code == 1 and eql(u8, landed, readLink("sys/system")), "another switch in between makes the plan stale", .{});
-}
-
-fn hasJson(text: []const u8, needle: []const u8) bool {
-    return find(u8, text, needle) != null;
 }
 
 fn temp() !void {

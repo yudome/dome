@@ -182,16 +182,15 @@ impl Lupa {
 fn picture(v: &Screen) -> El {
     let measured = |e: El| e.on_layout_tx(|s: &mut Dome, [_, _, w, h]: [f32; 4], tx: &mut Tx| (s.screen.room, s.screen.scale) = ([w, h], tx.scale()));
     let seen = el().key("picture").role("img").label("Screen of the other computer").native_surface(&v.eye.surface, SurfaceFit::Fit);
-    if !v.exact || v.size[0] == 0 {
-        let all = measured(col().key("window").w_full().h(0.0).grow(1.0).clip_rounded(0.0)).child(hold(seen.w_full().h_full(), v));
-        let [x, y, w, h] = fitted(v.room, v.size);
-        return pointed(all, v, [x, y, w, h]);
-    }
-    let [w, h] = v.size.map(|n| n as f32 / v.scale.max(1.0));
-    let [x, y] = v.look;
-    let seen = hold(seen.w(w).h(h).absolute(slide(v.room[0], w, x), slide(v.room[1], h, y)), v);
-    let all = measured(col().key("window").w_full().h(0.0).grow(1.0).clip_rounded(0.0)).child(seen);
-    pointed(all, v, [slide(v.room[0], w, x), slide(v.room[1], h, y), w, h])
+    let (seen, at) = if !v.exact || v.size[0] == 0 {
+        (hold(seen.w_full().h_full(), v), fitted(v.room, v.size))
+    } else {
+        let [w, h] = v.size.map(|n| n as f32 / v.scale.max(1.0));
+        let [x, y] = v.look;
+        let at = [slide(v.room[0], w, x), slide(v.room[1], h, y)];
+        (hold(seen.w(w).h(h).absolute(at[0], at[1]), v), [at[0], at[1], w, h])
+    };
+    pointed(measured(col().key("window").w_full().h(0.0).grow(1.0).clip_rounded(0.0)).child(seen), v, at)
 }
 
 fn fitted(room: [f32; 2], size: [u32; 2]) -> [f32; 4] {
@@ -253,8 +252,8 @@ pub fn screen(s: &Dome, k: &Look) -> El {
     if v.trouble.is_empty() && !s.slow {
         let on = v.exact;
         bar = bar.child(if on { full("exact", "Fit to the window", k.field, k.on, k) } else { quiet("exact", "Real size", k.ink, k) }.on_press(move |s: &mut Dome| { s.screen.exact = !on; s.show_screen() }));
+        bar = bar.child(quiet("full", "Full screen", k.ink, k).on_press(|_: &mut Dome, tx: &mut Tx| tx.set_full_screen(true)));
     }
-    if v.trouble.is_empty() && !s.slow { bar = bar.child(quiet("full", "Full screen", k.ink, k).on_press(|_: &mut Dome, tx: &mut Tx| tx.set_full_screen(true))) }
     bar = bar.child(el().grow(1.0)).child(words(note, SMALL, k.ink.alpha(0.74)).truncate());
     let picture = if s.slow { col().w_full().grow(1.0).center().child(words("Slow connection. The picture is paused until both computers reach each other directly.", BODY, k.ink).wrap()) }
         else if v.trouble.is_empty() { picture(v) }

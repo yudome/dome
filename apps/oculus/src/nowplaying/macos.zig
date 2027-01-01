@@ -45,36 +45,25 @@ pub fn init() void {
     defer objc.popPool(pool);
     const base: ?*c.struct_objc_class = @ptrCast(c.objc_getClass("NSObject"));
     const cls = c.objc_allocateClassPair(base, "OculusRemoteTarget", 0) orelse return;
-    const methods = [_]struct { [*:0]const u8, Handler }{
-        .{ "play:", on(.play) },
-        .{ "pause:", on(.pause) },
-        .{ "toggle:", on(.toggle) },
-        .{ "stop:", on(.stop) },
-        .{ "next:", on(.next) },
-        .{ "prev:", on(.prev) },
-        .{ "position:", onPosition },
-        .{ "skipForward:", onSkip },
-        .{ "skipBackward:", onSkipBack },
+    const entries = [_]struct { [*:0]const u8, [*:0]const u8, Handler }{
+        .{ "playCommand", "play:", on(.play) },
+        .{ "pauseCommand", "pause:", on(.pause) },
+        .{ "togglePlayPauseCommand", "toggle:", on(.toggle) },
+        .{ "stopCommand", "stop:", on(.stop) },
+        .{ "nextTrackCommand", "next:", on(.next) },
+        .{ "previousTrackCommand", "prev:", on(.prev) },
+        .{ "changePlaybackPositionCommand", "position:", onPosition },
+        .{ "skipForwardCommand", "skipForward:", onSkip },
+        .{ "skipBackwardCommand", "skipBackward:", onSkipBack },
     };
-    for (methods) |m| _ = c.class_addMethod(cls, objc.sel(m[0]), @ptrCast(m[1]), "q@:@");
+    for (entries) |e| _ = c.class_addMethod(cls, objc.sel(e[1]), @ptrCast(e[2]), "q@:@");
     c.objc_registerClassPair(cls);
     target = objc.send(Id, objc.send(Id, @as(Id, @ptrCast(cls)), "alloc", .{}), "init", .{});
     const commands = objc.send(Id, objc.class("MPRemoteCommandCenter"), "sharedCommandCenter", .{});
-    const wire = [_]struct { [*:0]const u8, [*:0]const u8 }{
-        .{ "playCommand", "play:" },
-        .{ "pauseCommand", "pause:" },
-        .{ "togglePlayPauseCommand", "toggle:" },
-        .{ "stopCommand", "stop:" },
-        .{ "nextTrackCommand", "next:" },
-        .{ "previousTrackCommand", "prev:" },
-        .{ "changePlaybackPositionCommand", "position:" },
-        .{ "skipForwardCommand", "skipForward:" },
-        .{ "skipBackwardCommand", "skipBackward:" },
-    };
-    for (wire) |w| {
-        const cmd = objc.send(Id, commands, w[0], .{});
+    for (entries) |e| {
+        const cmd = objc.send(Id, commands, e[0], .{});
         objc.send(void, cmd, "setEnabled:", .{true});
-        _ = objc.send(void, cmd, "addTarget:action:", .{ target, objc.sel(w[1]) });
+        _ = objc.send(void, cmd, "addTarget:action:", .{ target, objc.sel(e[1]) });
     }
     const intervals = objc.send(Id, objc.class("NSArray"), "arrayWithObject:", .{objc.number(10)});
     objc.send(void, objc.send(Id, commands, "skipForwardCommand", .{}), "setPreferredIntervals:", .{intervals});

@@ -83,7 +83,7 @@ fn list(ctx: *const Ctx, prefix: []const u8) !void {
 }
 
 fn isList(verb: []const u8) bool {
-    return std.mem.eql(u8, verb, "list") or std.mem.eql(u8, verb, "ls");
+    return mf.contains(&.{ "list", "ls" }, verb);
 }
 
 pub fn run(ctx: *const Ctx, args: []const []const u8) !void {

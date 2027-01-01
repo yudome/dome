@@ -169,12 +169,9 @@ pub const App = struct {
     fn interactive(self: *App, x: f32, y: f32) bool {
         if (self.shape == .none) return false;
         if (self.shape == .drop) return y >= self.inset();
-        if (self.pop != .none) {
-            const l = self.layout();
-            if (self.popLayout(&l).box.contains(x, y)) return true;
-        }
-        if (self.alpha < 0.05) return false;
         const l = self.layout();
+        if (self.pop != .none and self.popLayout(&l).box.contains(x, y)) return true;
+        if (self.alpha < 0.05) return false;
         const h = l.hit(x, y);
         return h != .none and h != .body;
     }
@@ -293,10 +290,7 @@ pub const App = struct {
         self.thumbs_for = 0;
         const start = self.cache.get(resume_cache.key(self.path(), st.size)) orelse 0;
         self.mp.load(self.path().ptr, start);
-        var title: [512]u8 = undefined;
-        const base = std.fs.path.basename(self.path());
-        const name: [:0]const u8 = std.mem.printSentinel(&title, "{s}", .{base}, 0) catch "Oculus";
-        _ = c.SDL_SetWindowTitle(self.window, name.ptr);
+        _ = c.SDL_SetWindowTitle(self.window, std.fs.path.basename(self.path()).ptr);
         self.dirty = true;
     }
 
@@ -452,8 +446,8 @@ pub const App = struct {
             if (y >= self.inset()) self.openDialog();
             return;
         }
+        const l = self.layout();
         if (self.pop != .none) {
-            const l = self.layout();
             const pl = self.popLayout(&l);
             if (pl.box.contains(x, y)) {
                 if (pl.hit(x, y)) |i| self.act(pl.items[i].action);
@@ -465,7 +459,6 @@ pub const App = struct {
             self.pop_hover = null;
             if (same) return;
         }
-        const l = self.layout();
         const h = if (self.alpha > 0.3) l.hit(x, y) else pill.Hit.none;
         self.pressed = h;
         switch (h) {
@@ -763,7 +756,7 @@ pub const App = struct {
         var buf: [32]u8 = undefined;
         const label = pill.fmtTime(&buf, t, l.long);
         const lw = self.text.width(label, pill.time_size) + 16;
-        const video = self.shape == .video and self.thumbs.ready();
+        const video = self.shape == .video and self.thumbs.available;
         if (video) {
             _ = self.thumbs.with(t, self, uploadThumb);
         }
@@ -817,7 +810,6 @@ pub const App = struct {
             const shown_time = if (self.drag == .scrub) self.drag_time else self.mp.time;
             pill.draw(&self.r, &self.text, &l, .{
                 .alpha = a,
-                .title_alpha = 1,
                 .paused = self.mp.paused,
                 .time = shown_time,
                 .duration = self.mp.duration,

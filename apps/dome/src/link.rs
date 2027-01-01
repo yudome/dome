@@ -66,8 +66,6 @@ pub fn forget(dir: &Path, pc: &Pc) { if let Some(p) = file(dir, pc) { let _ = st
 
 pub fn pasted(text: &str) -> Option<String> { net::read_link(text).map(|_| text.trim().to_string()) }
 
-struct Refused(String);
-
 async fn dial(to: EndpointAddr, known: bool) -> Result<Connection> {
     let (end, since) = end().await?;
     if !known && !cfg!(test) {
@@ -81,7 +79,7 @@ fn place(line: &Connection) -> EndpointAddr {
     line.paths().iter().fold(EndpointAddr::new(line.remote_id()), |mut at, p| { at.addrs.insert(p.remote_addr().clone()); at })
 }
 
-async fn talk(first: &mut First, eye: &Eye, wake: &Arc<dyn Fn() + Send + Sync>, rx: &mut UnboundedReceiver<Option<Value>>, tell: &impl Fn(News)) -> Result<Refused> {
+async fn talk(first: &mut First, eye: &Eye, wake: &Arc<dyn Fn() + Send + Sync>, rx: &mut UnboundedReceiver<Option<Value>>, tell: &impl Fn(News)) -> Result<String> {
     let (to, hello, known) = match first {
         First::Here => {
             let mut child = tokio::process::Command::new(beside()).arg("here").stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).kill_on_drop(true).spawn()?;
@@ -102,10 +100,10 @@ async fn talk(first: &mut First, eye: &Eye, wake: &Arc<dyn Fn() + Send + Sync>, 
     done
 }
 
-async fn hold(line: Option<&Connection>, r: impl AsyncRead + Unpin, mut w: impl AsyncWrite + Unpin, first: &mut First, rx: &mut UnboundedReceiver<Option<Value>>, tell: &impl Fn(News)) -> Result<Refused> {
+async fn hold(line: Option<&Connection>, r: impl AsyncRead + Unpin, mut w: impl AsyncWrite + Unpin, first: &mut First, rx: &mut UnboundedReceiver<Option<Value>>, tell: &impl Fn(News)) -> Result<String> {
     let mut inbox = Inbox::new(r, LINE);
     let v = timeout(WAIT, inbox.next()).await.context("no answer")??.context("no answer")?;
-    if let Some(e) = v["error"].as_str() { return Ok(Refused(e.into())) }
+    if let Some(e) = v["error"].as_str() { return Ok(e.into()) }
     let h = v.get("hello").context("that is not Dome")?;
     let pc = Pc { at: line.map(place), name: h["computer"].as_str().filter(|n| !n.is_empty()).unwrap_or("PC").into() };
     if line.is_some() { *first = First::Known(pc.clone()) }
@@ -122,7 +120,7 @@ async fn hold(line: Option<&Connection>, r: impl AsyncRead + Unpin, mut w: impl 
             v = inbox.next() => {
                 let v = v?.context("the connection ended")?;
                 waiting = None;
-                if let Some(e) = v["error"].as_str() { if e.contains("not paired") { return Ok(Refused(e.into())) } bail!("{e}") }
+                if let Some(e) = v["error"].as_str() { if e.contains("not paired") { return Ok(e.into()) } bail!("{e}") }
                 if v["hidden"] == false { beat = interval(PING) }
                 if v.get("pong").is_none() { tell(News::Heard(v)) }
             }
@@ -133,7 +131,7 @@ async fn hold(line: Option<&Connection>, r: impl AsyncRead + Unpin, mut w: impl 
                     _ => put(&mut w, &v).await?,
                 } },
                 Some(None) => {}
-                None => return Ok(Refused(String::new())),
+                None => return Ok(String::new()),
             },
             Some(v) = copied.recv() => tell(News::Heard(v)),
             _ = beat.tick() => { put(&mut w, &json!({"ping": true})).await?; waiting.get_or_insert_with(Instant::now); }
@@ -168,7 +166,7 @@ pub fn start(mut first: First, eye: Eye, news: Sender<News>, wake: Arc<dyn Fn() 
         loop {
             let began = Instant::now();
             match talk(&mut first, &eye, &wake, &mut rx, &tell).await {
-                Ok(Refused(why)) => return tell(News::Unpaired(why)),
+                Ok(why) => return tell(News::Unpaired(why)),
                 Err(e) if matches!(first, First::Pair { .. }) => return tell(News::Unpaired(e.to_string())),
                 Err(_) => tell(News::Down),
             }

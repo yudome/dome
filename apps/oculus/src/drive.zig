@@ -37,11 +37,6 @@ pub const Driver = struct {
         return w.buffered();
     }
 
-    fn push(self: *Driver, ev: *c.SDL_Event) void {
-        _ = self;
-        _ = c.SDL_PushEvent(ev);
-    }
-
     fn mouse(self: *Driver, kind: u32, x: f32, y: f32, clicks: u8) void {
         var ev: c.SDL_Event = std.mem.zeroes(c.SDL_Event);
         ev.type = kind;
@@ -58,7 +53,7 @@ pub const Driver = struct {
             ev.button.x = x;
             ev.button.y = y;
         }
-        self.push(&ev);
+        _ = c.SDL_PushEvent(&ev);
         self.app.pump(0);
     }
 
@@ -84,10 +79,10 @@ pub const Driver = struct {
         ev.key.key = k;
         ev.key.mod = mods;
         ev.key.down = true;
-        self.push(&ev);
+        _ = c.SDL_PushEvent(&ev);
         ev.type = c.SDL_EVENT_KEY_UP;
         ev.key.down = false;
-        self.push(&ev);
+        _ = c.SDL_PushEvent(&ev);
         self.app.pump(0);
     }
 
@@ -221,7 +216,7 @@ pub const Driver = struct {
                 ev.type = c.SDL_EVENT_DROP_FILE;
                 ev.drop.windowID = c.SDL_GetWindowID(self.app.window);
                 ev.drop.data = c.SDL_strdup((std.mem.printSentinel(&bufs[15], "{s}", .{args[0]}, 0) catch return).ptr);
-                self.push(&ev);
+                _ = c.SDL_PushEvent(&ev);
                 self.app.pump(0);
             },
             .wait => self.wait(@intFromFloat(v[0])),
@@ -249,7 +244,7 @@ pub const Driver = struct {
                 var ev: c.SDL_Event = std.mem.zeroes(c.SDL_Event);
                 ev.type = c.SDL_EVENT_WINDOW_MOUSE_LEAVE;
                 ev.window.windowID = c.SDL_GetWindowID(self.app.window);
-                self.push(&ev);
+                _ = c.SDL_PushEvent(&ev);
                 self.app.pump(0);
             },
             .key => self.key(args[0]),

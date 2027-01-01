@@ -52,7 +52,7 @@ pub fn bar(s: &Dome, k: &Look, beside: bool, w: f32) -> El {
     if !beside { b = b.pl(LIGHTS) }
     let all = s.pages();
     if all.len() < 2 { return b }
-    let on = all.iter().position(|p| p.0 == s.page()).unwrap_or(0);
+    let on = all.iter().position(|p| p.0 == s.page).unwrap_or(0);
     b.child(row().radius(PAD).fill(k.field).child(parts("page", "Page", all.iter().map(|p| p.1).collect(), on, PART.min((w - GAP * 2.0) / all.len() as f32), k, |s, i| if let Some(p) = s.pages().get(i) { s.page = p.0 })))
 }
 
@@ -106,8 +106,6 @@ fn own(s: &Dome, k: &Look) -> Vec<El> {
         let mut c = card("link", k).child(line("Pair a computer", "The link works once, for 5 minutes. A new computer can only look.", k, Some(make)));
         if let Some(p) = &r.link { c = c.child(row().w_full().gap(PAD).center_y().child(words(p.link.as_str(), SMALL, k.on).wrap_anywhere().selectable(true).grow(1.0).min_w(0.0)).child(quiet("copy-link", "Copy", k.on, k).on_press(|s: &mut Dome, tx: &mut Tx| if let Some(p) = &s.remote.link { tx.copy(p.link.as_str()) }))) }
         out.push(c);
-    }
-    if on {
         let relay = &r.relay;
         let own = if relay.is_empty() { "The free iroh relays help two computers find each other. They see who connects to whom, never what is sent." } else { relay.as_str() };
         let mut c = card("relay", k);
@@ -154,8 +152,7 @@ fn guest(s: &Dome, k: &Look) -> Vec<El> {
 }
 
 pub fn settings(s: &Dome, k: &Look) -> El {
-    let all = if s.own { own(s, k) } else { guest(s, k) };
-    let mut all = all;
+    let mut all = if s.own { own(s, k) } else { guest(s, k) };
     if !s.chat.error.is_empty() { all.push(words(s.chat.error.as_str(), SMALL, k.ink).wrap()) }
     scrolled("settings", all)
 }

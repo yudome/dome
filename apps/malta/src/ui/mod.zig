@@ -78,8 +78,7 @@ fn wrapLine(out: *std.ArrayList(u8), gpa: std.mem.Allocator, line: []const u8, w
         }
         if (has_word and col + pending.len + visible > width) {
             out.append(gpa, '\n') catch {};
-            var k: usize = 0;
-            while (k < indent) : (k += 1) out.append(gpa, ' ') catch {};
+            out.appendNTimes(gpa, ' ', indent) catch {};
             col = indent;
             pending = "";
         }

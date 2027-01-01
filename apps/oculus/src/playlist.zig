@@ -56,20 +56,16 @@ pub fn sort(names: [][]const u8) void {
 }
 
 pub fn neighbor(sorted: []const []const u8, current: []const u8, step: i32) ?[]const u8 {
-    var idx: ?usize = null;
-    for (sorted, 0..) |n, i| if (std.mem.eql(u8, n, current)) {
-        idx = i;
-        break;
-    };
-    if (idx == null) {
-        var pos: usize = 0;
-        while (pos < sorted.len and naturalOrder(sorted[pos], current) == .lt) pos += 1;
-        if (step > 0) return if (pos < sorted.len) sorted[pos] else null;
-        return if (pos > 0) sorted[pos - 1] else null;
+    var pos: usize = 0;
+    while (pos < sorted.len) : (pos += 1) {
+        if (std.mem.eql(u8, sorted[pos], current)) {
+            const next = @as(i64, @intCast(pos)) + step;
+            return if (next < 0 or next >= sorted.len) null else sorted[@intCast(next)];
+        }
+        if (naturalOrder(sorted[pos], current) == .gt) break;
     }
-    const next = @as(i64, @intCast(idx.?)) + step;
-    if (next < 0 or next >= sorted.len) return null;
-    return sorted[@intCast(next)];
+    if (step > 0) return if (pos < sorted.len) sorted[pos] else null;
+    return if (pos > 0) sorted[pos - 1] else null;
 }
 
 pub fn sibling(io: Io, gpa: std.mem.Allocator, file: []const u8, step: i32, out: []u8) ?[]const u8 {

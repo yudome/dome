@@ -120,8 +120,7 @@ pub const Text = struct {
 
     fn get(self: *Text, cp: u21, size: f32) ?Glyph {
         const px: u32 = @intFromFloat(@round(size * self.scale));
-        var which: u1 = if (isIcon(cp)) 1 else 0;
-        if (which == 0 and c.FT_Get_Char_Index(self.faces[0].face, cp) == 0) which = 1;
+        const which: u1 = if (isIcon(cp) or c.FT_Get_Char_Index(self.faces[0].face, cp) == 0) 1 else 0;
         const key = (@as(u64, which) << 63) | (@as(u64, px) << 32) | cp;
         if (self.glyphs.get(key)) |g| return g;
         const f = &self.faces[which];
