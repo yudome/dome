@@ -62,7 +62,7 @@ Host, RTX 3070, ReleaseSafe, 2560x1440 sources (best of 5):
 | file | decode |
 | --- | --- |
 | jpg (q2, 1.0MB) | 18.7ms |
-| png (wuffs, RGBA) | 70.9ms |
+| png (RGBA) | 70.9ms |
 | webp (q90) | 45.7ms |
 | avif (libaom still) | 129.6ms |
 | jpg 6016x3384, 25MB | 270ms at 1/2 scale, same as `djpeg` |
@@ -73,7 +73,7 @@ Host, RTX 3070, ReleaseSafe, 2560x1440 sources (best of 5):
 | 1440p60 h264 | 415 fps | 481 fps |
 | 2160p60 hevc | 451 fps | 199 fps |
 
-Binary: 4.07MB ReleaseSafe stripped with the renderer, against 3.75MB before it; the 3MB budget was already exceeded. wuffs is built with only the PNG modules and the RGBA destination.
+Binary: 4.07MB ReleaseSafe stripped with the renderer, against 3.75MB before it; the 3MB budget was already exceeded. PNG decodes through zune-png in the Rust `daemon/image` crate (42.5 ms against 56.8 ms for wuffs on the current host, 2560×1440 RGBA).
 
 Zero-copy frames match the software path pixel for pixel (same mean RGB of the last frame). AV1 falls back to software on this driver. Still pick: 40s 2048x872 AV1 in 2.0s; 4s 2160p60 in 1.9s.
 

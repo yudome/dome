@@ -6,7 +6,7 @@ areas() {
 	picked=''
 	while read -r file; do
 		case $file in
-			Cargo.toml|Cargo.lock) picked="$picked agent app desktop" ;;
+			Cargo.toml|Cargo.lock) picked="$picked daemon agent app desktop" ;;
 			daemon/src/core/fixtures/*) picked="$picked daemon agent app" ;;
 			daemon/src/c/*) picked="$picked daemon desktop app" ;;
 			daemon/agent/*) picked="$picked agent app" ;;
@@ -32,7 +32,7 @@ if [ "${1:-}" = test ]; then
 	check 'daemon/src/main.zig config/hypr/hyprland.lua' '["daemon"]'
 	check 'daemon/src/c/video.c' '["daemon","app","desktop"]'
 	check 'daemon/src/core/fixtures/catalog.json' '["daemon","agent","app"]'
-	check 'Cargo.lock' '["agent","app","desktop"]'
+	check 'Cargo.lock' '["daemon","agent","app","desktop"]'
 	check 'desktop/README.md' '["app","desktop"]'
 	check 'apps/dome/src/main.rs' '["app","desktop"]'
 	check 'docs/perf.md build/rust.bzl' '["daemon","agent","app","desktop"]'

@@ -9,6 +9,7 @@ members = [
     "desktop/check",
     "desktop/examples",
     "desktop/shell",
+    "daemon/image",
     "daemon/agent/crates/agentd",
     "daemon/agent/crates/bench",
     "daemon/agent/crates/client",

@@ -73,7 +73,7 @@ let
 
   daemon = mkPackage {
     name = "daemon";
-    files = [ ../daemon/BUCK ../daemon/src ../tools ../assets/BUCK ];
+    files = [ ../daemon/BUCK ../daemon/src ../daemon/image ../third-party/rust ../tools ../assets/BUCK ];
     targets = [ "//daemon:yudaemond" "//tools:yudae-clock.so" "//assets:launcher-index" ];
     install = ''
       mkdir -p $out/bin $out/lib/yudae $out/share/yudae

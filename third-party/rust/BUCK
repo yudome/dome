@@ -22718,6 +22718,136 @@ buildscript_run(
     version = "1.0.23",
 )
 
+alias(
+    name = "zune-core",
+    actual = ":zune-core-0.5",
+    visibility = ["PUBLIC"],
+)
+
+dome_archive(
+    name = "zune-core-0.5.6.crate",
+    sha256 = "7a0c9618cb48dd637f299644aee840956c4e0a4c758e53740bed4f0a780c595a",
+    strip_prefix = "zune-core-0.5.6",
+    urls = ["https://static.crates.io/crates/zune-core/0.5.6/download"],
+    visibility = [],
+)
+
+cargo.rust_library(
+    name = "zune-core-0.5",
+    srcs = [":zune-core-0.5.6.crate"],
+    crate = "zune_core",
+    crate_root = "zune-core-0.5.6.crate/src/lib.rs",
+    edition = "2021",
+    env = {
+        "CARGO_BIN_NAME": "zune_core",
+        "CARGO_CRATE_NAME": "zune_core",
+        "CARGO_MANIFEST_DIR": "zune-core-0.5.6.crate",
+        "CARGO_PKG_AUTHORS": "",
+        "CARGO_PKG_DESCRIPTION": "Core utilities for image processing in the zune family of crates",
+        "CARGO_PKG_HOMEPAGE": "",
+        "CARGO_PKG_NAME": "zune-core",
+        "CARGO_PKG_README": "README.md",
+        "CARGO_PKG_REPOSITORY": "https://github.com/etemesi254/zune-image",
+        "CARGO_PKG_RUST_VERSION": "1.75.0",
+        "CARGO_PKG_VERSION": "0.5.6",
+        "CARGO_PKG_VERSION_MAJOR": "0",
+        "CARGO_PKG_VERSION_MINOR": "5",
+        "CARGO_PKG_VERSION_PATCH": "6",
+        "CARGO_PKG_VERSION_PRE": "",
+    },
+    features = ["std"],
+    visibility = [],
+)
+
+dome_archive(
+    name = "zune-inflate-0.2.56.crate",
+    sha256 = "f41c20b71bae2b388b396e3316503f6f3a02174633e33fa0f8bda9d8ecd3e7e1",
+    strip_prefix = "zune-inflate-0.2.56",
+    urls = ["https://static.crates.io/crates/zune-inflate/0.2.56/download"],
+    visibility = [],
+)
+
+cargo.rust_library(
+    name = "zune-inflate-0.2",
+    srcs = [":zune-inflate-0.2.56.crate"],
+    crate = "zune_inflate",
+    crate_root = "zune-inflate-0.2.56.crate/src/lib.rs",
+    edition = "2021",
+    env = {
+        "CARGO_BIN_NAME": "zune_inflate",
+        "CARGO_CRATE_NAME": "zune_inflate",
+        "CARGO_MANIFEST_DIR": "zune-inflate-0.2.56.crate",
+        "CARGO_PKG_AUTHORS": "",
+        "CARGO_PKG_DESCRIPTION": "A heavily optimized deflate, zlib and gzip decompressor in safe Rust, with whole buffer and streaming decoding",
+        "CARGO_PKG_HOMEPAGE": "",
+        "CARGO_PKG_NAME": "zune-inflate",
+        "CARGO_PKG_README": "README.md",
+        "CARGO_PKG_REPOSITORY": "https://github.com/etemesi254/zune-image/tree/dev/crates/zune-inflate",
+        "CARGO_PKG_RUST_VERSION": "1.87.0",
+        "CARGO_PKG_VERSION": "0.2.56",
+        "CARGO_PKG_VERSION_MAJOR": "0",
+        "CARGO_PKG_VERSION_MINOR": "2",
+        "CARGO_PKG_VERSION_PATCH": "56",
+        "CARGO_PKG_VERSION_PRE": "",
+    },
+    features = [
+        "simd-adler32",
+        "zlib",
+    ],
+    visibility = [],
+    deps = [":simd-adler32-0.3"],
+)
+
+alias(
+    name = "zune-png",
+    actual = ":zune-png-0.5",
+    visibility = ["PUBLIC"],
+)
+
+dome_archive(
+    name = "zune-png-0.5.4.crate",
+    sha256 = "ee620dc6aed4b23a5e9723e08eea90f99683ba22d87cb3699773820521fbea63",
+    strip_prefix = "zune-png-0.5.4",
+    urls = ["https://static.crates.io/crates/zune-png/0.5.4/download"],
+    visibility = [],
+)
+
+cargo.rust_library(
+    name = "zune-png-0.5",
+    srcs = [":zune-png-0.5.4.crate"],
+    crate = "zune_png",
+    crate_root = "zune-png-0.5.4.crate/src/lib.rs",
+    edition = "2021",
+    env = {
+        "CARGO_BIN_NAME": "zune_png",
+        "CARGO_CRATE_NAME": "zune_png",
+        "CARGO_MANIFEST_DIR": "zune-png-0.5.4.crate",
+        "CARGO_PKG_AUTHORS": "caleb <etemesicaleb@gmail.com>",
+        "CARGO_PKG_DESCRIPTION": "A fast, correct and safe png decoder and encoder with support for APNG decoding and encoding",
+        "CARGO_PKG_HOMEPAGE": "",
+        "CARGO_PKG_NAME": "zune-png",
+        "CARGO_PKG_README": "README.md",
+        "CARGO_PKG_REPOSITORY": "https://github.com/etemesi254/zune-image/tree/dev/zune-png",
+        "CARGO_PKG_RUST_VERSION": "1.87.0",
+        "CARGO_PKG_VERSION": "0.5.4",
+        "CARGO_PKG_VERSION_MAJOR": "0",
+        "CARGO_PKG_VERSION_MINOR": "5",
+        "CARGO_PKG_VERSION_PATCH": "4",
+        "CARGO_PKG_VERSION_PRE": "",
+    },
+    features = [
+        "default",
+        "sse",
+        "std",
+    ],
+    visibility = [],
+    deps = [
+        ":bytemuck-1",
+        ":zune-core-0.5",
+        ":zune-inflate-0.2",
+    ],
+)
+
 dome_archive(
     name = "zvariant-5.15.3.crate",
     sha256 = "89693053b5268f840c5acca0a1308d41ada7e0ff3cfe51b32848f94543dc2a7a",

@@ -202,6 +202,16 @@ MEMBERS = {
             "//third-party/rust:serde_json",
         ],
     },
+    "daemon/image": {
+        "crate": "dome_image",
+        "dev": [
+        ],
+        "normal": [
+            "//third-party/rust:libc",
+            "//third-party/rust:zune-core",
+            "//third-party/rust:zune-png",
+        ],
+    },
     "desktop/check": {
         "crate": "check",
         "dev": [

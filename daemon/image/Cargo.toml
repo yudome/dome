@@ -1,0 +1,10 @@
+[package]
+name = "dome-image"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+libc = { workspace = true }
+zune-core = "0.5.6"
+zune-png = "0.5.4"

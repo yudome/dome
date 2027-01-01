@@ -42,6 +42,8 @@ tokio = { version = "1", features = ["fs", "io-std", "io-util", "macros", "net",
 toml = { version = "1", features = [], default-features = true }
 zbus = { version = "5", features = ["tokio"], default-features = false }
 zeroize = { version = "1", features = [], default-features = true }
+zune-core = { version = "0.5.6", features = [], default-features = true }
+zune-png = { version = "0.5.4", features = [], default-features = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 rune = { git = "https://github.com/yudome/rune", rev = "d2539dd6f08b4a934e83493ae3f476f2b1373bf7", features = ["aat", "accessibility", "autohint", "bmp", "cpu-boot", "dbus", "desktop-shell", "embedded-fonts", "gif", "headless", "icc", "ico", "jpeg", "json", "layer-effects", "media", "metal-backend", "metal-wgsl-compiler", "partial-damage", "png", "retained-paint", "svg-raster", "text-edit", "tt-hinting", "virtual-list", "webp", "wgsl-compiler"], default-features = false }
