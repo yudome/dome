@@ -136,6 +136,8 @@ let
         esac
       '';
 
+  binutils = [ "ar" "as" "ld" "nm" "objcopy" "objdump" "ranlib" "readelf" "strip" ];
+
   tools = pkgs.runCommand "dome-tools" {
     nativeBuildInputs = [ pkgs.coreutils pkgs.bash ];
   } ''
@@ -159,12 +161,12 @@ let
       if isLinux then
         lib.concatMapStringsSep "\n" (
           tool: "ln -s ${bintools}/bin/${tool} $out/bin/${tool}"
-        ) [ "ar" "as" "ld" "nm" "objcopy" "objdump" "ranlib" "readelf" "strip" ]
+        ) binutils
       else
         lib.concatMapStringsSep "\n" (
           tool:
           "printf '#!${bash}/bin/bash\\nexec /usr/bin/${tool} \"$@\"\\n' > $out/bin/${tool}; chmod +x $out/bin/${tool}"
-        ) [ "ar" "as" "ld" "nm" "objcopy" "objdump" "ranlib" "readelf" "strip" ]
+        ) binutils
     }
   '';
 
@@ -208,7 +210,6 @@ let
     ++ map (p: "${lib.getBin p}/bin") pathPkgs;
 
   pathPrefix = lib.concatStringsSep ":" pathDirs;
-  actionPath = pathPrefix;
 
   systemId =
     if isLinux then
@@ -237,15 +238,6 @@ let
       zig = "${tc.zig}";
       cc = "${tools}/bin/cc";
       cxx = "${tools}/bin/c++";
-      ar = "${tools}/bin/ar";
-      as = "${tools}/bin/as";
-      ld = "${tools}/bin/ld";
-      nm = "${tools}/bin/nm";
-      objcopy = "${tools}/bin/objcopy";
-      objdump = "${tools}/bin/objdump";
-      ranlib = "${tools}/bin/ranlib";
-      readelf = "${tools}/bin/readelf";
-      strip = "${tools}/bin/strip";
       env = "${pkgs.coreutils}/bin/env";
       wayland_scanner = lib.optionalString isLinux "${waylandScanner}/bin/wayland-scanner";
       wayland_protocols = lib.optionalString isLinux "${waylandProtocols}/share/wayland-protocols";
@@ -256,11 +248,11 @@ let
       tar = "${pkgs.gnutar}/bin/tar";
       zig_target = lib.optionalString isLinux "x86_64-linux-gnu.${lib.versions.majorMinor pkgs.glibc.version}";
       zig_build_target = lib.optionalString isLinux "${builtins.head (lib.splitString "-" system)}-linux-musl";
-    };
+    } // lib.genAttrs binutils (tool: "${tools}/bin/${tool}");
   };
 
   certificates = "${cacert}/etc/ssl/certs/ca-bundle.crt";
-  nativelink = import ./nativelink.nix { inherit lib actionPath certificates isLinux; };
+  nativelink = import ./nativelink.nix { inherit lib pathPrefix certificates isLinux; };
 
   nativelinkService = {
     inherit (nativelink) slice;
@@ -379,17 +371,11 @@ in
   inherit
     dome
     tools
-    pathDirs
     pathPrefix
-    actionPath
     launcherPkg
     commands
     nativeLibs
     extraDevs
-    includeDirs
-    libDirs
-    pkgConfigDirs
-    systemId
     nativelinkService
     ;
 }

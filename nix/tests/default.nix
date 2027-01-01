@@ -23,6 +23,15 @@ let
     };
     boot.loader.grub.enable = false;
   };
+  stubPackages = lib.genAttrs [ "dome" "oculus" "nativelink" ] (
+    _: pkgs.writeShellScriptBin "yudaemond" "exec sleep infinity"
+  ) // {
+    source = pkgs.runCommand "dome-source" { passthru.runtime = [ ]; } ''
+      mkdir -p $out/share/dome
+      cp -r ${../../config} $out/share/dome/config
+      cp -r ${../../settings} $out/share/dome/settings
+    '';
+  };
   gaming = system' [
     editions.dome
     bare
@@ -216,12 +225,12 @@ lib.mapAttrs' (n: v: lib.nameValuePair "eval-${n}-guest" (evaluates "${n}-guest"
   };
 
   boot-try = import ./try.nix {
-    inherit pkgs lib system';
+    inherit pkgs system' stubPackages;
     edition = editions.dome;
   };
 
   boot-home = import ./home.nix {
-    inherit pkgs lib platform;
+    inherit pkgs platform stubPackages;
     edition = editions.dome;
   };
 }

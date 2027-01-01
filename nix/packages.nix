@@ -68,10 +68,7 @@ let
         fi
         runHook postBuild
       '';
-      installPhase = ''
-        mkdir -p $out
-        ${install}
-      '';
+      installPhase = install;
     };
 
   daemon = mkPackage {

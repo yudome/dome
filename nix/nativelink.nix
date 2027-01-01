@@ -1,4 +1,4 @@
-{ lib, actionPath, certificates, isLinux }:
+{ lib, pathPrefix, certificates, isLinux }:
 let
   gb = 1000 * 1000 * 1000;
   filesystem = name: size: {
@@ -107,7 +107,7 @@ rec {
           experimental_active_input_leases = true;
           additional_environment = lib.mapAttrs (_: value: { inherit value; }) (
             {
-              PATH = actionPath;
+              PATH = pathPrefix;
               SSL_CERT_FILE = certificates;
               GIT_SSL_CAINFO = certificates;
               NIX_SSL_CERT_FILE = certificates;

@@ -41,30 +41,15 @@ let
       ++ modules;
     };
 
-  guests = lib.mapAttrs (
-    _: edition:
-    system' [
-      edition
-      ./images/guest.nix
-    ]
-  ) editions;
+  withModules = set: modules: lib.mapAttrs (_: item: system' ([ item ] ++ modules)) set;
 
-  templates = lib.mapAttrs (
-    _: template:
-    system' [
-      template
-      ./images/micro.nix
-    ]
-  ) (import ./templates);
-
-  installed = lib.mapAttrs (
-    _: edition:
-    system' [
-      edition
-      inputs.disko.nixosModules.disko
-      ./images/disk.nix
-    ]
-  ) editions;
+  guests = withModules editions [ ./images/guest.nix ];
+  templates = withModules (import ./templates) [ ./images/micro.nix ];
+  installed = withModules editions [
+    inputs.disko.nixosModules.disko
+    ./images/disk.nix
+  ];
+  images = guests // templates;
 
   pc = system' [
     ./editions/human.nix
@@ -118,16 +103,14 @@ in
   };
 
   nixosConfigurations =
-    lib.mapAttrs' (name: lib.nameValuePair "${name}-guest") (guests // templates)
+    lib.mapAttrs' (name: lib.nameValuePair "${name}-guest") images
     // installed
     // {
       inherit pc installer;
     };
 
   packages.${system} =
-    lib.mapAttrs' (name: guest: lib.nameValuePair "${name}-image" guest.config.dome.guest.image) (
-      guests // templates
-    )
+    lib.mapAttrs' (name: guest: lib.nameValuePair "${name}-image" guest.config.dome.guest.image) images
     // {
       installer-image = installer.config.system.build.isoImage;
     };

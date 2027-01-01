@@ -1,11 +1,10 @@
 {
   pkgs,
-  lib,
   system',
   edition,
+  stubPackages,
 }:
 let
-  stub = pkgs.writeShellScriptBin "yudaemond" "exec sleep infinity";
   machine =
     extra:
     system' [
@@ -18,13 +17,7 @@ let
         };
         boot.loader.grub.enable = false;
         dome.malta.enable = false;
-        dome.packages = lib.genAttrs [ "dome" "oculus" "nativelink" ] (_: stub) // {
-          source = pkgs.runCommand "dome-source" { passthru.runtime = [ ]; } ''
-            mkdir -p $out/share/dome
-            cp -r ${../../config} $out/share/dome/config
-            cp -r ${../../settings} $out/share/dome/settings
-          '';
-        };
+        dome.packages = stubPackages;
       }
     ];
   attempt = import ../../apps/malta/src/core/try.nix;
