@@ -15,9 +15,7 @@ cd "$here"
 """
 
 def _impl(ctx):
-    files = {}
-    for path, dep in ctx.attrs.files.items():
-        files[path] = dep if isinstance(dep, Artifact) else dep[DefaultInfo].default_outputs[0]
+    files = {path: dep if isinstance(dep, Artifact) else dep[DefaultInfo].default_outputs[0] for path, dep in ctx.attrs.files.items()}
     stage = ctx.actions.symlinked_dir("stage", files)
     command = [
         _SHELL,

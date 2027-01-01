@@ -217,9 +217,7 @@ class Bench:
                 tool.build(1, FULL)
                 self.measure(tool, "no-change", rep, [(1, FULL)])
                 for name in EDITS:
-                    if name == "generated":
-                        tool.build(1, [EDITS[name][2]])
-                    if name == "rust-agent":
+                    if name in ("generated", "rust-agent"):
                         tool.build(1, [EDITS[name][2]])
                     self.measure(tool, f"edit {name}", rep, [(1, self.edit(tool, 1, name))])
                 time.sleep(5)

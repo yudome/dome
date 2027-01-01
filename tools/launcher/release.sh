@@ -2,10 +2,7 @@ next_version() {
 	local part=$1 last major minor patch
 	last=$({ grep -E '^v?[0-9]+\.[0-9]+\.[0-9]+$' || true; } | sed 's/^v//' | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1)
 	IFS=. read -r major minor patch <<<"$last"
-	case $part in
-		patch | minor | major) ;;
-		*) die "unknown release part: $part" ;;
-	esac
+	[[ $part =~ ^(patch|minor|major)$ ]] || die "unknown release part: $part"
 	case ${last:+$part} in
 		'') echo 0.1.0 ;;
 		major) echo "$((major + 1)).0.0" ;;

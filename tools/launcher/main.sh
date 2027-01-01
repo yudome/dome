@@ -24,46 +24,39 @@ END
 }
 
 read_options() {
-	local arg name value inline
+	local arg name value
 	NAMES=() FLAGS=() AFTER=() STANDALONE='' CHANGED='' RELEASE='' JOBS='' SINCE=''
 	while [ $# != 0 ]; do
-		arg=$1 name=${1%%=*} inline=''
+		arg=$1 name=${1%%=*}
 		shift
 		case $name in
 			--since | --jobs | -j | --priority | -c | --config | --target-platforms | -v | --verbose | --console | --event-log | --build-report | --exclude-targets)
-				if [ "$name" != "$arg" ]; then
-					value=${arg#*=} inline=1
-				else
+				if [ "$name" != "$arg" ]; then value=${arg#*=}; else
 					[ $# != 0 ] || die "$name needs a value"
 					value=$1
 					shift
 				fi
-				;;
-		esac
-		case $name in
-			--)
-				AFTER=("$@")
-				return
-				;;
-			--release) RELEASE=1 ;;
-			--changed | --affected) CHANGED=1 ;;
-			--since) CHANGED=1 SINCE=$value ;;
-			--standalone) STANDALONE=1 ;;
-			--low-memory) JOBS=1 ;;
-			--jobs | -j)
-				[[ $value =~ ^0*[1-9][0-9]*$ ]] || die "--jobs must be a whole number above zero, not '$value'"
-				JOBS=$((10#$value))
-				;;
-			--priority)
-				case $value in
-					low | high) FLAGS+=(-c "dome.priority=$value") ;;
-					normal) ;;
-					*) die "--priority must be low, normal or high, not '$value'" ;;
+				case $name in
+					--since) CHANGED=1 SINCE=$value ;;
+					--jobs | -j)
+						[[ $value =~ ^0*[1-9][0-9]*$ ]] || die "--jobs must be a whole number above zero, not '$value'"
+						JOBS=$((10#$value))
+						;;
+					--priority)
+						case $value in
+							low | high) FLAGS+=(-c "dome.priority=$value") ;;
+							normal) ;;
+							*) die "--priority must be low, normal or high, not '$value'" ;;
+						esac
+						;;
+					*) if [ "$name" != "$arg" ]; then FLAGS+=("$arg"); else FLAGS+=("$arg" "$value"); fi ;;
 				esac
 				;;
-			-c | --config | --target-platforms | -v | --verbose | --console | --event-log | --build-report | --exclude-targets)
-				if [ "$inline" ]; then FLAGS+=("$arg"); else FLAGS+=("$arg" "$value"); fi
-				;;
+			--) AFTER=("$@"); return ;;
+			--release) RELEASE=1 ;;
+			--changed | --affected) CHANGED=1 ;;
+			--standalone) STANDALONE=1 ;;
+			--low-memory) JOBS=1 ;;
 			-*) FLAGS+=("$arg") ;;
 			*) NAMES+=("$arg") ;;
 		esac
@@ -96,9 +89,10 @@ prepare() {
 }
 
 in_slice() {
+	local scope=("$GROUP"/dome-build-daemon*.scope)
 	SLICED=()
 	systemd || return 0
-	! exists "$GROUP"/dome-build-daemon*.scope || return 0
+	[ ! -e "${scope[0]}" ] || return 0
 	limit_slice
 	SLICED=(systemd-run --user --scope --quiet --collect --slice="$SLICE" --unit="dome-build-daemon-$$" --property=OOMPolicy=continue --)
 }
@@ -357,11 +351,7 @@ main() {
 			build "$@"
 			profile_report
 			;;
-		lint | bench | doctor) script "$@" ;;
-		install)
-			shift
-			script install "$@"
-			;;
+		lint | bench | doctor | install) script "$@" ;;
 		sim)
 			[ "${2:-}" = dome ] || die 'usage: nix run .#sim -- dome [ARGS]'
 			script sim "${@:3}"

@@ -1,13 +1,11 @@
 changed_files() {
-	local base=$1 name
+	local base=$1
 	cd "$ROOT"
 	if [ -e .jj ] && command -v jj >/dev/null; then
 		jj diff --from "${base:-fork_point(trunk() | @)}" --to @ -T 'source.path() ++ "\0" ++ target.path() ++ "\0"' || die 'jj diff failed'
 		return
 	fi
-	for name in origin/main main; do
-		[ "$base" ] || base=$(git merge-base HEAD "$name" 2>/dev/null || true)
-	done
+	[ "$base" ] || base=$(git merge-base HEAD origin/main 2>/dev/null || git merge-base HEAD main 2>/dev/null || true)
 	git diff --name-only --no-renames -z "${base:-HEAD}" || die 'git diff failed'
 	git ls-files --others --exclude-standard -z || die 'git ls-files failed'
 }

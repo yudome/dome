@@ -32,32 +32,28 @@ filegroup(
     visibility = ["PUBLIC"],
 )
 
-filegroup(
-    name = "hypr",
-    srcs = {file.removeprefix("config/hypr/"): file for file in glob(["config/hypr/**"])},
-    visibility = ["PUBLIC"],
-)
-
 [
     filegroup(
         name = name,
-        srcs = {file.removeprefix(name + "/"): file for file in glob([name + "/**"])},
+        srcs = {file.removeprefix(base + "/"): file for file in glob([base + "/**"])},
         visibility = ["PUBLIC"],
     )
-    for name in ["plugins", "settings", "templates"]
+    for name, base in [
+        ("hypr", "config/hypr"),
+        ("plugins", "plugins"),
+        ("settings", "settings"),
+        ("templates", "templates"),
+    ]
 ]
 
-export_file(
-    name = "icon.png",
-    src = "icon.png",
-    visibility = ["PUBLIC"],
-)
-
-export_file(
-    name = "favicon.png",
-    src = "favicon.png",
-    visibility = ["PUBLIC"],
-)
+[
+    export_file(
+        name = name,
+        src = name,
+        visibility = ["PUBLIC"],
+    )
+    for name in ["icon.png", "favicon.png"]
+]
 
 export_file(
     name = "versions.lua",

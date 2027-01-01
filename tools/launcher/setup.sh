@@ -40,14 +40,8 @@ memory_total() {
 }
 
 system_id() {
-	if [ "$MAC" ]; then
-		{
-			/usr/bin/clang --version
-			xcrun --show-sdk-version
-		} 2>/dev/null | sha256sum | cut -c1-16
-	else
-		echo "$SYSTEM"
-	fi
+	[ "$MAC" ] || { echo "$SYSTEM"; return; }
+	{ /usr/bin/clang --version; xcrun --show-sdk-version; } 2>/dev/null | sha256sum | cut -c1-16
 }
 
 prelude() {
@@ -65,19 +59,15 @@ prelude() {
 	) 9>"$CACHE/prelude.lock"
 }
 
-gc_root() {
-	local root=$CACHE/gcroots/environment
-	[ "$GC_ROOT" ] && [ "$(readlink "$root")" != "$GC_ROOT" ] && command -v nix-store >/dev/null || return 0
-	mkdir -p "${root%/*}"
-	rm -rf "$root"
-	nix-store --add-root "$root" --realise "$GC_ROOT" >/dev/null 2>&1 || true
-}
-
 configure() {
-	local service=$1 text system
+	local service=$1 text system root=$CACHE/gcroots/environment
 	mkdir -p "$CACHE/zig"
 	prelude
-	gc_root
+	if [ "$GC_ROOT" ] && [ "$(readlink "$root")" != "$GC_ROOT" ] && command -v nix-store >/dev/null; then
+		mkdir -p "${root%/*}"
+		rm -rf "$root"
+		nix-store --add-root "$root" --realise "$GC_ROOT" >/dev/null 2>&1 || true
+	fi
 	system=$(system_id)
 	text=$BUCKCONFIG
 	text+="downloads = ${DOME_NIX_DOWNLOADS:-$CACHE/downloads}"$'\n'

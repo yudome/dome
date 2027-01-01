@@ -57,26 +57,25 @@ wants() {
 	[[ " ${formats[*]} " = *" $1 "* ]]
 }
 
+render_pack() {
+	local source=$1 prefix=$2 packer=$3 entry images=()
+	shift 3
+	for entry; do
+		render "$source" png "${entry#*:}" >"$work/$prefix${entry%%:*}"
+		images+=("${entry%%:*}:$work/$prefix${entry%%:*}")
+	done
+	"$packer" "${images[@]}"
+}
+
 export_icon() {
-	local svg=$1 stem=$2 size entry images=()
+	local svg=$1 stem=$2 size
 	! wants svg || cp "$svg" "$stem.svg"
 	! wants png || for size in "${sizes[@]}"; do render "$svg" png "$size" >"$stem-$size.png"; done
 	! wants pdf || render "$svg" pdf 1024 >"$stem.pdf"
-	if wants ico; then
-		for size in "${ICO_SIZES[@]}"; do
-			render "$svg" png "$size" >"$work/ico$size"
-			images+=("$size:$work/ico$size")
-		done
-		pack_ico "${images[@]}" >"$stem.ico"
-	fi
+	if wants ico; then render_pack "$svg" ico pack_ico "${ICO_SIZES[@]}" >"$stem.ico"; fi
 	if wants icns; then
-		images=()
 		sed 's/viewBox="0 0 100 100"/viewBox="-12.136 -12.136 124.272 124.272"/' "$svg" >"$work/mac.svg"
-		for entry in "${ICNS_SIZES[@]}"; do
-			render "$work/mac.svg" png "${entry#*:}" >"$work/${entry%:*}"
-			images+=("${entry%:*}:$work/${entry%:*}")
-		done
-		pack_icns "${images[@]}" >"$stem.icns"
+		render_pack "$work/mac.svg" '' pack_icns "${ICNS_SIZES[@]}" >"$stem.icns"
 	fi
 }
 

@@ -1,10 +1,5 @@
 FREED=0
 
-drop() {
-	FREED=$((FREED + $(used_by "$1")))
-	rm -rf "${1:?}"
-}
-
 daemon_folders() {
 	find "$HOME/.buck/buckd" -name .unidaemons -prune -o -name buckd.info -printf '%h\n' 2>/dev/null || true
 }
@@ -40,7 +35,10 @@ gc() {
 		trim_zig
 		stale+=("$CACHE/rustc")
 	fi
-	while read -r path; do drop "$path"; done < <(
+	while read -r path; do
+		FREED=$((FREED + $(used_by "$path")))
+		rm -rf "${path:?}"
+	done < <(
 		find "${stale[@]}" -mindepth 1 -maxdepth 1 -mtime +13 2>/dev/null
 		find "$CACHE" -maxdepth 1 -name 'keys.*' -mtime +0 2>/dev/null
 		find "$CACHE/downloads" "$CACHE/toolchains" -maxdepth 1 -name 'tmp*' -mtime +0 2>/dev/null
@@ -79,8 +77,7 @@ verify() {
 cache() {
 	local name
 	case "$*" in
-		stats | verify | gc) "$1" ;;
-		'gc --quiet') gc ;;
+		stats | verify | gc | 'gc --quiet') "$1" ;;
 		clean)
 			if busy || [ -n "$(active)" ]; then die 'builds are running; the shared cache was left alone'; fi
 			forget

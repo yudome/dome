@@ -36,31 +36,23 @@ def find_image(body):
 def convert(path):
     width, height, xhot, yhot, data = find_image(path.read_bytes())
     canvas = bytearray(CANVAS * CANVAS * 4)
-    dx = HOTSPOT - xhot
-    dy = HOTSPOT - yhot
+    dx, dy = HOTSPOT - xhot, HOTSPOT - yhot
     for y in range(height):
         ty = y + dy
-        if ty < 0 or ty >= CANVAS:
+        if not 0 <= ty < CANVAS:
             continue
         for x in range(width):
             tx = x + dx
-            if tx < 0 or tx >= CANVAS:
+            if not 0 <= tx < CANVAS:
                 continue
-            blue = data[(y * width + x) * 4 + 0]
-            green = data[(y * width + x) * 4 + 1]
-            red = data[(y * width + x) * 4 + 2]
-            alpha = data[(y * width + x) * 4 + 3]
+            offset = (y * width + x) * 4
+            blue, green, red, alpha = data[offset:offset + 4]
             if alpha == 0:
                 continue
             if red <= alpha and green <= alpha and blue <= alpha:
-                red = min(255, round(red * 255 / alpha))
-                green = min(255, round(green * 255 / alpha))
-                blue = min(255, round(blue * 255 / alpha))
-            offset = (ty * CANVAS + tx) * 4
-            canvas[offset + 0] = red
-            canvas[offset + 1] = green
-            canvas[offset + 2] = blue
-            canvas[offset + 3] = alpha
+                red, green, blue = (min(255, round(c * 255 / alpha)) for c in (red, green, blue))
+            at = (ty * CANVAS + tx) * 4
+            canvas[at:at + 4] = bytes((red, green, blue, alpha))
     return bytes(canvas)
 
 
@@ -68,13 +60,10 @@ def write_png(path, pixels):
     def chunk(kind, payload):
         return struct.pack(">I", len(payload)) + kind + payload + struct.pack(">I", zlib.crc32(kind + payload) & 0xFFFFFFFF)
 
-    raw = bytearray()
-    for y in range(CANVAS):
-        raw.append(0)
-        raw.extend(pixels[y * CANVAS * 4:(y + 1) * CANVAS * 4])
+    raw = b"".join(b"\0" + pixels[y * CANVAS * 4:(y + 1) * CANVAS * 4] for y in range(CANVAS))
     png = b"\x89PNG\r\n\x1a\n"
     png += chunk(b"IHDR", struct.pack(">IIBBBBB", CANVAS, CANVAS, 8, 6, 0, 0, 0))
-    png += chunk(b"IDAT", zlib.compress(bytes(raw), 9))
+    png += chunk(b"IDAT", zlib.compress(raw, 9))
     png += chunk(b"IEND", b"")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(png)
@@ -85,8 +74,7 @@ def main():
     source = Path(sys.argv[2])
     for variant, folder in VARIANTS:
         for shape in SHAPES:
-            file = source / folder / "cursors" / shape
-            write_png(destination / variant / (shape + ".png"), convert(file))
+            write_png(destination / variant / f"{shape}.png", convert(source / folder / "cursors" / shape))
     print("installed Bibata Modern cursors into " + str(destination))
     return 0
 
