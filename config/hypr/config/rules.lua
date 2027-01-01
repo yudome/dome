@@ -1,4 +1,4 @@
-local suppressMaximizeRule = hl.window_rule({
+hl.window_rule({
     name  = "suppress-maximize-events",
     match = { class = ".*" },
 
@@ -41,7 +41,6 @@ hl.window_rule({
     float = true,
 })
 
-
 hl.window_rule({
     name  = "float-oculus",
     match = { class = "app.oculus" },
@@ -49,7 +48,6 @@ hl.window_rule({
     float  = true,
     center = true,
 })
-
 
 hl.window_rule({
     name  = "no-shadow-on-tiled",

@@ -5,55 +5,13 @@ local versions = require("binds.versions")
 local shell = require("lib.shell")
 local mainMod = "SUPER"
 
-hl.bind(mainMod .. " + 1", function() versions.focusSlot(1) end)
-hl.bind(mainMod .. " + SHIFT + 1", hl.dsp.window.move({ workspace = 1, follow = false }))
-hl.bind("CTRL + ALT + 1", function() versions.moveWindow(1) end)
-hl.bind("ALT + SHIFT + 1", function() versions.jump(1) end)
-
-hl.bind(mainMod .. " + 2", function() versions.focusSlot(2) end)
-hl.bind(mainMod .. " + SHIFT + 2", hl.dsp.window.move({ workspace = 2, follow = false }))
-hl.bind("CTRL + ALT + 2", function() versions.moveWindow(2) end)
-hl.bind("ALT + SHIFT + 2", function() versions.jump(2) end)
-
-hl.bind(mainMod .. " + 3", function() versions.focusSlot(3) end)
-hl.bind(mainMod .. " + SHIFT + 3", hl.dsp.window.move({ workspace = 3, follow = false }))
-hl.bind("CTRL + ALT + 3", function() versions.moveWindow(3) end)
-hl.bind("ALT + SHIFT + 3", function() versions.jump(3) end)
-
-hl.bind(mainMod .. " + 4", function() versions.focusSlot(4) end)
-hl.bind(mainMod .. " + SHIFT + 4", hl.dsp.window.move({ workspace = 4, follow = false }))
-hl.bind("CTRL + ALT + 4", function() versions.moveWindow(4) end)
-hl.bind("ALT + SHIFT + 4", function() versions.jump(4) end)
-
-hl.bind(mainMod .. " + 5", function() versions.focusSlot(5) end)
-hl.bind(mainMod .. " + SHIFT + 5", hl.dsp.window.move({ workspace = 5, follow = false }))
-hl.bind("CTRL + ALT + 5", function() versions.moveWindow(5) end)
-hl.bind("ALT + SHIFT + 5", function() versions.jump(5) end)
-
-hl.bind(mainMod .. " + 6", function() versions.focusSlot(6) end)
-hl.bind(mainMod .. " + SHIFT + 6", hl.dsp.window.move({ workspace = 6, follow = false }))
-hl.bind("CTRL + ALT + 6", function() versions.moveWindow(6) end)
-hl.bind("ALT + SHIFT + 6", function() versions.jump(6) end)
-
-hl.bind(mainMod .. " + 7", function() versions.focusSlot(7) end)
-hl.bind(mainMod .. " + SHIFT + 7", hl.dsp.window.move({ workspace = 7, follow = false }))
-hl.bind("CTRL + ALT + 7", function() versions.moveWindow(7) end)
-hl.bind("ALT + SHIFT + 7", function() versions.jump(7) end)
-
-hl.bind(mainMod .. " + 8", function() versions.focusSlot(8) end)
-hl.bind(mainMod .. " + SHIFT + 8", hl.dsp.window.move({ workspace = 8, follow = false }))
-hl.bind("CTRL + ALT + 8", function() versions.moveWindow(8) end)
-hl.bind("ALT + SHIFT + 8", function() versions.jump(8) end)
-
-hl.bind(mainMod .. " + 9", function() versions.focusSlot(9) end)
-hl.bind(mainMod .. " + SHIFT + 9", hl.dsp.window.move({ workspace = 9, follow = false }))
-hl.bind("CTRL + ALT + 9", function() versions.moveWindow(9) end)
-hl.bind("ALT + SHIFT + 9", function() versions.jump(9) end)
-
-hl.bind(mainMod .. " + 0", function() versions.focusSlot(10) end)
-hl.bind(mainMod .. " + SHIFT + 0", hl.dsp.window.move({ workspace = 10, follow = false }))
-hl.bind("CTRL + ALT + 0", function() versions.moveWindow(10) end)
-hl.bind("ALT + SHIFT + 0", function() versions.jump(10) end)
+for slot = 1, 10 do
+    local key = tostring(slot % 10)
+    hl.bind(mainMod .. " + " .. key, function() versions.focusSlot(slot) end)
+    hl.bind(mainMod .. " + SHIFT + " .. key, hl.dsp.window.move({ workspace = slot, follow = false }))
+    hl.bind("CTRL + ALT + " .. key, function() versions.moveWindow(slot) end)
+    hl.bind("ALT + SHIFT + " .. key, function() versions.jump(slot) end)
+end
 
 hl.bind("ALT + SHIFT + mouse_down", function() versions.step(1) end)
 hl.bind("ALT + SHIFT + mouse_up",   function() versions.step(-1) end)
@@ -81,18 +39,11 @@ hl.bind(mainMod .. " + CTRL + ALT + left",  hl.dsp.window.resize({ x = -40, y = 
 hl.bind(mainMod .. " + CTRL + ALT + up",    hl.dsp.window.resize({ x = 0, y = 40, relative = true }),  { repeating = true })
 hl.bind(mainMod .. " + CTRL + ALT + down",  hl.dsp.window.resize({ x = 0, y = -40, relative = true }), { repeating = true })
 
-hl.bind(mainMod .. " + Z",       shell("cpu"))
-hl.bind(mainMod .. " + X",       shell("memory"))
-hl.bind(mainMod .. " + C",       shell("volume"))
-hl.bind(mainMod .. " + A",       shell("calendar"))
-hl.bind(mainMod .. " + H",       shell("weather"))
-hl.bind(mainMod .. " + O",       shell("notifications"))
-hl.bind(mainMod .. " + F",       shell("power"))
-hl.bind(mainMod .. " + F4",      shell("powerMenu"))
-hl.bind(mainMod .. " + G",       shell("contributions"))
-hl.bind(mainMod .. " + T",       shell("tray"))
-hl.bind(mainMod .. " + V",       shell("network"))
-hl.bind(mainMod .. " + SHIFT + H", shell("bareBar"))
+local panels = {
+    Z = "cpu", X = "memory", C = "volume", A = "calendar", H = "weather", O = "notifications",
+    F = "power", F4 = "powerMenu", G = "contributions", T = "tray", V = "network", ["SHIFT + H"] = "bareBar",
+}
+for key, panel in pairs(panels) do hl.bind(mainMod .. " + " .. key, shell(panel)) end
 
 hl.bind(mainMod .. " + left",  focus.step("left"))
 hl.bind(mainMod .. " + right", focus.step("right"))

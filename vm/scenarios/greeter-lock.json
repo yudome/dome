@@ -140,11 +140,6 @@
     },
     {
       "do": "wait",
-      "until": "exec:pgrep -x dome-shell >/dev/null && ! pgrep -f '[d]ome-shell greeter' >/dev/null",
-      "timeout": 60000
-    },
-    {
-      "do": "wait",
       "until": "exec:test \"$(ls -t /run/user/1000/hypr | head -1)\" != \"$(cat /tmp/old-hypr-inst)\" && pgrep -x dome-shell >/dev/null && ! pgrep -f '[d]ome-shell greeter' >/dev/null",
       "timeout": 60000
     },

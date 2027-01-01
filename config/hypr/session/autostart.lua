@@ -3,7 +3,6 @@ local programs = require("session.programs")
 local find = require("lib.find")
 
 local apps = {
-    -- { "foot", "foot --server" },
     { "ghostty", "sh -c 'systemctl --user import-environment WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE && systemctl --user start app-com.mitchellh.ghostty.service'" },
     { "dome-shell", programs.shell },
 }
