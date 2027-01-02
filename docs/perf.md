@@ -81,14 +81,14 @@ On 2027-01-02 on CachyOS (i7-7700K, 8 threads), ReleaseSafe, best of 5-9 runs, t
 | --- | ---: | ---: |
 | png encode, 2560x1440 photo RGBA | 349ms, 8.12MB | 32.5ms, 7.58MB |
 | png encode, 2560x1440 flat UI | 106ms, 66KB | 4.6ms, 76KB |
-| wallpaper thumbs and previews, 28 files, 56 outputs | 8.2s, 56 vipsthumbnail processes | ~2.5s, 0 processes |
+| wallpaper thumbs and previews, 28 files, 56 outputs | 8.2s, 56 vipsthumbnail processes | ~0.47s, 0 processes |
 | webp decode 2560x1440 (image-webp, rejected) | 45.6ms | 115ms |
 | wallpaper ink luma, 2560x192 band | 47.6ms | 0.47ms |
 | capture bgra to rgba, 2560x1440 | 4.24ms | 1.39ms |
 | fc-match / fc-list subprocesses | 19ms / 13ms | 0.4ms / 0.4ms |
 | launcher row ranking, 1.38M calls | 247ms | 48.5ms |
 
-The release daemon is 5.51MB, against 5.41MB before (+0.09MB).
+The native thumbnail pair runs 8-wide on 28 files (2.08s serial), picks JPEG DCT scaling for the fit box, halves RGBA with SSE2 and finishes with a box resize. The release daemon is 5.51MB, against 5.41MB before (+0.09MB).
 
 Zero-copy frames match the software path pixel for pixel (same mean RGB of the last frame). AV1 falls back to software on this driver. Still pick: 40s 2048x872 AV1 in 2.0s; 4s 2160p60 in 1.9s.
 

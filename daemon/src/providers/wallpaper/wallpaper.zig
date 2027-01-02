@@ -19,6 +19,8 @@ const manifest = @import("../../lib/text/manifest.zig");
 const terminal = @import("../../engines/terminal/engine.zig");
 const grid = @import("../../engines/terminal/grid.zig");
 
+extern fn malloc_trim(padding: usize) c_int;
+
 pub const plugin_prefix = "plugin:";
 
 /// The picture of a terminal wallpaper's last stop, saved by the shell's presenter and drawn by
@@ -64,6 +66,26 @@ const Work = struct {
 	path: []u8,
 	thumb: []u8,
 	preview: []u8,
+};
+
+const RenderBatch = struct {
+	wall: *Wallpaper,
+	items: []const Work,
+	next: std.atomic.Value(usize) = .init(0),
+	pending: std.atomic.Value(bool) = .init(false),
+	progressed: std.atomic.Value(bool) = .init(false),
+
+	fn drain(self: *RenderBatch, publisher: bool) void {
+		while (true) {
+			const index = self.next.fetchAdd(1, .monotonic);
+			if (index >= self.items.len) return;
+			if (self.wall.renderOne(self.items[index], publisher, &self.pending)) self.progressed.store(true, .monotonic);
+		}
+	}
+
+	fn helper(self: *RenderBatch) void {
+		self.drain(false);
+	}
 };
 
 pub const PluginOut = struct {
@@ -509,8 +531,7 @@ pub const Wallpaper = struct {
 				break;
 			}
 
-			var progressed = false;
-			for (work.items) |item| progressed = self.renderOne(item) or progressed;
+			const progressed = self.renderBatch(work.items);
 
 			for (work.items) |item| {
 				self.allocator.free(item.key);
@@ -527,6 +548,7 @@ pub const Wallpaper = struct {
 		}
 
 		self.working.store(false, .release);
+		_ = malloc_trim(0);
 		if (!stalled and self.missing()) self.ensureWorker();
 	}
 
@@ -541,7 +563,24 @@ pub const Wallpaper = struct {
 		return false;
 	}
 
-	fn renderOne(self: *Wallpaper, item: Work) bool {
+	fn renderBatch(self: *Wallpaper, work: []const Work) bool {
+		var batch: RenderBatch = .{ .wall = self, .items = work };
+		const cpus = std.Thread.getCpuCount() catch 1;
+		const threads = @min(@min(cpus, 8), work.len);
+		const helpers: usize = if (threads > 1) threads - 1 else 0;
+		var threads_storage: [7]?std.Thread = @splat(null);
+		for (0..helpers) |index| {
+			threads_storage[index] = std.Thread.spawn(.{ .stack_size = 512 * 1024 }, RenderBatch.helper, .{&batch}) catch null;
+		}
+		batch.drain(true);
+		for (threads_storage[0..helpers]) |maybe| {
+			if (maybe) |thread| thread.join();
+		}
+		if (batch.pending.swap(false, .monotonic)) self.hub.publish();
+		return batch.progressed.load(.monotonic);
+	}
+
+	fn renderOne(self: *Wallpaper, item: Work, publisher: bool, pending: *std.atomic.Value(bool)) bool {
 		const had_thumb = proc.exists(self.io, item.thumb);
 		const had_preview = proc.exists(self.io, item.preview);
 		if (!had_thumb and !had_preview) {
@@ -564,7 +603,12 @@ pub const Wallpaper = struct {
 		}
 		self.mutex.unlock(self.io);
 
-		self.hub.publish();
+		if (publisher) {
+			pending.store(false, .monotonic);
+			self.hub.publish();
+		} else {
+			pending.store(true, .release);
+		}
 		return true;
 	}
 
@@ -885,4 +929,45 @@ test "the scan lists the wallpapers under the directory" {
 	try std.testing.expectEqualStrings("one", names[0]);
 	try std.testing.expectEqualStrings("three wall", names[1]);
 	try std.testing.expectEqualStrings("two", names[2]);
+}
+
+test "a render batch writes every thumbnail and preview" {
+	const io = std.testing.io;
+	const png = @import("../../lib/media/png.zig");
+	var tmp = std.testing.tmpDir(.{});
+	defer tmp.cleanup();
+	var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+	defer arena_state.deinit();
+	const a = arena_state.allocator();
+	var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+	const len = try tmp.dir.realPath(io, &buffer);
+	const root = buffer[0..len];
+	const pixels = try a.alloc(u8, 32 * 16 * 4);
+	@memset(pixels, 120);
+	const encoded = try png.encodeRgba(a, 32, 16, 32 * 4, 4, pixels);
+	var work: [3]Work = undefined;
+	for (&work, 0..) |*item, index| {
+		const name = try std.fmt.allocPrint(a, "w{d}.png", .{index});
+		try tmp.dir.writeFile(io, .{ .sub_path = name, .data = encoded });
+		item.* = .{
+			.key = try std.fmt.allocPrint(a, "k{d}", .{index}),
+			.path = try std.fmt.allocPrint(a, "{s}/{s}", .{ root, name }),
+			.thumb = try std.fmt.allocPrint(a, "{s}/t{d}.jpg", .{ root, index }),
+			.preview = try std.fmt.allocPrint(a, "{s}/p{d}.jpg", .{ root, index }),
+		};
+	}
+	var hub: hubmod.Hub = .{ .allocator = std.testing.allocator, .io = io };
+	defer hub.deinit();
+	var wall: Wallpaper = .{
+		.allocator = std.heap.c_allocator,
+		.io = io,
+		.hub = &hub,
+		.scratch = std.heap.ArenaAllocator.init(std.heap.c_allocator),
+	};
+	defer wall.scratch.deinit();
+	try std.testing.expect(wall.renderBatch(&work));
+	for (work) |item| {
+		try std.testing.expect(proc.exists(io, item.thumb));
+		try std.testing.expect(proc.exists(io, item.preview));
+	}
 }

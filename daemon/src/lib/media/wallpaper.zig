@@ -160,4 +160,11 @@ test "both thumbnails come from one still decode" {
 	try std.testing.expect(thumbs(src, 0, 16, 32, 80, small, large));
 	try std.testing.expectEqual([2]c_int{ 16, 8 }, decodeOnce(small, 0, 0).?);
 	try std.testing.expectEqual([2]c_int{ 32, 16 }, decodeOnce(large, 0, 0).?);
+	const odd = try a.alloc(u8, 66 * 34 * 4);
+	@memset(odd, 90);
+	try tmp.dir.writeFile(io, .{ .sub_path = "odd.png", .data = try png.encodeRgba(a, 66, 34, 66 * 4, 4, odd) });
+	const odd_src = try std.fmt.allocPrintSentinel(a, "{s}/odd.png", .{root}, 0);
+	try std.testing.expect(thumbs(odd_src, 0, 16, 32, 80, small, large));
+	try std.testing.expectEqual([2]c_int{ 16, 8 }, decodeOnce(small, 0, 0).?);
+	try std.testing.expectEqual([2]c_int{ 32, 16 }, decodeOnce(large, 0, 0).?);
 }
