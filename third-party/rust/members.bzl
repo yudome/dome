@@ -202,6 +202,14 @@ MEMBERS = {
             "//third-party/rust:serde_json",
         ],
     },
+    "daemon/flate": {
+        "crate": "dome_flate",
+        "dev": [
+        ],
+        "normal": [
+            "//third-party/rust:flate2",
+        ],
+    },
     "daemon/image": {
         "crate": "dome_image",
         "dev": [
@@ -211,6 +219,7 @@ MEMBERS = {
             "//third-party/rust:libc",
             "//third-party/rust:png",
             "//third-party/rust:zune-core",
+            "//third-party/rust:zune-jpeg",
             "//third-party/rust:zune-png",
         ],
     },

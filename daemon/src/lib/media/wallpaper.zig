@@ -14,10 +14,15 @@ pub fn decodeOnce(path: [*:0]const u8, w: c_int, h: c_int) ?[2]c_int {
 	return .{ @intCast(decoded.width), @intCast(decoded.height) };
 }
 
-fn linear(channel: u8) f64 {
-	const c = @as(f64, @floatFromInt(channel)) / 255.0;
-	return if (c <= 0.04045) c / 12.92 else std.math.pow(f64, (c + 0.055) / 1.055, 2.4);
-}
+const linear_lut: [256]f64 = blk: {
+	@setEvalBranchQuota(100000);
+	var table: [256]f64 = undefined;
+	for (0..256) |index| {
+		const c = @as(f64, @floatFromInt(index)) / 255.0;
+		table[index] = if (c <= 0.04045) c / 12.92 else std.math.pow(f64, (c + 0.055) / 1.055, 2.4);
+	}
+	break :blk table;
+};
 
 fn lumaOf(rgba: []const u8, width: usize, rows: usize) ?f64 {
 	const count = width * rows;
@@ -25,7 +30,7 @@ fn lumaOf(rgba: []const u8, width: usize, rows: usize) ?f64 {
 	var sum: f64 = 0;
 	for (0..count) |index| {
 		const dot = rgba[index * 4 ..];
-		sum += 0.2126 * linear(dot[0]) + 0.7152 * linear(dot[1]) + 0.0722 * linear(dot[2]);
+		sum += 0.2126 * linear_lut[dot[0]] + 0.7152 * linear_lut[dot[1]] + 0.0722 * linear_lut[dot[2]];
 	}
 	return sum / @as(f64, @floatFromInt(count));
 }

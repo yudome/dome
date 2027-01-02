@@ -124,7 +124,16 @@ fn convert(allocator: Allocator, src: []const u8, width: usize, height: usize) !
 	const pixels = try allocator.alloc(u8, width * height * 4);
 	errdefer allocator.free(pixels);
 
-	for (0..width * height) |i| {
+	const mask: @Vector(16, i32) = .{ 2, 1, 0, -1, 6, 5, 4, -1, 10, 9, 8, -1, 14, 13, 12, -1 };
+	const alpha: @Vector(16, u8) = @splat(255);
+	const count = width * height;
+	var i: usize = 0;
+	while (i + 4 <= count) : (i += 4) {
+		const at = i * 4;
+		const chunk = @as(*align(1) const @Vector(16, u8), @ptrCast(src.ptr + at)).*;
+		@as(*align(1) @Vector(16, u8), @ptrCast(pixels.ptr + at)).* = @shuffle(u8, chunk, alpha, mask);
+	}
+	while (i < count) : (i += 1) {
 		const at = i * 4;
 		pixels[at] = src[at + 2];
 		pixels[at + 1] = src[at + 1];
@@ -143,4 +152,11 @@ test "compositor bgra becomes opaque rgba" {
 	try std.testing.expectEqual(@as(usize, 2), image.width);
 	try std.testing.expectEqual(@as(usize, 2), image.height);
 	try std.testing.expectEqualSlices(u8, &.{ 3, 2, 1, 255, 6, 5, 4, 255, 10, 9, 8, 255, 14, 13, 12, 255 }, image.pixels);
+}
+
+test "compositor bgra tail pixels become opaque rgba" {
+	const src = [_]u8{ 1, 2, 3, 0, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19 };
+	const image = try convert(std.testing.allocator, &src, 5, 1);
+	defer image.deinit(std.testing.allocator);
+	try std.testing.expectEqualSlices(u8, &.{ 3, 2, 1, 255, 6, 5, 4, 255, 10, 9, 8, 255, 14, 13, 12, 255, 18, 17, 16, 255 }, image.pixels);
 }

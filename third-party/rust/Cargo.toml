@@ -15,6 +15,7 @@ aws-lc-rs = { version = "1.20", features = ["aws-lc-sys"], default-features = fa
 base64 = { version = "0.23", features = [], default-features = true }
 cc = { version = "1", features = [], default-features = true }
 fast_image_resize = { version = "6.2.0", features = ["only_u8x4", "std"], default-features = false }
+flate2 = { version = "1.2.0", features = ["zlib-rs"], default-features = false }
 futures = { version = "0.3", features = [], default-features = true }
 genai = { version = "0.7.7", features = [], default-features = true }
 image = { version = "0.25", features = ["png"], default-features = false }
@@ -45,6 +46,7 @@ toml = { version = "1", features = [], default-features = true }
 zbus = { version = "5", features = ["tokio"], default-features = false }
 zeroize = { version = "1", features = [], default-features = true }
 zune-core = { version = "0.5.6", features = [], default-features = true }
+zune-jpeg = { version = "0.5.19", features = [], default-features = true }
 zune-png = { version = "0.5.4", features = [], default-features = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]

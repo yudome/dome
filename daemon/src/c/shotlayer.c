@@ -112,10 +112,10 @@ int shot_crop_rgba(const uint8_t *bgra, int sw, int sh, shot_rect r, uint8_t *ds
 		const uint8_t *src = bgra + ((size_t)(r.y + y) * sw + r.x) * 4;
 		uint8_t *out = dst + (size_t)y * r.w * 4;
 		for (int x = 0; x < r.w; x++) {
-			out[0] = src[2];
-			out[1] = src[1];
-			out[2] = src[0];
-			out[3] = 255;
+			uint32_t v;
+			memcpy(&v, src, sizeof v);
+			uint32_t px = 0xff000000u | ((v & 0x000000ffu) << 16) | (v & 0x0000ff00u) | ((v >> 16) & 0x000000ffu);
+			memcpy(out, &px, sizeof px);
 			src += 4;
 			out += 4;
 		}

@@ -26,15 +26,12 @@ void wr_image_free(wr_image *img) {
 	img->w = img->h = 0;
 }
 
+extern int dome_jpeg_scale(int w, int h, int want_w, int want_h);
+extern int dome_jpeg_decode(const uint8_t *data, size_t len, int want_w, int want_h, uint8_t **px, int *w, int *h);
 int wr_jpeg_scale(int w, int h, int want_w, int want_h) {
-	int best = 1;
-	for (int d = 2; d <= 8; d *= 2) {
-		int sw = (w + d - 1) / d;
-		int sh = (h + d - 1) / d;
-		if (sw >= want_w && sh >= want_h) best = d;
-	}
-	return best;
+	return dome_jpeg_scale(w, h, want_w, want_h);
 }
+
 
 static int sane(int w, int h) {
 	return w > 0 && h > 0 && w <= MAX_DIM && h <= MAX_DIM;
@@ -49,6 +46,17 @@ static int decode_jpeg(const uint8_t *data, size_t len, int want_w, int want_h, 
 	int h = tj3Get(tj, TJPARAM_JPEGHEIGHT);
 	if (w <= 0 || h <= 0) goto done;
 	int d = want_w > 0 && want_h > 0 ? wr_jpeg_scale(w, h, want_w, want_h) : 1;
+	if (d == 1) {
+		uint8_t *px = NULL;
+		int rw = 0, rh = 0;
+		if (dome_jpeg_decode(data, len, want_w, want_h, &px, &rw, &rh) == 0) {
+			out->px = px;
+			out->w = rw;
+			out->h = rh;
+			rc = 0;
+			goto done;
+		}
+	}
 	tjscalingfactor sf = { 1, d };
 	if (tj3SetScalingFactor(tj, sf) != 0) goto done;
 	int sw = TJSCALED(w, sf);

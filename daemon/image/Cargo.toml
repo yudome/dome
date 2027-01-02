@@ -9,4 +9,5 @@ fast_image_resize = { version = "6.2.0", default-features = false, features = ["
 libc = { workspace = true }
 png = "0.18.1"
 zune-core = "0.5.6"
+zune-jpeg = "0.5.19"
 zune-png = "0.5.4"

@@ -23,6 +23,8 @@ const index_mod = @import("index.zig");
 const IndexEntry = index_mod.IndexEntry;
 const Index = index_mod.Index;
 const loadIndexFile = index_mod.loadIndexFile;
+extern fn dome_fc_families(out: *?[*]u8, len: *usize) c_int;
+extern fn dome_fc_free(ptr: [*]u8) void;
 const catalogue = @import("catalogue.zig");
 const Group = catalogue.Group;
 const modes = catalogue.modes;
@@ -345,11 +347,13 @@ pub const Launcher = struct {
 			.fonts => {
 				if (!self.fonts_read) {
 					self.fonts_read = true;
-					const result = exec.run(self.io, self.allocator, &.{ "fc-list", "--format", "%{family[0]}\\n", ":lang=en" }) catch null;
-
-					if (result) |found| {
-						defer found.deinit(self.allocator);
-						self.fonts = fontFamilies(self.allocator, found.out) catch &.{};
+					var text: ?[*]u8 = null;
+					var len: usize = 0;
+					if (dome_fc_families(&text, &len) == 0) {
+						if (text) |ptr| {
+							defer dome_fc_free(ptr);
+							self.fonts = fontFamilies(self.allocator, ptr[0..len]) catch &.{};
+						}
 					}
 				}
 

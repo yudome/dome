@@ -4276,6 +4276,12 @@ cargo.rust_library(
     visibility = [],
 )
 
+alias(
+    name = "flate2",
+    actual = ":flate2-1",
+    visibility = ["PUBLIC"],
+)
+
 dome_archive(
     name = "flate2-1.2.0.crate",
     sha256 = "975a0ab832310b6b56696e262b2e54af2f39ef6bdf51a5b82a2f559d5e3986c7",
@@ -4309,15 +4315,18 @@ cargo.rust_library(
     },
     features = [
         "any_impl",
+        "any_zlib",
         "default",
         "miniz_oxide",
         "runtime_detection",
         "rust_backend",
+        "zlib-rs",
     ],
     visibility = [],
     deps = [
         ":crc32fast-1",
         ":miniz_oxide-0.9",
+        ":zlib-rs-0.6",
     ],
 )
 
@@ -22597,6 +22606,44 @@ cargo.rust_library(
 )
 
 dome_archive(
+    name = "zlib-rs-0.6.10.crate",
+    sha256 = "7e4ed0bf7436019eef56a2c8f4a7a7b420b63852ef94040b93a82877682feb14",
+    strip_prefix = "zlib-rs-0.6.10",
+    urls = ["https://static.crates.io/crates/zlib-rs/0.6.10/download"],
+    visibility = [],
+)
+
+cargo.rust_library(
+    name = "zlib-rs-0.6",
+    srcs = [":zlib-rs-0.6.10.crate"],
+    crate = "zlib_rs",
+    crate_root = "zlib-rs-0.6.10.crate/src/lib.rs",
+    edition = "2021",
+    env = {
+        "CARGO_BIN_NAME": "zlib_rs",
+        "CARGO_CRATE_NAME": "zlib_rs",
+        "CARGO_MANIFEST_DIR": "zlib-rs-0.6.10.crate",
+        "CARGO_PKG_AUTHORS": "",
+        "CARGO_PKG_DESCRIPTION": "A memory-safe zlib implementation written in rust",
+        "CARGO_PKG_HOMEPAGE": "https://github.com/trifectatechfoundation/zlib-rs",
+        "CARGO_PKG_NAME": "zlib-rs",
+        "CARGO_PKG_README": "README.md",
+        "CARGO_PKG_REPOSITORY": "https://github.com/trifectatechfoundation/zlib-rs",
+        "CARGO_PKG_RUST_VERSION": "1.75",
+        "CARGO_PKG_VERSION": "0.6.10",
+        "CARGO_PKG_VERSION_MAJOR": "0",
+        "CARGO_PKG_VERSION_MINOR": "6",
+        "CARGO_PKG_VERSION_PATCH": "10",
+        "CARGO_PKG_VERSION_PRE": "",
+    },
+    features = [
+        "rust-allocator",
+        "std",
+    ],
+    visibility = [],
+)
+
+dome_archive(
     name = "zmij-1.0.23.crate",
     sha256 = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b",
     strip_prefix = "zmij-1.0.23",
@@ -22852,6 +22899,54 @@ cargo.rust_library(
     ],
     visibility = [],
     deps = [":simd-adler32-0.3"],
+)
+
+alias(
+    name = "zune-jpeg",
+    actual = ":zune-jpeg-0.5",
+    visibility = ["PUBLIC"],
+)
+
+dome_archive(
+    name = "zune-jpeg-0.5.19.crate",
+    sha256 = "e39092388c778273591853da532df6a144145767ed5e4f7ab7c909e1bd59ca15",
+    strip_prefix = "zune-jpeg-0.5.19",
+    urls = ["https://static.crates.io/crates/zune-jpeg/0.5.19/download"],
+    visibility = [],
+)
+
+cargo.rust_library(
+    name = "zune-jpeg-0.5",
+    srcs = [":zune-jpeg-0.5.19.crate"],
+    crate = "zune_jpeg",
+    crate_root = "zune-jpeg-0.5.19.crate/src/lib.rs",
+    edition = "2021",
+    env = {
+        "CARGO_BIN_NAME": "zune_jpeg",
+        "CARGO_CRATE_NAME": "zune_jpeg",
+        "CARGO_MANIFEST_DIR": "zune-jpeg-0.5.19.crate",
+        "CARGO_PKG_AUTHORS": "caleb <etemesicaleb@gmail.com>",
+        "CARGO_PKG_DESCRIPTION": "A fast, correct and safe jpeg decoder",
+        "CARGO_PKG_HOMEPAGE": "",
+        "CARGO_PKG_NAME": "zune-jpeg",
+        "CARGO_PKG_README": "README.md",
+        "CARGO_PKG_REPOSITORY": "https://github.com/etemesi254/zune-image/tree/dev/crates/zune-jpeg",
+        "CARGO_PKG_RUST_VERSION": "1.77.1",
+        "CARGO_PKG_VERSION": "0.5.19",
+        "CARGO_PKG_VERSION_MAJOR": "0",
+        "CARGO_PKG_VERSION_MINOR": "5",
+        "CARGO_PKG_VERSION_PATCH": "19",
+        "CARGO_PKG_VERSION_PRE": "",
+    },
+    features = [
+        "default",
+        "neon",
+        "scaled",
+        "std",
+        "x86",
+    ],
+    visibility = [],
+    deps = [":zune-core-0.5"],
 )
 
 alias(
