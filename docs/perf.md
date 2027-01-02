@@ -93,6 +93,7 @@ On 2027-01-02 on CachyOS (i7-7700K, 8 threads), ReleaseSafe, best of 5-9 runs, t
 | capture bgra to rgba, 2560x1440 | 4.24ms | 1.39ms |
 | fc-match / fc-list subprocesses | 19ms / 13ms | 0.4ms / 0.4ms |
 | launcher index gzip decode | 22.2ms | 8.8ms |
+| launcher row ranking, 1.38M calls | 247ms | 48.5ms |
 
 The full release daemon grew from 5.41MB to 6.72MB: fast_image_resize contributes about 623KB of SIMD kernels, zune-jpeg about 341KB, the png stack about 103KB, and the flate2/zlib-rs gzip path and fontconfig/capture changes add the rest.
 
