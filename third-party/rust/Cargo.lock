@@ -944,6 +944,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "fast_image_resize"
+version = "6.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f056f6b866ac980e0ebf973c6579170fa03285cb79d448435bd4d8fa2a74b511"
+dependencies = [
+ "cfg-if",
+ "document-features",
+ "num-traits",
+ "thiserror 2.0.31",
+]
+
+[[package]]
 name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5210,6 +5222,7 @@ dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
  "cc",
+ "fast_image_resize",
  "futures",
  "genai",
  "image",
@@ -5218,6 +5231,7 @@ dependencies = [
  "libc",
  "ndarray",
  "ort",
+ "png",
  "proc-macro2",
  "psychoscript",
  "quote",

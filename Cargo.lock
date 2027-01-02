@@ -922,7 +922,9 @@ dependencies = [
 name = "dome-image"
 version = "0.1.0"
 dependencies = [
+ "fast_image_resize",
  "libc",
+ "png",
  "zune-core",
  "zune-png",
 ]
@@ -1164,6 +1166,18 @@ dependencies = [
  "kit",
  "run",
  "source",
+]
+
+[[package]]
+name = "fast_image_resize"
+version = "6.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f056f6b866ac980e0ebf973c6579170fa03285cb79d448435bd4d8fa2a74b511"
+dependencies = [
+ "cfg-if",
+ "document-features",
+ "num-traits",
+ "thiserror 2.0.31",
 ]
 
 [[package]]

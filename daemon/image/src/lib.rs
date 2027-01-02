@@ -1,4 +1,8 @@
-use std::{ptr, slice};
+use std::ptr;
+use std::slice;
+
+use fast_image_resize::images::{Image, ImageRef};
+use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer};
 use zune_core::bytestream::ZCursor;
 use zune_core::colorspace::ColorSpace;
 use zune_core::options::DecoderOptions;
@@ -12,6 +16,13 @@ unsafe fn allocate(size: usize) -> *mut u8 {
 
 unsafe fn release(ptr: *mut u8) {
     unsafe { libc::free(ptr as *mut libc::c_void) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn dome_image_free(ptr: *mut u8) {
+    if !ptr.is_null() {
+        unsafe { release(ptr) };
+    }
 }
 
 fn channels(space: ColorSpace) -> Option<usize> {
@@ -115,63 +126,173 @@ pub unsafe extern "C" fn dome_png_decode(data: *const u8, len: usize, out: *mut 
     0
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use zune_core::bit_depth::BitDepth;
-    use zune_core::options::EncoderOptions;
-    use zune_png::PngEncoder;
-
-    fn decode(png: &[u8]) -> Option<(usize, usize, Vec<u8>)> {
-        let (mut out, mut w, mut h) = (ptr::null_mut(), 0, 0);
-        if unsafe { dome_png_decode(png.as_ptr(), png.len(), &mut out, &mut w, &mut h) } != 0 {
-            return None;
+fn resize_rgba(src: &[u8], sw: usize, sh: usize, dst: &mut [u8], dw: usize, dh: usize, crop: Option<(usize, usize, usize, usize)>) -> bool {
+    if sw == 0 || sh == 0 || dw == 0 || dh == 0 {
+        return false;
+    }
+    let Some(src_len) = sw.checked_mul(sh).and_then(|p| p.checked_mul(4)) else { return false };
+    let Some(dst_len) = dw.checked_mul(dh).and_then(|p| p.checked_mul(4)) else { return false };
+    if src.len() < src_len || dst.len() < dst_len {
+        return false;
+    }
+    let (left, top, cw, ch) = crop.unwrap_or((0, 0, sw, sh));
+    if cw == 0 || ch == 0 || left.checked_add(cw).is_none_or(|x| x > sw) || top.checked_add(ch).is_none_or(|x| x > sh) {
+        return false;
+    }
+    if cw == dw && ch == dh {
+        let row_bytes = dw * 4;
+        for y in 0..dh {
+            let si = ((top + y) * sw + left) * 4;
+            let di = y * row_bytes;
+            dst[di..di + row_bytes].copy_from_slice(&src[si..si + row_bytes]);
         }
-        let len = w as usize * h as usize * 4;
-        let pixels = unsafe { slice::from_raw_parts(out, len) }.to_vec();
-        unsafe { release(out) };
-        Some((w as usize, h as usize, pixels))
+        return true;
     }
-
-    fn encode(pixels: &[u8], w: usize, h: usize, space: ColorSpace) -> Vec<u8> {
-        let options = EncoderOptions::new(w, h, space, BitDepth::Eight);
-        let mut png = Vec::new();
-        PngEncoder::new(pixels, options).encode(&mut png).unwrap();
-        png
-    }
-
-    #[test]
-    fn rgba_rgb_luma_and_luma_alpha_become_rgba() {
-        let rgba = [1, 2, 3, 4, 250, 251, 252, 253];
-        assert_eq!(decode(&encode(&rgba, 2, 1, ColorSpace::RGBA)).unwrap(), (2, 1, rgba.to_vec()));
-        let rgb = [1, 2, 3, 250, 251, 252];
-        assert_eq!(decode(&encode(&rgb, 2, 1, ColorSpace::RGB)).unwrap(), (2, 1, vec![1, 2, 3, 255, 250, 251, 252, 255]));
-        let luma = [10, 200];
-        assert_eq!(decode(&encode(&luma, 2, 1, ColorSpace::Luma)).unwrap(), (2, 1, vec![10, 10, 10, 255, 200, 200, 200, 255]));
-        let luma_a = [10, 20, 200, 100];
-        assert_eq!(decode(&encode(&luma_a, 2, 1, ColorSpace::LumaA)).unwrap(), (2, 1, vec![10, 10, 10, 20, 200, 200, 200, 100]));
-    }
-
-    #[test]
-    fn palette_alpha_and_sixteen_bit_samples_keep_their_colour() {
-        let palette = [
-            0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
-            0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x01, 0x08, 0x03, 0x00, 0x00, 0x00, 0xc3, 0xfc, 0x8f,
-            0xb8, 0x00, 0x00, 0x00, 0x06, 0x50, 0x4c, 0x54, 0x45, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0x6c,
-            0xa1, 0xfd, 0x8e, 0x00, 0x00, 0x00, 0x02, 0x74, 0x52, 0x4e, 0x53, 0xff, 0x80, 0x08, 0x0f, 0xb3,
-            0x6a, 0x00, 0x00, 0x00, 0x0b, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x60, 0x60, 0x04, 0x00,
-            0x00, 0x04, 0x00, 0x02, 0xbf, 0x7a, 0x3f, 0x4a, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44,
-            0xae, 0x42, 0x60, 0x82,
-        ];
-        assert_eq!(decode(&palette).unwrap(), (2, 1, vec![255, 0, 0, 255, 0, 0, 255, 128]));
-        let rgb16 = [
-            0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
-            0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x01, 0x10, 0x02, 0x00, 0x00, 0x00, 0x2b, 0xd0, 0x34,
-            0x9e, 0x00, 0x00, 0x00, 0x15, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x10, 0x32, 0x09, 0xab,
-            0x98, 0xb5, 0xe7, 0xff, 0x7f, 0x06, 0x86, 0x06, 0x06, 0x00, 0x20, 0x9e, 0x04, 0xe9, 0x5a, 0x4f,
-            0xd4, 0x79, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
-        ];
-        assert_eq!(decode(&rgb16).unwrap(), (2, 1, vec![0x12, 0x56, 0x9a, 255, 0xff, 0x00, 0x80, 255]));
-        assert!(decode(&rgb16[..30]).is_none());
-    }
+    let Ok(src_img) = ImageRef::new(sw as u32, sh as u32, &src[..src_len], PixelType::U8x4) else { return false };
+    let Ok(mut dst_img) = Image::from_slice_u8(dw as u32, dh as u32, &mut dst[..dst_len], PixelType::U8x4) else { return false };
+    let filter = if cw > dw || ch > dh { FilterType::Hamming } else { FilterType::Bilinear };
+    let options = ResizeOptions::new()
+        .resize_alg(ResizeAlg::Convolution(filter))
+        .use_alpha(false)
+        .crop(left as f64, top as f64, cw as f64, ch as f64);
+    let mut resizer = Resizer::new();
+    resizer.resize(&src_img, &mut dst_img, &options).is_ok()
 }
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn dome_cover_scale(src: *const u8, sw: i32, sh: i32, dw: i32, dh: i32, dst: *mut u8) -> i32 {
+    if src.is_null() || dst.is_null() || sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0 {
+        return -1;
+    }
+    let (sw, sh, dw, dh) = (sw as usize, sh as usize, dw as usize, dh as usize);
+    let Some(src_len) = sw.checked_mul(sh).and_then(|p| p.checked_mul(4)) else { return -1 };
+    let Some(dst_len) = dw.checked_mul(dh).and_then(|p| p.checked_mul(4)) else { return -1 };
+    let s = (dw as f64 / sw as f64).max(dh as f64 / sh as f64);
+    let cw = ((dw as f64 / s) + 0.5).min(sw as f64).max(1.0).floor() as usize;
+    let ch = ((dh as f64 / s) + 0.5).min(sh as f64).max(1.0).floor() as usize;
+    if cw == 0 || ch == 0 || cw > sw || ch > sh {
+        return -1;
+    }
+    let left = (sw - cw) / 2;
+    let top = (sh - ch) / 2;
+    let src = unsafe { slice::from_raw_parts(src, src_len) };
+    let dst = unsafe { slice::from_raw_parts_mut(dst, dst_len) };
+    if resize_rgba(src, sw, sh, dst, dw, dh, Some((left, top, cw, ch))) { 0 } else { -1 }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn dome_resize_rgba(src: *const u8, sw: i32, sh: i32, dst: *mut u8, dw: i32, dh: i32) -> i32 {
+    if src.is_null() || dst.is_null() || sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0 {
+        return -1;
+    }
+    let (sw, sh, dw, dh) = (sw as usize, sh as usize, dw as usize, dh as usize);
+    let Some(src_len) = sw.checked_mul(sh).and_then(|p| p.checked_mul(4)) else { return -1 };
+    let Some(dst_len) = dw.checked_mul(dh).and_then(|p| p.checked_mul(4)) else { return -1 };
+    let src = unsafe { slice::from_raw_parts(src, src_len) };
+    let dst = unsafe { slice::from_raw_parts_mut(dst, dst_len) };
+    if resize_rgba(src, sw, sh, dst, dw, dh, None) { 0 } else { -1 }
+}
+
+#[repr(C)]
+pub struct DomeTag {
+    key: *const u8,
+    key_len: usize,
+    value: *const u8,
+    value_len: usize,
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn dome_png_encode(
+    data: *const u8,
+    data_len: usize,
+    width: usize,
+    height: usize,
+    stride: usize,
+    channels: usize,
+    tags: *const DomeTag,
+    tag_count: usize,
+    out: *mut *mut u8,
+    out_len: *mut usize,
+) -> i32 {
+    if out.is_null() || out_len.is_null() {
+        return -1;
+    }
+    unsafe {
+        *out = ptr::null_mut();
+        *out_len = 0;
+    }
+    if data.is_null() || width == 0 || height == 0 || channels < 3 || channels > 4 || width > u32::MAX as usize || height > u32::MAX as usize {
+        return -1;
+    }
+    if tag_count > 0 && tags.is_null() {
+        return -1;
+    }
+    let Some(row) = width.checked_mul(channels) else { return -1 };
+    if stride < row {
+        return -1;
+    }
+    let Some(last) = stride.checked_mul(height - 1).and_then(|v| v.checked_add(row)) else { return -1 };
+    if data_len < last {
+        return -1;
+    }
+    let Some(pixel_len) = row.checked_mul(height) else { return -1 };
+    let bytes = unsafe { slice::from_raw_parts(data, data_len) };
+    let packed = if stride == row {
+        None
+    } else {
+        let mut v = Vec::with_capacity(pixel_len);
+        for y in 0..height {
+            let start = y * stride;
+            v.extend_from_slice(&bytes[start..start + row]);
+        }
+        Some(v)
+    };
+    let pixels = match &packed {
+        Some(v) => v.as_slice(),
+        None => &bytes[..pixel_len],
+    };
+    let mut encoded = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut encoded, width as u32, height as u32);
+        encoder.set_color(if channels == 4 { png::ColorType::Rgba } else { png::ColorType::Rgb });
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.set_compression(png::Compression::Fast);
+        for index in 0..tag_count {
+            let tag = unsafe { &*tags.add(index) };
+            if tag.key.is_null() || tag.value.is_null() {
+                return -1;
+            }
+            let key_bytes = unsafe { slice::from_raw_parts(tag.key, tag.key_len) };
+            let value_bytes = unsafe { slice::from_raw_parts(tag.value, tag.value_len) };
+            let Ok(key) = std::str::from_utf8(key_bytes) else { return -1 };
+            let Ok(value) = std::str::from_utf8(value_bytes) else { return -1 };
+            if encoder.add_text_chunk(key.to_owned(), value.to_owned()).is_err() {
+                return -1;
+            }
+        }
+        let Ok(mut writer) = encoder.write_header() else { return -1 };
+        if writer.write_image_data(pixels).is_err() {
+            return -1;
+        }
+        if writer.finish().is_err() {
+            return -1;
+        }
+    }
+    let len = encoded.len();
+    if len == 0 {
+        return -1;
+    }
+    let dst = unsafe { allocate(len) };
+    if dst.is_null() {
+        return -1;
+    }
+    unsafe {
+        ptr::copy_nonoverlapping(encoded.as_ptr(), dst, len);
+        *out = dst;
+        *out_len = len;
+    }
+    0
+}
+
+#[cfg(test)]
+mod tests;

@@ -54,9 +54,14 @@ pub fn barLuma(allocator: std.mem.Allocator, path: [*:0]const u8, seconds: f64, 
 }
 
 extern fn wr_thumb(path: [*:0]const u8, seconds: f64, px: c_int, quality: c_int, dest: [*:0]const u8) c_int;
+extern fn wr_thumbs(path: [*:0]const u8, seconds: f64, small_px: c_int, large_px: c_int, quality: c_int, small_dest: [*:0]const u8, large_dest: [*:0]const u8) c_int;
 
 pub fn thumb(path: [*:0]const u8, seconds: f64, px: c_int, quality: c_int, dest: [*:0]const u8) bool {
 	return wr_thumb(path, seconds, px, quality, dest) == 0;
+}
+
+pub fn thumbs(path: [*:0]const u8, seconds: f64, small_px: c_int, large_px: c_int, quality: c_int, small_dest: [*:0]const u8, large_dest: [*:0]const u8) bool {
+	return wr_thumbs(path, seconds, small_px, large_px, quality, small_dest, large_dest) == 0;
 }
 
 pub const FrameStats = extern struct { motion: f32, sharp: f32, bright: f32, contrast: f32, top: f32 };
@@ -129,4 +134,25 @@ test "the band rows follow the output scale and stay inside the output" {
 	try std.testing.expectEqual(@as(u32, 40), bandRows(40, 120, 1080));
 	try std.testing.expectEqual(@as(u32, 10), bandRows(40, 120, 10));
 	try std.testing.expectEqual(@as(u32, 0), bandRows(0, 120, 1080));
+}
+
+
+test "both thumbnails come from one still decode" {
+	const io = std.testing.io;
+	const png = @import("png.zig");
+	var tmp = std.testing.tmpDir(.{});
+	defer tmp.cleanup();
+	var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+	defer arena_state.deinit();
+	const a = arena_state.allocator();
+	const pixels = try a.alloc(u8, 64 * 32 * 4);
+	@memset(pixels, 180);
+	try tmp.dir.writeFile(io, .{ .sub_path = "wall.png", .data = try png.encodeRgba(a, 64, 32, 64 * 4, 4, pixels) });
+	const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+	const src = try std.fmt.allocPrintSentinel(a, "{s}/wall.png", .{root}, 0);
+	const small = try std.fmt.allocPrintSentinel(a, "{s}/thumb.jpg", .{root}, 0);
+	const large = try std.fmt.allocPrintSentinel(a, "{s}/preview.jpg", .{root}, 0);
+	try std.testing.expect(thumbs(src, 0, 16, 32, 80, small, large));
+	try std.testing.expectEqual([2]c_int{ 16, 8 }, decodeOnce(small, 0, 0).?);
+	try std.testing.expectEqual([2]c_int{ 32, 16 }, decodeOnce(large, 0, 0).?);
 }

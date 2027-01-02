@@ -8,7 +8,6 @@ const json = @import("../../lib/text/json.zig");
 const inkmod = @import("ink.zig");
 const pluginsmod = @import("../plugins/plugins.zig");
 const configmod = @import("../settings/config.zig");
-const exec = @import("../../lib/sys/exec.zig");
 const proc = @import("../../lib/sys/proc.zig");
 const persist = @import("../../services/persist.zig");
 const pathmod = @import("../../lib/sys/paths.zig");
@@ -41,7 +40,6 @@ const Hub = hubmod.Hub;
 const default_dir = "~/Documents/Wallpaper";
 const max_depth = 2;
 
-const thumb_bin = "vipsthumbnail";
 const thumb_px = 480;
 const preview_px = 1280;
 const jpeg_quality = 80;
@@ -544,8 +542,16 @@ pub const Wallpaper = struct {
 	}
 
 	fn renderOne(self: *Wallpaper, item: Work) bool {
-		const thumb = self.convert(item.path, item.thumb, thumb_px);
-		const preview = self.convert(item.path, item.preview, preview_px);
+		const had_thumb = proc.exists(self.io, item.thumb);
+		const had_preview = proc.exists(self.io, item.preview);
+		if (!had_thumb and !had_preview) {
+			self.convertPair(item.path, item.thumb, item.preview);
+		} else {
+			if (!had_thumb) _ = self.convert(item.path, item.thumb, thumb_px);
+			if (!had_preview) _ = self.convert(item.path, item.preview, preview_px);
+		}
+		const thumb = proc.exists(self.io, item.thumb);
+		const preview = proc.exists(self.io, item.preview);
 
 		if (!thumb and !preview) return false;
 
@@ -562,38 +568,27 @@ pub const Wallpaper = struct {
 		return true;
 	}
 
+	fn convertPair(self: *Wallpaper, src: []const u8, small: []const u8, large: []const u8) void {
+		if (small.len == 0 or large.len == 0) return;
+		var arena = std.heap.ArenaAllocator.init(self.allocator);
+		defer arena.deinit();
+		const a = arena.allocator();
+		const src_z = a.dupeSentinel(u8, src, 0) catch return;
+		const small_z = a.dupeSentinel(u8, small, 0) catch return;
+		const large_z = a.dupeSentinel(u8, large, 0) catch return;
+		_ = wallmod.thumbs(src_z, 0, thumb_px, preview_px, jpeg_quality, small_z, large_z);
+	}
+
 	fn convert(self: *Wallpaper, src: []const u8, dest: []const u8, px: u32) bool {
 		if (dest.len == 0) return false;
 		if (proc.exists(self.io, dest)) return true;
 
-		if (image.isVideo(src)) {
-			var arena = std.heap.ArenaAllocator.init(self.allocator);
-			defer arena.deinit();
-			const a = arena.allocator();
-			const src_z = a.dupeSentinel(u8, src, 0) catch return false;
-			const dest_z = a.dupeSentinel(u8, dest, 0) catch return false;
-			return wallmod.thumb(src_z, 0, @intCast(px), jpeg_quality, dest_z);
-		}
-
-		const size = std.fmt.allocPrint(self.allocator, "{d}x{d}", .{ px, px }) catch return false;
-		defer self.allocator.free(size);
-
-		const part = std.fmt.allocPrint(self.allocator, "{s}.part.jpg", .{dest}) catch return false;
-		defer self.allocator.free(part);
-
-		const target = std.fmt.allocPrint(self.allocator, "{s}[Q={d},strip]", .{ part, jpeg_quality }) catch return false;
-		defer self.allocator.free(target);
-
-		const result = exec.run(self.io, self.allocator, &.{ thumb_bin, src, "-s", size, "-o", target }) catch return false;
-		defer result.deinit(self.allocator);
-
-		if (result.code != 0) {
-			std.Io.Dir.cwd().deleteFile(self.io, part) catch {};
-			return false;
-		}
-
-		std.Io.Dir.cwd().rename(part, std.Io.Dir.cwd(), dest, self.io) catch return false;
-		return true;
+		var arena = std.heap.ArenaAllocator.init(self.allocator);
+		defer arena.deinit();
+		const a = arena.allocator();
+		const src_z = a.dupeSentinel(u8, src, 0) catch return false;
+		const dest_z = a.dupeSentinel(u8, dest, 0) catch return false;
+		return wallmod.thumb(src_z, 0, @intCast(px), jpeg_quality, dest_z);
 	}
 
 	fn scanDir(self: *Wallpaper, path: []const u8, out: *std.ArrayListUnmanaged(Entry), depth: usize) void {

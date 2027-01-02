@@ -1,11 +1,21 @@
 const std = @import("std");
 
 const Allocator = std.mem.Allocator;
-const flate = std.compress.flate;
 
 const signature = [_]u8{ 0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a };
 
 pub const Tag = struct { []const u8, []const u8 };
+
+const CTag = extern struct {
+	key: [*]const u8,
+	key_len: usize,
+	value: [*]const u8,
+	value_len: usize,
+};
+
+extern fn dome_png_encode(data: [*]const u8, len: usize, width: usize, height: usize, stride: usize, channels: usize, tags: [*]const CTag, tag_count: usize, out: *?[*]u8, out_len: *usize) c_int;
+extern fn dome_png_decode(data: [*]const u8, len: usize, out: *?[*]u8, out_w: *c_int, out_h: *c_int) c_int;
+extern fn dome_image_free(ptr: [*]u8) void;
 
 pub fn encodeRgba(allocator: Allocator, width: usize, height: usize, stride: usize, channels: usize, data: []const u8) ![]u8 {
 	return encodeTagged(allocator, width, height, stride, channels, data, &.{});
@@ -15,73 +25,26 @@ pub fn encodeTagged(allocator: Allocator, width: usize, height: usize, stride: u
 	if (width == 0 or height == 0 or channels < 3 or channels > 4) return error.BadImage;
 	if (stride < width * channels or data.len < stride * (height - 1) + width * channels) return error.BadImage;
 
-	const raw = try allocator.alloc(u8, height * (1 + width * 4));
-	defer allocator.free(raw);
+	const ct = try allocator.alloc(CTag, tags.len);
+	defer allocator.free(ct);
+	for (tags, 0..) |tag, index| ct[index] = .{
+		.key = tag[0].ptr,
+		.key_len = tag[0].len,
+		.value = tag[1].ptr,
+		.value_len = tag[1].len,
+	};
 
-	var at: usize = 0;
-	for (0..height) |y| {
-		raw[at] = 1;
-		at += 1;
-
-		var left: [4]u8 = @splat(0);
-		for (0..width) |x| {
-			const pixel = data[y * stride + x * channels ..];
-			const alpha = if (channels == 4) pixel[3] else 255;
-
-			raw[at] = pixel[0] -% left[0];
-			raw[at + 1] = pixel[1] -% left[1];
-			raw[at + 2] = pixel[2] -% left[2];
-			raw[at + 3] = alpha -% left[3];
-			left = .{ pixel[0], pixel[1], pixel[2], alpha };
-			at += 4;
-		}
-	}
-
-	var window: [flate.max_window_len]u8 = undefined;
-	var compressed: std.Io.Writer.Allocating = try .initCapacity(allocator, 64 * 1024);
-	defer compressed.deinit();
-
-	var compress = try flate.Compress.init(&compressed.writer, &window, .zlib, .fastest);
-	try compress.writer.writeAll(raw);
-	try compress.finish();
-
-	var out: std.ArrayList(u8) = .empty;
-	errdefer out.deinit(allocator);
-
-	try out.appendSlice(allocator, &signature);
-
-	var header: [13]u8 = @splat(0);
-	std.mem.writeInt(u32, header[0..4], @intCast(width), .big);
-	std.mem.writeInt(u32, header[4..8], @intCast(height), .big);
-	header[8] = 8;
-	header[9] = 6;
-	try chunk(allocator, &out, "IHDR", &header);
-	for (tags) |tag| {
-		const body = try std.mem.concat(allocator, u8, &.{ tag[0], "\x00", tag[1] });
-		defer allocator.free(body);
-		try chunk(allocator, &out, "tEXt", body);
-	}
-	try chunk(allocator, &out, "IDAT", compressed.written());
-	try chunk(allocator, &out, "IEND", &.{});
-
-	return out.toOwnedSlice(allocator);
-}
-
-fn chunk(allocator: Allocator, out: *std.ArrayList(u8), kind: *const [4]u8, body: []const u8) !void {
-	var length: [4]u8 = undefined;
-	std.mem.writeInt(u32, &length, @intCast(body.len), .big);
-	try out.appendSlice(allocator, &length);
-
-	var crc = std.hash.Crc32.init();
-	crc.update(kind);
-	crc.update(body);
-
-	try out.appendSlice(allocator, kind);
-	try out.appendSlice(allocator, body);
-
-	var sum: [4]u8 = undefined;
-	std.mem.writeInt(u32, &sum, crc.final(), .big);
-	try out.appendSlice(allocator, &sum);
+	var out: ?[*]u8 = null;
+	var len: usize = 0;
+	if (dome_png_encode(data.ptr, data.len, width, height, stride, channels, ct.ptr, tags.len, &out, &len) != 0) return error.BadImage;
+	const ptr = out orelse return error.BadImage;
+	const bytes = allocator.alloc(u8, len) catch |err| {
+		dome_image_free(ptr);
+		return err;
+	};
+	@memcpy(bytes, ptr[0..len]);
+	dome_image_free(ptr);
+	return bytes;
 }
 
 const Chunks = struct {
@@ -113,12 +76,6 @@ pub fn text(png: []const u8, key: []const u8) ?[]const u8 {
 	return null;
 }
 
-fn idat(png: []const u8) ![]const u8 {
-	var chunks: Chunks = .{ .png = png };
-	while (chunks.next()) |item| if (std.mem.eql(u8, item.kind, "IDAT")) return item.body;
-	return error.NoIdat;
-}
-
 test "a png has its signature, a header and a closing chunk" {
 	const pixels = [_]u8{ 255, 0, 0, 0, 255, 0, 0, 0, 255, 9, 9, 9 };
 	const out = try encodeRgba(std.testing.allocator, 2, 2, 6, 3, &pixels);
@@ -126,52 +83,41 @@ test "a png has its signature, a header and a closing chunk" {
 
 	try std.testing.expectEqualSlices(u8, &signature, out[0..8]);
 	try std.testing.expectEqualStrings("IHDR", out[12..16]);
-	try std.testing.expectEqual(@as(u32, 2), std.mem.readInt(u32, out[16..20], .big));
 	try std.testing.expectEqualStrings("IEND", out[out.len - 8 .. out.len - 4]);
 }
 
-test "the sub filter and zlib round trip back to the original pixels" {
+test "pixels, stride and tags round trip through the encoder" {
 	const width = 5;
 	const height = 4;
+	const stride = width * 4 + 4;
 	const pixels = [_]u8{
-		0, 10, 20, 255, 30, 40, 50, 255, 60, 70, 80, 255, 90, 100, 110, 255, 120, 130, 140, 255,
-		1, 2, 3, 4, 200, 199, 198, 197, 7, 8, 9, 10, 250, 240, 230, 220, 33, 44, 55, 66,
-		255, 255, 255, 255, 0, 0, 0, 0, 128, 128, 128, 128, 64, 32, 16, 8, 5, 6, 7, 8,
-		9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 255, 254, 253, 252, 251, 250, 249, 248, 247, 246,
+		0, 10, 20, 255, 30, 40, 50, 255, 60, 70, 80, 255, 90, 100, 110, 255, 120, 130, 140, 255, 1, 2, 3, 4,
+		1, 2, 3, 4, 200, 199, 198, 197, 7, 8, 9, 10, 250, 240, 230, 220, 33, 44, 55, 66, 70, 80, 90, 100, 1, 2, 3, 4,
+		255, 255, 255, 255, 0, 0, 0, 0, 128, 128, 128, 128, 64, 32, 16, 8, 5, 6, 7, 8, 9, 8, 7, 6, 1, 2, 3, 4,
+		5, 4, 3, 2, 1, 0, 255, 254, 253, 252, 251, 250, 249, 248, 247, 246, 245, 244, 243, 242, 1, 2, 3, 4,
 	};
-
-	const out = try encodeRgba(std.testing.allocator, width, height, width * 4, 4, &pixels);
+	const tags = [_]Tag{
+		.{ "Thumb::URI", "file:///a%20b" },
+		.{ "Thumb::MTime", "12" },
+	};
+	const out = try encodeTagged(std.testing.allocator, width, height, stride, 4, &pixels, &tags);
 	defer std.testing.allocator.free(out);
 
-	var input: std.Io.Reader = .fixed(try idat(out));
-	var window: [flate.max_window_len]u8 = undefined;
-	var decompress: flate.Decompress = .init(&input, .zlib, &window);
+	try std.testing.expectEqualStrings("file:///a%20b", text(out, "Thumb::URI").?);
+	try std.testing.expectEqualStrings("12", text(out, "Thumb::MTime").?);
+	try std.testing.expect(text(out, "Missing") == null);
 
-	var decoded: std.Io.Writer.Allocating = .init(std.testing.allocator);
-	defer decoded.deinit();
-	_ = try decompress.reader.streamRemaining(&decoded.writer);
-
-	const raw = decoded.written();
-	try std.testing.expectEqual(height * (1 + width * 4), raw.len);
-
-	var at: usize = 0;
+	var raw: ?[*]u8 = null;
+	var ow: c_int = 0;
+	var oh: c_int = 0;
+	try std.testing.expectEqual(@as(c_int, 0), dome_png_decode(out.ptr, out.len, &raw, &ow, &oh));
+	defer dome_image_free(raw.?);
+	try std.testing.expectEqual(@as(c_int, width), ow);
+	try std.testing.expectEqual(@as(c_int, height), oh);
+	const got = raw.?[0 .. @as(usize, @intCast(ow)) * @as(usize, @intCast(oh)) * 4];
+	var expected: [width * height * 4]u8 = undefined;
 	for (0..height) |y| {
-		try std.testing.expectEqual(@as(u8, 1), raw[at]);
-		at += 1;
-
-		var left: [4]u8 = @splat(0);
-		for (0..width) |x| {
-			const source = y * width * 4 + x * 4;
-			var restored: [4]u8 = undefined;
-
-			for (0..4) |channel| {
-				restored[channel] = raw[at + x * 4 + channel] +% left[channel];
-				try std.testing.expectEqual(pixels[source + channel], restored[channel]);
-			}
-
-			left = restored;
-		}
-
-		at += width * 4;
+		@memcpy(expected[y * width * 4 ..][0 .. width * 4], pixels[y * stride ..][0 .. width * 4]);
 	}
+	try std.testing.expectEqualSlices(u8, &expected, got);
 }

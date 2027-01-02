@@ -207,7 +207,9 @@ MEMBERS = {
         "dev": [
         ],
         "normal": [
+            "//third-party/rust:fast_image_resize",
             "//third-party/rust:libc",
+            "//third-party/rust:png",
             "//third-party/rust:zune-core",
             "//third-party/rust:zune-png",
         ],

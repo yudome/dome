@@ -71,6 +71,9 @@ done:
 
 extern int dome_png_decode(const uint8_t *data, size_t len, uint8_t **px, int *w, int *h);
 
+extern int dome_cover_scale(const uint8_t *src, int sw, int sh, int dw, int dh, uint8_t *dst);
+extern int dome_resize_rgba(const uint8_t *src, int sw, int sh, uint8_t *dst, int dw, int dh);
+
 static int decode_png(const uint8_t *data, size_t len, wr_image *out) {
 	uint8_t *px = NULL;
 	int w = 0, h = 0;
@@ -171,20 +174,8 @@ int wr_decode(const char *path, int want_w, int want_h, wr_image *out) {
 }
 
 int wr_cover_scale(const wr_image *img, int w, int h, uint8_t *dst) {
-	if (w <= 0 || h <= 0 || !img->px) return -1;
-	double s = fmax((double)w / img->w, (double)h / img->h);
-	int cw = (int)fmin(img->w, w / s + 0.5);
-	int ch = (int)fmin(img->h, h / s + 0.5);
-	if (cw < 1) cw = 1;
-	if (ch < 1) ch = 1;
-	const uint8_t *src[4] = { img->px + ((size_t)((img->h - ch) / 2) * img->w + (img->w - cw) / 2) * 4, NULL, NULL, NULL };
-	int sstride[4] = { img->w * 4, 0, 0, 0 };
-	uint8_t *dsts[4] = { dst, NULL, NULL, NULL };
-	int dstride[4] = { w * 4, 0, 0, 0 };
-	struct SwsContext *sws = sws_getContext(cw, ch, AV_PIX_FMT_RGBA, w, h, AV_PIX_FMT_RGBA, SWS_AREA, NULL, NULL, NULL);
-	int rc = sws && sws_scale(sws, src, sstride, 0, ch, dsts, dstride) == h ? 0 : -1;
-	sws_freeContext(sws);
-	return rc;
+	if (w <= 0 || h <= 0 || !img || !img->px) return -1;
+	return dome_cover_scale(img->px, img->w, img->h, w, h, dst);
 }
 
 int wr_tile(const char *path, int w, int h, uint8_t *dst) {
@@ -201,17 +192,11 @@ static int save_fit(wr_image *img, int px, int quality, const char *dest) {
 	int w = img->w * s < 1 ? 1 : (int)(img->w * s + 0.5);
 	int h = img->h * s < 1 ? 1 : (int)(img->h * s + 0.5);
 	uint8_t *small = malloc((size_t)w * h * 4);
-	struct SwsContext *sws = small ? sws_getContext(img->w, img->h, AV_PIX_FMT_RGBA, w, h, AV_PIX_FMT_RGBA, SWS_AREA, NULL, NULL, NULL) : NULL;
-	if (!sws) {
+	if (!small) return -1;
+	if (dome_resize_rgba(img->px, img->w, img->h, small, w, h) != 0) {
 		free(small);
 		return -1;
 	}
-	const uint8_t *src[4] = { img->px, NULL, NULL, NULL };
-	int sstride[4] = { img->w * 4, 0, 0, 0 };
-	uint8_t *dst[4] = { small, NULL, NULL, NULL };
-	int dstride[4] = { w * 4, 0, 0, 0 };
-	sws_scale(sws, src, sstride, 0, img->h, dst, dstride);
-	sws_freeContext(sws);
 	tjhandle tj = tj3Init(TJINIT_COMPRESS);
 	unsigned char *jpeg = NULL;
 	size_t size = 0;
@@ -241,6 +226,18 @@ int wr_thumb(const char *path, double seconds, int px, int quality, const char *
 	rc = save_fit(&img, px, quality, dest);
 	wr_image_free(&img);
 	return rc;
+}
+
+int wr_thumbs(const char *path, double seconds, int small_px, int large_px, int quality, const char *small_dest, const char *large_dest) {
+	if (small_px <= 0 || large_px <= 0 || quality <= 0 || !small_dest || !large_dest) return -1;
+	int want = small_px > large_px ? small_px : large_px;
+	wr_image img;
+	int rc = wr_is_video(path) ? wr_decode_at(path, seconds, &img) : wr_decode(path, want, want, &img);
+	if (rc != 0) return -1;
+	int small = save_fit(&img, small_px, quality, small_dest);
+	int large = save_fit(&img, large_px, quality, large_dest);
+	wr_image_free(&img);
+	return small == 0 && large == 0 ? 0 : -1;
 }
 
 int wr_filmstrip(const char *path, int n, int px, const char *prefix, double *times, double *fps, double *duration) {
