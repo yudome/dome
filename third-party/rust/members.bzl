@@ -208,6 +208,7 @@ MEMBERS = {
         ],
         "normal": [
             "//third-party/rust:libc",
+            "//third-party/rust:png",
             "//third-party/rust:zune-core",
             "//third-party/rust:zune-png",
         ],

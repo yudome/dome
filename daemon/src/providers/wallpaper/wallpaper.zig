@@ -8,7 +8,6 @@ const json = @import("../../lib/text/json.zig");
 const inkmod = @import("ink.zig");
 const pluginsmod = @import("../plugins/plugins.zig");
 const configmod = @import("../settings/config.zig");
-const exec = @import("../../lib/sys/exec.zig");
 const proc = @import("../../lib/sys/proc.zig");
 const persist = @import("../../services/persist.zig");
 const pathmod = @import("../../lib/sys/paths.zig");
@@ -19,6 +18,8 @@ const strmod = @import("../../lib/text/str.zig");
 const manifest = @import("../../lib/text/manifest.zig");
 const terminal = @import("../../engines/terminal/engine.zig");
 const grid = @import("../../engines/terminal/grid.zig");
+
+extern fn malloc_trim(padding: usize) c_int;
 
 pub const plugin_prefix = "plugin:";
 
@@ -41,7 +42,6 @@ const Hub = hubmod.Hub;
 const default_dir = "~/Documents/Wallpaper";
 const max_depth = 2;
 
-const thumb_bin = "vipsthumbnail";
 const thumb_px = 480;
 const preview_px = 1280;
 const jpeg_quality = 80;
@@ -66,6 +66,26 @@ const Work = struct {
 	path: []u8,
 	thumb: []u8,
 	preview: []u8,
+};
+
+const RenderBatch = struct {
+	wall: *Wallpaper,
+	items: []const Work,
+	next: std.atomic.Value(usize) = .init(0),
+	pending: std.atomic.Value(bool) = .init(false),
+	progressed: std.atomic.Value(bool) = .init(false),
+
+	fn drain(self: *RenderBatch, publisher: bool) void {
+		while (true) {
+			const index = self.next.fetchAdd(1, .monotonic);
+			if (index >= self.items.len) return;
+			if (self.wall.renderOne(self.items[index], publisher, &self.pending)) self.progressed.store(true, .monotonic);
+		}
+	}
+
+	fn helper(self: *RenderBatch) void {
+		self.drain(false);
+	}
 };
 
 pub const PluginOut = struct {
@@ -511,8 +531,7 @@ pub const Wallpaper = struct {
 				break;
 			}
 
-			var progressed = false;
-			for (work.items) |item| progressed = self.renderOne(item) or progressed;
+			const progressed = self.renderBatch(work.items);
 
 			for (work.items) |item| {
 				self.allocator.free(item.key);
@@ -529,6 +548,7 @@ pub const Wallpaper = struct {
 		}
 
 		self.working.store(false, .release);
+		_ = malloc_trim(0);
 		if (!stalled and self.missing()) self.ensureWorker();
 	}
 
@@ -543,9 +563,34 @@ pub const Wallpaper = struct {
 		return false;
 	}
 
-	fn renderOne(self: *Wallpaper, item: Work) bool {
-		const thumb = self.convert(item.path, item.thumb, thumb_px);
-		const preview = self.convert(item.path, item.preview, preview_px);
+	fn renderBatch(self: *Wallpaper, work: []const Work) bool {
+		var batch: RenderBatch = .{ .wall = self, .items = work };
+		const cpus = std.Thread.getCpuCount() catch 1;
+		const threads = @min(@min(cpus, 8), work.len);
+		const helpers: usize = if (threads > 1) threads - 1 else 0;
+		var threads_storage: [7]?std.Thread = @splat(null);
+		for (0..helpers) |index| {
+			threads_storage[index] = std.Thread.spawn(.{ .stack_size = 512 * 1024 }, RenderBatch.helper, .{&batch}) catch null;
+		}
+		batch.drain(true);
+		for (threads_storage[0..helpers]) |maybe| {
+			if (maybe) |thread| thread.join();
+		}
+		if (batch.pending.swap(false, .monotonic)) self.hub.publish();
+		return batch.progressed.load(.monotonic);
+	}
+
+	fn renderOne(self: *Wallpaper, item: Work, publisher: bool, pending: *std.atomic.Value(bool)) bool {
+		const had_thumb = proc.exists(self.io, item.thumb);
+		const had_preview = proc.exists(self.io, item.preview);
+		if (!had_thumb and !had_preview) {
+			self.convertPair(item.path, item.thumb, item.preview);
+		} else {
+			if (!had_thumb) _ = self.convert(item.path, item.thumb, thumb_px);
+			if (!had_preview) _ = self.convert(item.path, item.preview, preview_px);
+		}
+		const thumb = proc.exists(self.io, item.thumb);
+		const preview = proc.exists(self.io, item.preview);
 
 		if (!thumb and !preview) return false;
 
@@ -558,42 +603,36 @@ pub const Wallpaper = struct {
 		}
 		self.mutex.unlock(self.io);
 
-		self.hub.publish();
+		if (publisher) {
+			pending.store(false, .monotonic);
+			self.hub.publish();
+		} else {
+			pending.store(true, .release);
+		}
 		return true;
+	}
+
+	fn convertPair(self: *Wallpaper, src: []const u8, small: []const u8, large: []const u8) void {
+		if (small.len == 0 or large.len == 0) return;
+		var arena = std.heap.ArenaAllocator.init(self.allocator);
+		defer arena.deinit();
+		const a = arena.allocator();
+		const src_z = a.dupeSentinel(u8, src, 0) catch return;
+		const small_z = a.dupeSentinel(u8, small, 0) catch return;
+		const large_z = a.dupeSentinel(u8, large, 0) catch return;
+		_ = wallmod.thumbs(src_z, 0, thumb_px, preview_px, jpeg_quality, small_z, large_z);
 	}
 
 	fn convert(self: *Wallpaper, src: []const u8, dest: []const u8, px: u32) bool {
 		if (dest.len == 0) return false;
 		if (proc.exists(self.io, dest)) return true;
 
-		if (image.isVideo(src)) {
-			var arena = std.heap.ArenaAllocator.init(self.allocator);
-			defer arena.deinit();
-			const a = arena.allocator();
-			const src_z = a.dupeSentinel(u8, src, 0) catch return false;
-			const dest_z = a.dupeSentinel(u8, dest, 0) catch return false;
-			return wallmod.thumb(src_z, 0, @intCast(px), jpeg_quality, dest_z);
-		}
-
-		const size = std.fmt.allocPrint(self.allocator, "{d}x{d}", .{ px, px }) catch return false;
-		defer self.allocator.free(size);
-
-		const part = std.fmt.allocPrint(self.allocator, "{s}.part.jpg", .{dest}) catch return false;
-		defer self.allocator.free(part);
-
-		const target = std.fmt.allocPrint(self.allocator, "{s}[Q={d},strip]", .{ part, jpeg_quality }) catch return false;
-		defer self.allocator.free(target);
-
-		const result = exec.run(self.io, self.allocator, &.{ thumb_bin, src, "-s", size, "-o", target }) catch return false;
-		defer result.deinit(self.allocator);
-
-		if (result.code != 0) {
-			std.Io.Dir.cwd().deleteFile(self.io, part) catch {};
-			return false;
-		}
-
-		std.Io.Dir.cwd().rename(part, std.Io.Dir.cwd(), dest, self.io) catch return false;
-		return true;
+		var arena = std.heap.ArenaAllocator.init(self.allocator);
+		defer arena.deinit();
+		const a = arena.allocator();
+		const src_z = a.dupeSentinel(u8, src, 0) catch return false;
+		const dest_z = a.dupeSentinel(u8, dest, 0) catch return false;
+		return wallmod.thumb(src_z, 0, @intCast(px), jpeg_quality, dest_z);
 	}
 
 	fn scanDir(self: *Wallpaper, path: []const u8, out: *std.ArrayListUnmanaged(Entry), depth: usize) void {
@@ -890,4 +929,45 @@ test "the scan lists the wallpapers under the directory" {
 	try std.testing.expectEqualStrings("one", names[0]);
 	try std.testing.expectEqualStrings("three wall", names[1]);
 	try std.testing.expectEqualStrings("two", names[2]);
+}
+
+test "a render batch writes every thumbnail and preview" {
+	const io = std.testing.io;
+	const png = @import("../../lib/media/png.zig");
+	var tmp = std.testing.tmpDir(.{});
+	defer tmp.cleanup();
+	var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+	defer arena_state.deinit();
+	const a = arena_state.allocator();
+	var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+	const len = try tmp.dir.realPath(io, &buffer);
+	const root = buffer[0..len];
+	const pixels = try a.alloc(u8, 32 * 16 * 4);
+	@memset(pixels, 120);
+	const encoded = try png.encodeRgba(a, 32, 16, 32 * 4, 4, pixels);
+	var work: [3]Work = undefined;
+	for (&work, 0..) |*item, index| {
+		const name = try std.fmt.allocPrint(a, "w{d}.png", .{index});
+		try tmp.dir.writeFile(io, .{ .sub_path = name, .data = encoded });
+		item.* = .{
+			.key = try std.fmt.allocPrint(a, "k{d}", .{index}),
+			.path = try std.fmt.allocPrint(a, "{s}/{s}", .{ root, name }),
+			.thumb = try std.fmt.allocPrint(a, "{s}/t{d}.jpg", .{ root, index }),
+			.preview = try std.fmt.allocPrint(a, "{s}/p{d}.jpg", .{ root, index }),
+		};
+	}
+	var hub: hubmod.Hub = .{ .allocator = std.testing.allocator, .io = io };
+	defer hub.deinit();
+	var wall: Wallpaper = .{
+		.allocator = std.heap.c_allocator,
+		.io = io,
+		.hub = &hub,
+		.scratch = std.heap.ArenaAllocator.init(std.heap.c_allocator),
+	};
+	defer wall.scratch.deinit();
+	try std.testing.expect(wall.renderBatch(&work));
+	for (work) |item| {
+		try std.testing.expect(proc.exists(io, item.thumb));
+		try std.testing.expect(proc.exists(io, item.preview));
+	}
 }

@@ -6,5 +6,6 @@ license.workspace = true
 
 [dependencies]
 libc = { workspace = true }
+png = "0.18.1"
 zune-core = "0.5.6"
 zune-png = "0.5.4"

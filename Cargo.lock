@@ -923,6 +923,7 @@ name = "dome-image"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "png",
  "zune-core",
  "zune-png",
 ]

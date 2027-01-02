@@ -14,10 +14,15 @@ pub fn decodeOnce(path: [*:0]const u8, w: c_int, h: c_int) ?[2]c_int {
 	return .{ @intCast(decoded.width), @intCast(decoded.height) };
 }
 
-fn linear(channel: u8) f64 {
-	const c = @as(f64, @floatFromInt(channel)) / 255.0;
-	return if (c <= 0.04045) c / 12.92 else std.math.pow(f64, (c + 0.055) / 1.055, 2.4);
-}
+const linear_lut: [256]f64 = blk: {
+	@setEvalBranchQuota(100000);
+	var table: [256]f64 = undefined;
+	for (0..256) |index| {
+		const c = @as(f64, @floatFromInt(index)) / 255.0;
+		table[index] = if (c <= 0.04045) c / 12.92 else std.math.pow(f64, (c + 0.055) / 1.055, 2.4);
+	}
+	break :blk table;
+};
 
 fn lumaOf(rgba: []const u8, width: usize, rows: usize) ?f64 {
 	const count = width * rows;
@@ -25,7 +30,7 @@ fn lumaOf(rgba: []const u8, width: usize, rows: usize) ?f64 {
 	var sum: f64 = 0;
 	for (0..count) |index| {
 		const dot = rgba[index * 4 ..];
-		sum += 0.2126 * linear(dot[0]) + 0.7152 * linear(dot[1]) + 0.0722 * linear(dot[2]);
+		sum += 0.2126 * linear_lut[dot[0]] + 0.7152 * linear_lut[dot[1]] + 0.0722 * linear_lut[dot[2]];
 	}
 	return sum / @as(f64, @floatFromInt(count));
 }
@@ -54,9 +59,14 @@ pub fn barLuma(allocator: std.mem.Allocator, path: [*:0]const u8, seconds: f64, 
 }
 
 extern fn wr_thumb(path: [*:0]const u8, seconds: f64, px: c_int, quality: c_int, dest: [*:0]const u8) c_int;
+extern fn wr_thumbs(path: [*:0]const u8, seconds: f64, small_px: c_int, large_px: c_int, quality: c_int, small_dest: [*:0]const u8, large_dest: [*:0]const u8) c_int;
 
 pub fn thumb(path: [*:0]const u8, seconds: f64, px: c_int, quality: c_int, dest: [*:0]const u8) bool {
 	return wr_thumb(path, seconds, px, quality, dest) == 0;
+}
+
+pub fn thumbs(path: [*:0]const u8, seconds: f64, small_px: c_int, large_px: c_int, quality: c_int, small_dest: [*:0]const u8, large_dest: [*:0]const u8) bool {
+	return wr_thumbs(path, seconds, small_px, large_px, quality, small_dest, large_dest) == 0;
 }
 
 pub const FrameStats = extern struct { motion: f32, sharp: f32, bright: f32, contrast: f32, top: f32 };
@@ -129,4 +139,32 @@ test "the band rows follow the output scale and stay inside the output" {
 	try std.testing.expectEqual(@as(u32, 40), bandRows(40, 120, 1080));
 	try std.testing.expectEqual(@as(u32, 10), bandRows(40, 120, 10));
 	try std.testing.expectEqual(@as(u32, 0), bandRows(0, 120, 1080));
+}
+
+
+test "both thumbnails come from one still decode" {
+	const io = std.testing.io;
+	const png = @import("png.zig");
+	var tmp = std.testing.tmpDir(.{});
+	defer tmp.cleanup();
+	var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+	defer arena_state.deinit();
+	const a = arena_state.allocator();
+	const pixels = try a.alloc(u8, 64 * 32 * 4);
+	@memset(pixels, 180);
+	try tmp.dir.writeFile(io, .{ .sub_path = "wall.png", .data = try png.encodeRgba(a, 64, 32, 64 * 4, 4, pixels) });
+	const root = try tmp.dir.realPathFileAlloc(io, ".", a);
+	const src = try std.fmt.allocPrintSentinel(a, "{s}/wall.png", .{root}, 0);
+	const small = try std.fmt.allocPrintSentinel(a, "{s}/thumb.jpg", .{root}, 0);
+	const large = try std.fmt.allocPrintSentinel(a, "{s}/preview.jpg", .{root}, 0);
+	try std.testing.expect(thumbs(src, 0, 16, 32, 80, small, large));
+	try std.testing.expectEqual([2]c_int{ 16, 8 }, decodeOnce(small, 0, 0).?);
+	try std.testing.expectEqual([2]c_int{ 32, 16 }, decodeOnce(large, 0, 0).?);
+	const odd = try a.alloc(u8, 66 * 34 * 4);
+	@memset(odd, 90);
+	try tmp.dir.writeFile(io, .{ .sub_path = "odd.png", .data = try png.encodeRgba(a, 66, 34, 66 * 4, 4, odd) });
+	const odd_src = try std.fmt.allocPrintSentinel(a, "{s}/odd.png", .{root}, 0);
+	try std.testing.expect(thumbs(odd_src, 0, 16, 32, 80, small, large));
+	try std.testing.expectEqual([2]c_int{ 16, 8 }, decodeOnce(small, 0, 0).?);
+	try std.testing.expectEqual([2]c_int{ 32, 16 }, decodeOnce(large, 0, 0).?);
 }

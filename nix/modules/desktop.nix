@@ -299,7 +299,6 @@ in
         pkgs.wf-recorder
         pkgs.wtype
         pkgs.ffmpeg
-        pkgs.vips
         pkgs.luajit
         pkgs.pulseaudio
         pkgs.tesseract

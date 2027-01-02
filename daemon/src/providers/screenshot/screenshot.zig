@@ -254,7 +254,7 @@ pub const Screenshot = struct {
 		str.setStr(self.allocator, &self.ocr_fail_sound, config.ocr_fail_sound) catch {};
 
 		if (self.font_path.len == 0) {
-			if (glyphs.resolve(self.io, self.allocator, "") catch null) |path| self.font_path = path;
+			if (glyphs.resolve(self.allocator, "") catch null) |path| self.font_path = path;
 		}
 	}
 

@@ -45,7 +45,7 @@ A provider is `hub.Provider.of(T, key, self)`: `T.render` writes its snapshot ke
 
 ## Launcher menus
 
-Menus are the `groups` table in `providers/launcher/launcher.zig`: an id is a path (`appearance/wallpaper/images`), its children are the ids one segment deeper, and a node with a `page` serves its own rows as mode `page:<id>`. Page rows carry `active`, and `thumb`, `surface`, `foreground`, `accents` when they apply; search ranks them with the same scorer as every launcher row. `launcher.activate` with `wallpaper:<path>`, `theme:<id>` (theme and its background), `color:<id>` (theme only) or `font:<family>` (`fontFamily`) applies it in the daemon and leaves the launcher open. Fonts come from `fc-list :lang=en`, read once.
+Menus are the `groups` table in `providers/launcher/launcher.zig`: an id is a path (`appearance/wallpaper/images`), its children are the ids one segment deeper, and a node with a `page` serves its own rows as mode `page:<id>`. Page rows carry `active`, and `thumb`, `surface`, `foreground`, `accents` when they apply; search ranks them with the same scorer as every launcher row. `launcher.activate` with `wallpaper:<path>`, `theme:<id>` (theme and its background), `color:<id>` (theme only) or `font:<family>` (`fontFamily`) applies it in the daemon and leaves the launcher open. Fonts come from libfontconfig directly, read once; the screenshot overlay finds its font through libfontconfig too.
 
 `launcher.history <term>` appends a search term (a repeat moves to the end, newest 100 kept) and `launcher.place {x, y}` stores the card position; both persist under `$XDG_STATE_HOME/dome/launcher/` (`history.txt`, `position.txt`) and come back as `history` and `place` in the `launcher` snapshot.
 
@@ -63,7 +63,7 @@ The files under `settings/` stay the only store; `DOME_SETTINGS` moves them when
 
 dome picks the wallpaper and the shell draws it (`desktop/shell/src/paper.rs`), one background surface per output; there is no awww.
 
-- Decode: `src/c/imgdecode.c`, by magic bytes. jpg through TurboJPEG (scaled 1/2, 1/4, 1/8 while it still covers the output), png through zune-png in the `daemon/image` Rust crate (`daemon/BUCK` fetches the Wayland XMLs and runs wayland-scanner), webp through libwebp, everything else (avif, jxl, gif, tiff) through libav.
+- Decode: `src/c/imgdecode.c`, by magic bytes. jpg through TurboJPEG (scaled 1/2, 1/4, 1/8 while it still covers the output), png through zune-png and png encoding through the png crate, all in the `daemon/image` Rust crate (`daemon/BUCK` fetches the Wayland XMLs and runs wayland-scanner), webp through libwebp, everything else (avif, jxl, gif, tiff) through libav. Still wallpaper thumbnails and previews decode once in-process instead of through vipsthumbnail.
 - Draw: the daemon draws nothing. It publishes one entry per output in `ink.papers` (path, video, loop, still pick, sound, fade, paused) and the shell draws them with Rune, video through GStreamer.
 - Transitions: `none` or a cross-fade of `wallpaperTransitionMs`. `wallpaper.apply {path, transition?, output?, fade?}`; `wallpaperTransition` picks the default.
 - Ink: measured from the top band of the picture as it covers each output, a video at its still pick. Same luminance rule as awww's `ink.rs`. Each output keeps its own verdict; the `ink` snapshot and `bar-ink.json` keep their shape.
