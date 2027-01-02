@@ -902,13 +902,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "dome-flate"
-version = "0.1.0"
-dependencies = [
- "flate2",
-]
-
-[[package]]
 name = "dome-hand"
 version = "0.1.0"
 dependencies = [
@@ -929,11 +922,9 @@ dependencies = [
 name = "dome-image"
 version = "0.1.0"
 dependencies = [
- "fast_image_resize",
  "libc",
  "png",
  "zune-core",
- "zune-jpeg",
  "zune-png",
 ]
 
@@ -1174,18 +1165,6 @@ dependencies = [
  "kit",
  "run",
  "source",
-]
-
-[[package]]
-name = "fast_image_resize"
-version = "6.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f056f6b866ac980e0ebf973c6579170fa03285cb79d448435bd4d8fa2a74b511"
-dependencies = [
- "cfg-if",
- "document-features",
- "num-traits",
- "thiserror 2.0.31",
 ]
 
 [[package]]
@@ -6780,15 +6759,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f41c20b71bae2b388b396e3316503f6f3a02174633e33fa0f8bda9d8ecd3e7e1"
 dependencies = [
  "simd-adler32",
-]
-
-[[package]]
-name = "zune-jpeg"
-version = "0.5.19"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e39092388c778273591853da532df6a144145767ed5e4f7ab7c909e1bd59ca15"
-dependencies = [
- "zune-core",
 ]
 
 [[package]]

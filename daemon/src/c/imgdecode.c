@@ -26,12 +26,15 @@ void wr_image_free(wr_image *img) {
 	img->w = img->h = 0;
 }
 
-extern int dome_jpeg_scale(int w, int h, int want_w, int want_h);
-extern int dome_jpeg_decode(const uint8_t *data, size_t len, int want_w, int want_h, uint8_t **px, int *w, int *h);
 int wr_jpeg_scale(int w, int h, int want_w, int want_h) {
-	return dome_jpeg_scale(w, h, want_w, want_h);
+	int best = 1;
+	for (int d = 2; d <= 8; d *= 2) {
+		int sw = (w + d - 1) / d;
+		int sh = (h + d - 1) / d;
+		if (sw >= want_w && sh >= want_h) best = d;
+	}
+	return best;
 }
-
 
 static int sane(int w, int h) {
 	return w > 0 && h > 0 && w <= MAX_DIM && h <= MAX_DIM;
@@ -46,17 +49,6 @@ static int decode_jpeg(const uint8_t *data, size_t len, int want_w, int want_h, 
 	int h = tj3Get(tj, TJPARAM_JPEGHEIGHT);
 	if (w <= 0 || h <= 0) goto done;
 	int d = want_w > 0 && want_h > 0 ? wr_jpeg_scale(w, h, want_w, want_h) : 1;
-	if (d == 1) {
-		uint8_t *px = NULL;
-		int rw = 0, rh = 0;
-		if (dome_jpeg_decode(data, len, want_w, want_h, &px, &rw, &rh) == 0) {
-			out->px = px;
-			out->w = rw;
-			out->h = rh;
-			rc = 0;
-			goto done;
-		}
-	}
 	tjscalingfactor sf = { 1, d };
 	if (tj3SetScalingFactor(tj, sf) != 0) goto done;
 	int sw = TJSCALED(w, sf);
@@ -78,9 +70,6 @@ done:
 }
 
 extern int dome_png_decode(const uint8_t *data, size_t len, uint8_t **px, int *w, int *h);
-
-extern int dome_cover_scale(const uint8_t *src, int sw, int sh, int dw, int dh, uint8_t *dst);
-extern int dome_resize_rgba(const uint8_t *src, int sw, int sh, uint8_t *dst, int dw, int dh);
 
 static int decode_png(const uint8_t *data, size_t len, wr_image *out) {
 	uint8_t *px = NULL;
@@ -182,8 +171,20 @@ int wr_decode(const char *path, int want_w, int want_h, wr_image *out) {
 }
 
 int wr_cover_scale(const wr_image *img, int w, int h, uint8_t *dst) {
-	if (w <= 0 || h <= 0 || !img || !img->px) return -1;
-	return dome_cover_scale(img->px, img->w, img->h, w, h, dst);
+	if (w <= 0 || h <= 0 || !img->px) return -1;
+	double s = fmax((double)w / img->w, (double)h / img->h);
+	int cw = (int)fmin(img->w, w / s + 0.5);
+	int ch = (int)fmin(img->h, h / s + 0.5);
+	if (cw < 1) cw = 1;
+	if (ch < 1) ch = 1;
+	const uint8_t *src[4] = { img->px + ((size_t)((img->h - ch) / 2) * img->w + (img->w - cw) / 2) * 4, NULL, NULL, NULL };
+	int sstride[4] = { img->w * 4, 0, 0, 0 };
+	uint8_t *dsts[4] = { dst, NULL, NULL, NULL };
+	int dstride[4] = { w * 4, 0, 0, 0 };
+	struct SwsContext *sws = sws_getContext(cw, ch, AV_PIX_FMT_RGBA, w, h, AV_PIX_FMT_RGBA, SWS_AREA, NULL, NULL, NULL);
+	int rc = sws && sws_scale(sws, src, sstride, 0, ch, dsts, dstride) == h ? 0 : -1;
+	sws_freeContext(sws);
+	return rc;
 }
 
 int wr_tile(const char *path, int w, int h, uint8_t *dst) {
@@ -200,11 +201,17 @@ static int save_fit(wr_image *img, int px, int quality, const char *dest) {
 	int w = img->w * s < 1 ? 1 : (int)(img->w * s + 0.5);
 	int h = img->h * s < 1 ? 1 : (int)(img->h * s + 0.5);
 	uint8_t *small = malloc((size_t)w * h * 4);
-	if (!small) return -1;
-	if (dome_resize_rgba(img->px, img->w, img->h, small, w, h) != 0) {
+	struct SwsContext *sws = small ? sws_getContext(img->w, img->h, AV_PIX_FMT_RGBA, w, h, AV_PIX_FMT_RGBA, SWS_AREA, NULL, NULL, NULL) : NULL;
+	if (!sws) {
 		free(small);
 		return -1;
 	}
+	const uint8_t *src[4] = { img->px, NULL, NULL, NULL };
+	int sstride[4] = { img->w * 4, 0, 0, 0 };
+	uint8_t *dst[4] = { small, NULL, NULL, NULL };
+	int dstride[4] = { w * 4, 0, 0, 0 };
+	sws_scale(sws, src, sstride, 0, img->h, dst, dstride);
+	sws_freeContext(sws);
 	tjhandle tj = tj3Init(TJINIT_COMPRESS);
 	unsigned char *jpeg = NULL;
 	size_t size = 0;

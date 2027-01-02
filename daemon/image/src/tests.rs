@@ -93,42 +93,6 @@ fn palette_alpha_and_sixteen_bit_samples_keep_their_colour() {
 }
 
 #[test]
-fn cover_scale_crops_centered_rows_without_resampling_when_sizes_match() {
-    let pixels: Vec<u8> = (0..8u8).flat_map(|index| [index * 10, index * 10 + 1, index * 10 + 2, index * 10 + 3]).collect();
-    let mut dst = vec![0u8; 2 * 2 * 4];
-    assert_eq!(unsafe { dome_cover_scale(pixels.as_ptr(), 4, 2, 2, 2, dst.as_mut_ptr()) }, 0);
-    let mut expected = Vec::new();
-    for index in [1usize, 2, 5, 6] {
-        expected.extend_from_slice(&pixels[index * 4..index * 4 + 4]);
-    }
-    assert_eq!(dst, expected);
-}
-
-#[test]
-fn cover_scale_and_fit_scale_preserve_solid_colour_down_and_up() {
-    let solid = [10u8, 20, 30, 200];
-    let src: Vec<u8> = solid.iter().copied().cycle().take(8 * 8 * 4).collect();
-    for (w, h, cover) in [(2usize, 2usize, true), (16, 16, true), (4, 4, false), (16, 12, false)] {
-        let mut dst = vec![0u8; w * h * 4];
-        let rc = if cover {
-            unsafe { dome_cover_scale(src.as_ptr(), 8, 8, w as i32, h as i32, dst.as_mut_ptr()) }
-        } else {
-            unsafe { dome_resize_rgba(src.as_ptr(), 8, 8, dst.as_mut_ptr(), w as i32, h as i32) }
-        };
-        assert_eq!(rc, 0);
-        for pixel in dst.chunks_exact(4) {
-            for (got, want) in pixel.iter().zip(solid) {
-                assert!(got.abs_diff(want) <= 2);
-            }
-        }
-    }
-    let mut dst = vec![0u8; 4];
-    assert_eq!(unsafe { dome_cover_scale(ptr::null(), 8, 8, 1, 1, dst.as_mut_ptr()) }, -1);
-    assert_eq!(unsafe { dome_cover_scale(src.as_ptr(), 0, 8, 1, 1, dst.as_mut_ptr()) }, -1);
-    assert_eq!(unsafe { dome_resize_rgba(ptr::null(), 8, 8, dst.as_mut_ptr(), 1, 1) }, -1);
-}
-
-#[test]
 fn png_encode_round_trips_rgba_tags_and_rgb_rows_with_stride() {
     let pixels = [1u8, 2, 3, 4, 250, 251, 252, 253];
     let png = encode_png(&pixels, 2, 1, 8, 4, &[(b"Thumb::URI", b"file:///a"), (b"Thumb::MTime", b"7")]).unwrap();
@@ -156,41 +120,4 @@ fn png_encode_rejects_invalid_layouts() {
     assert_eq!(unsafe { dome_png_encode(ptr::null(), 0, 1, 1, 4, 4, ptr::null(), 0, &mut out, &mut len) }, -1);
     assert!(out.is_null() && len == 0);
     unsafe { dome_image_free(ptr::null_mut()) };
-}
-
-const TINYJPEG: &[u8] = &[
-    255, 216, 255, 224, 0, 16, 74, 70, 73, 70, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 255, 219, 0, 67, 0, 2, 1, 1, 1, 1, 1, 2, 1, 1, 1, 2, 2, 2, 2, 2, 4, 3, 2, 2, 2, 2, 5, 4, 4, 3, 4, 6, 5, 6, 6, 6, 5, 6, 6, 6, 7, 9, 8, 6,
-    7, 9, 7, 6, 6, 8, 11, 8, 9, 10, 10, 10, 10, 10, 6, 8, 11, 12, 11, 10, 12, 9, 10, 10, 10, 255, 192, 0, 11, 8, 0, 8, 0, 8, 1, 1, 17, 0, 255, 196, 0, 31, 0, 0, 1, 5, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4,
-    5, 6, 7, 8, 9, 10, 11, 255, 196, 0, 181, 16, 0, 2, 1, 3, 3, 2, 4, 3, 5, 5, 4, 4, 0, 0, 1, 125, 1, 2, 3, 0, 4, 17, 5, 18, 33, 49, 65, 6, 19, 81, 97, 7, 34, 113, 20, 50, 129, 145, 161, 8, 35, 66, 177, 193, 21, 82, 209, 240, 36, 51, 98, 114,
-    130, 9, 10, 22, 23, 24, 25, 26, 37, 38, 39, 40, 41, 42, 52, 53, 54, 55, 56, 57, 58, 67, 68, 69, 70, 71, 72, 73, 74, 83, 84, 85, 86, 87, 88, 89, 90, 99, 100, 101, 102, 103, 104, 105, 106, 115, 116, 117, 118, 119, 120, 121, 122, 131, 132, 133, 134, 135, 136, 137, 138, 146, 147, 148,
-    149, 150, 151, 152, 153, 154, 162, 163, 164, 165, 166, 167, 168, 169, 170, 178, 179, 180, 181, 182, 183, 184, 185, 186, 194, 195, 196, 197, 198, 199, 200, 201, 202, 210, 211, 212, 213, 214, 215, 216, 217, 218, 225, 226, 227, 228, 229, 230, 231, 232, 233, 234, 241, 242, 243, 244, 245, 246, 247, 248, 249, 250, 255, 218,
-    0, 8, 1, 1, 0, 0, 63, 0, 43, 255, 217,
-];
-
-fn decode_jpeg(jpg: &[u8], want_w: i32, want_h: i32) -> Option<(usize, usize, Vec<u8>)> {
-    let (mut out, mut w, mut h) = (ptr::null_mut(), 0, 0);
-    if unsafe { dome_jpeg_decode(jpg.as_ptr(), jpg.len(), want_w, want_h, &mut out, &mut w, &mut h) } != 0 {
-        return None;
-    }
-    let pixels = unsafe { slice::from_raw_parts(out, w as usize * h as usize * 4) }.to_vec();
-    unsafe { release(out) };
-    Some((w as usize, h as usize, pixels))
-}
-
-#[test]
-fn jpeg_decodes_full_and_scaled_through_rust() {
-    let (w, h, px) = decode_jpeg(TINYJPEG, 0, 0).unwrap();
-    assert_eq!((w, h), (8, 8));
-    assert!(px[0] >= 100 && px[0] <= 155);
-    assert_eq!(&px[..4], &[px[0], px[0], px[0], 255]);
-    assert_eq!(decode_jpeg(TINYJPEG, 4, 4).map(|(w, h, _)| (w, h)), Some((4, 4)));
-    assert_eq!(decode_jpeg(TINYJPEG, 5, 5).map(|(w, h, _)| (w, h)), Some((8, 8)));
-    assert_eq!(dome_jpeg_scale(7680, 4320, 2560, 1440), 2);
-    assert_eq!(dome_jpeg_scale(7680, 4320, 1920, 1080), 4);
-    assert_eq!(dome_jpeg_scale(2560, 1440, 2560, 1440), 1);
-    let (mut out, mut w, mut h) = (ptr::null_mut(), 7, 9);
-    assert_eq!(unsafe { dome_jpeg_decode(TINYJPEG[..20].as_ptr(), 20, 0, 0, &mut out, &mut w, &mut h) }, -1);
-    assert!(out.is_null() && w == 0 && h == 0);
-    assert!(decode_jpeg(&[], 0, 0).is_none());
-    assert!(decode_jpeg(&[0u8; 32], 0, 0).is_none());
 }

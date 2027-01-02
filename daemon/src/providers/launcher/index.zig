@@ -8,8 +8,6 @@ const index_magic = "YIDX";
 const index_header = 28;
 const index_entry = 33;
 
-extern fn dome_gzip_decode(data: [*]const u8, len: usize, out: [*]u8, out_len: usize) c_int;
-
 pub const IndexRef = struct {
 	off: u32,
 	len: u32,
@@ -75,7 +73,11 @@ pub fn loadIndexFile(io: Io, allocator: Allocator) !*Index {
 	const data = try allocator.alloc(u8, size);
 	errdefer allocator.free(data);
 
-	if (dome_gzip_decode(compressed.ptr, compressed.len, data.ptr, data.len) != 0) return error.BadIndex;
+	var input: Io.Reader = .fixed(compressed);
+	var window: [std.compress.flate.max_window_len]u8 = undefined;
+	var decompress: std.compress.flate.Decompress = .init(&input, .gzip, &window);
+	var output: Io.Writer = .fixed(data);
+	try decompress.reader.streamExact64(&output, size);
 
 	return parseIndex(allocator, data);
 }

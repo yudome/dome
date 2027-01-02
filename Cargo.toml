@@ -10,7 +10,6 @@ members = [
     "desktop/examples",
     "desktop/shell",
     "daemon/image",
-    "daemon/flate",
     "daemon/agent/crates/agentd",
     "daemon/agent/crates/bench",
     "daemon/agent/crates/client",
